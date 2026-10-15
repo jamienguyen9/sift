@@ -1,0 +1,131 @@
+"""Applying fixes and writing EPUB/KEPUB output."""
+
+from __future__ import annotations
+
+import shutil
+import zipfile
+
+import pytest
+from lxml import etree
+
+from samples import CH2_BROKEN, HEAD, TAIL, ZW, found, make_epub
+from sift.clean.apply import apply_fixes
+from sift.clean.issues import Finding, Issue
+from sift.clean.scan import scan
+from sift.clean.spell import SpellBackend
+from sift.common.config import Config
+from sift.common.textutil import detection_view
+from sift.epub.book import EpubBook
+from sift.epub.kepub import make_kepub, sentence_fragments
+from sift.epub.writer import output_path, write_epub
+
+
+def test_apply_everything_and_roundtrip(scanned, tmp_path):
+    book, _, issues = scanned
+    for i in issues:  # simulate a user typing a spelling fix
+        if i.f.group == "zarquon":
+            i.custom = "Zarquon"
+    applied, skipped = apply_fixes(issues)
+    assert applied
+    out = tmp_path / "out.epub"
+    write_epub(book, out)
+    with zipfile.ZipFile(out) as zf:
+        first = zf.infolist()[0]
+        assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
+        assert zf.read("OEBPS/Styles/s.css") == b"p{text-indent:1em}"
+        assert zf.read("OEBPS/Text/ch2.xhtml") == CH2_BROKEN.encode()  # untouched, byte-identical
+        root = etree.fromstring(zf.read("OEBPS/Text/ch1.xhtml"))
+    text = "".join(root.itertext())
+    assert "into the room" in text and "receive it" in text and "finally" in text
+    assert "Pages 2\u20133" in text and "inside the box" in text and "Ash- worth" not in text
+    assert "village and then she stopped" in text  # merged paragraph
+    ns = {"x": "http://www.w3.org/1999/xhtml"}
+    assert root.xpath("//x:span[@id='cont']", namespaces=ns)  # merged paragraph's id kept
+    assert root.xpath("//x:p[@id='anchor1']", namespaces=ns)  # link target never removed
+    assert root.xpath("//x:em[text()='hello']", namespaces=ns)  # markup preserved
+    assert "come\ncome" not in text and root.xpath("count(//x:br)", namespaces=ns) == 2
+
+
+def test_overlapping_edits_dont_corrupt(tmp_path):
+    ch = HEAD + "<p>word  , next</p>" + TAIL  # multi_space and space_before overlap
+    book = EpubBook(make_epub(tmp_path / "b.epub", ch1=ch))
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    book.load("en")
+    issues = scan(book, cfg)
+    assert len([i for i in issues if i.original == "  "]) == 1  # one checker owns the span
+    para = book.docs[0].paragraphs[0]
+    rival = Issue(999, issues[0].checker, para, Finding(3, 6, "X", "rival"), para.text[3:6], True)
+    applied, skipped = apply_fixes(issues + [rival])
+    assert "".join(para.block.itertext()) == "word, next"
+    assert rival not in applied and len(skipped) == 1
+
+
+def test_stale_tree_is_not_edited(scanned):
+    book, _, issues = scanned
+    target = found(issues, "ligatures")[0]
+    target.para.segments[0].el.text = "changed by someone else"
+    applied, skipped = apply_fixes([target])
+    assert not applied and skipped
+
+
+def test_native_kepub(scanned, tmp_path, monkeypatch):
+    book, _, issues = scanned
+    apply_fixes([i for i in issues if i.default])
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    out = output_path(tmp_path / "book.epub", None, "kepub")
+    assert out.name == "book.fixed.kepub.epub"
+    assert make_kepub(book, out) == "built-in converter"
+    with zipfile.ZipFile(out) as zf:
+        root = etree.fromstring(zf.read("OEBPS/Text/ch1.xhtml"))
+    ns = {"x": "http://www.w3.org/1999/xhtml"}
+    assert root.xpath("//x:div[@id='book-columns']/x:div[@id='book-inner']", namespaces=ns)
+    assert len(root.xpath("//x:span[@class='koboSpan']", namespaces=ns)) > 20
+
+
+@pytest.mark.parametrize("text", ["Hello world", "Mr. Smith went. He said “hi!” then… left?", "a.\nb", "", "..."])
+def test_sentence_split_is_lossless(text):
+    assert "".join(sentence_fragments(text)) == text
+
+
+def test_language_tags_and_toc_fixed(web, tmp_path):
+    book, _, issues = web
+    lang = found(issues, "lang_tag")
+    assert {i.para.doc.label for i in lang} == {"content.opf", "toc.ncx", "ch1.xhtml"}
+    toc = [i for i in issues if i.para.doc.label == "toc.ncx" and i.checker.id in ("homoglyph", "stray")]
+    assert toc
+    apply_fixes([i for i in issues if i.default and i.fixable])
+    out = tmp_path / "web.fixed.epub"
+    write_epub(book, out)
+    with zipfile.ZipFile(out) as zf:
+        assert b"<dc:language>en-US</dc:language>" in zf.read("OEBPS/content.opf")
+        ncx = zf.read("OEBPS/toc.ncx").decode()
+        body = zf.read("OEBPS/Text/ch1.xhtml").decode()
+    assert 'xml:lang="en-US"' in ncx and "1013: The Fall" in ncx and "\ufeff" not in ncx
+    assert "Chapter 333: In the Belly" in body and "lightnovel" not in detection_view(body)[0]
+
+
+def test_ri_round_trip_is_well_formed(ri, tmp_path):
+    book, _, issues = ri
+    applied, skipped = apply_fixes([i for i in issues if i.default and i.fixable])
+    out = tmp_path / "ri.fixed.epub"
+    write_epub(book, out)
+    with zipfile.ZipFile(out) as zf:
+        body = zf.read("OEBPS/Text/ch1.xhtml").decode()
+    for gone in ("If you find any errors", "COMMENT", "NovelFull", "vipnovel", "webnovel.live", ZW):
+        assert gone not in body, gone
+    assert "https://novelfull.com/reverend-insanity.html" in body and "Translator" in body
+
+
+def test_kepubify_output_gets_normal_permissions(tmp_path, monkeypatch):
+    fake = tmp_path / "kepubify"  # writes its result readable by the owner only, like the real one
+    fake.write_text('#!/bin/sh\ncp "$3" "$2" && chmod 600 "$2"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake) if name == "kepubify" else None)
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    book.load("en")
+    out = tmp_path / "b.kepub.epub"
+    assert make_kepub(book, out) == "kepubify"
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"")
+    assert out.stat().st_mode & 0o777 == plain.stat().st_mode & 0o777

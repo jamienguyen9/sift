@@ -1,0 +1,64 @@
+"""Punctuation and typography checks."""
+
+from __future__ import annotations
+
+from samples import found
+from sift.checkers.typography import StraightQuotes
+
+
+def test_repeated_words(scanned):
+    _, _, issues = scanned
+    rep = found(issues, "repeat")
+    keys = {i.f.group for i in rep}
+    assert '"the the"' in keys
+    the = next(i for i in rep if i.f.group == '"the the"' and "room" in i.para.text)
+    assert the.default and the.original == " the"  # only the duplicate is removed
+    for ok in ("bora", "had", "go", "very", "come"):
+        assert not any(k.startswith(f'"{ok} ') for k in keys), ok
+    emph = next(i for i in rep if "emphasis" in i.para.text)
+    assert not emph.default  # crosses <em>: maybe deliberate
+
+
+def test_quotes(scanned):
+    _, _, issues = scanned
+    q = found(issues, "quotes")
+    wait = next(i for i in q if i.para.text.startswith("“Wait") and i.f.start == 6)
+    assert wait.replacement == "”"  # closing after an interrupting dash
+    feet = [
+        i
+        for i in q
+        if "5'10" in i.para.text and i.f.start in (i.para.text.index("5'") + 1, i.para.text.index('10"') + 2)
+    ]
+    assert len(feet) == 2 and all(not i.default for i in feet)
+    assert {i.replacement for i in feet} == {"′", "″"}
+    tis = next(i for i in q if i.para.text[i.f.start : i.f.start + 4] == "'Tis")
+    assert tis.replacement == "’"
+
+
+def test_ellipsis_and_dashes(scanned):
+    _, _, issues = scanned
+    el = found(issues, "ellipsis")
+    assert any(i.original == "..." and i.default for i in el)
+    assert any(i.original == ". . ." and not i.default for i in el)
+    four = next(p for p in (i.para for i in el) if "Chicago" in p.text).text.index(". . . .")
+    assert not any("Chicago" in i.para.text and four <= i.f.start < four + 7 for i in el)
+    assert len(el) == 2
+    d = found(issues, "dashes")
+    assert {(i.original, i.replacement) for i in d} == {("--", "\u2013"), ("--", "\u2014")}
+    assert not any(i.para.text == "-- -- --" for i in d)
+
+
+def test_missing_space_after_ignores_urls(scanned):
+    _, _, issues = scanned
+    ms = found(issues, "space_after")
+    assert [i.original for i in ms] == ["."] and "ended.Then" in ms[0].para.text
+
+
+def test_quote_spacing_and_closing_quote(web):
+    _, _, issues = web
+    qs = found(issues, "quote_space")
+    assert [i.f.group for i in qs] == ["space before the closing quote"]
+    book = web[0]
+    para = next(p for p in book.paragraphs() if p.text.endswith('"') and "technique" in p.text)
+    last = list(StraightQuotes().conversions(para))[-1]  # a straight-quote book: part of the book-wide choice
+    assert last.replacement == "”" and last.start == len(para.text) - 1

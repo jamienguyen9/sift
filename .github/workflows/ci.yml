@@ -1,0 +1,53 @@
+# Tests, lint and a dependency audit on every push, plus a weekly run that catches CVEs
+# published since the last change. Actions are pinned to commits (the comment is the release).
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays: re-audit even when nothing changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - run: uv sync --locked --all-extras --python ${{ matrix.python }}
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: Locked versions (what developers and CI use)
+        run: |
+          uv export --locked --all-extras --no-emit-project --format requirements-txt > locked.txt
+          uvx pip-audit@2.10.1 -r locked.txt --require-hashes --disable-pip
+      - name: Newest allowed versions (what a fresh install gets)
+        run: |
+          uv venv -q newest && uv pip install -q --python newest ".[hunspell,grammar]"
+          uvx pip-audit@2.10.1 --path newest/lib/python*/site-packages
+      - name: Oldest allowed versions (what an old environment may keep)
+        run: |
+          uv venv -q oldest && uv pip install -q --python oldest --resolution lowest-direct ".[hunspell,grammar]"
+          uvx pip-audit@2.10.1 --path oldest/lib/python*/site-packages
+
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - run: nix flake check -L # builds, runs the tests, lint, and the security-floors check

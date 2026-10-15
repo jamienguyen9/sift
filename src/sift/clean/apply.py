@@ -1,0 +1,256 @@
+"""Apply the issues the user selected to the parsed book (text edits, then block edits)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Iterable, Optional
+
+from lxml import etree
+
+from sift.clean.issues import Issue
+from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
+from sift.epub.book import EpubBook, Paragraph
+from sift.epub.prune import remove_documents
+from sift.epub.xmlutil import local, removable, seg_get, seg_set
+
+
+def apply_text_edits(para: Paragraph, items: list[Issue], skipped: list[str]) -> list[Issue]:
+    """Apply replace-edits in reverse offset order via a per-character owner map."""
+    for s in para.segments:  # re-validate against the live tree
+        if s.attr and seg_get(s.el, s.attr) != para.text[s.start : s.end]:
+            skipped.extend(f"{para.doc.href} ¶{para.index + 1}: text changed since scan, skipped" for _ in items)
+            return []
+    text = para.text
+    owners = [k for k, s in enumerate(para.segments) for _ in range(s.end - s.start)]
+    real = lambda o: para.segments[o].attr is not None  # noqa: E731
+    floor, done, edits = len(text) + 1, [], []
+    # From the end backwards, so text before `floor` is still exactly as scanned
+    for it in sorted(items, key=lambda i: (i.f.start, i.f.end), reverse=True):
+        s, e, rep = it.f.start, it.f.end, NOT_XML.sub("", it.replacement or "")  # typed or rule text
+        if e > floor or text[s:e] != it.original or not all(real(o) for o in owners[s:e]):
+            skipped.append(f"{para.doc.href} ¶{para.index + 1}: overlapping edit skipped ({it.f.group})")
+            continue
+        owner = 0
+        if rep:
+            cands = (
+                [o for o in owners[s:e] if real(o)]
+                or [o for o in owners[max(s - 1, 0) : s] if real(o)]
+                or [o for o in owners[e : e + 1] if real(o)]
+            )
+            if not cands:
+                skipped.append(f"{para.doc.href} ¶{para.index + 1}: no text node to hold the fix")
+                continue
+            owner = cands[0]
+        edits.append((s, e, rep, owner))
+        floor = s
+        done.append(it)
+    chars: list[str] = []
+    new_owners: list[int] = []
+    pos = 0
+    for s, e, rep, owner in reversed(edits):  # one pass: splicing per edit was quadratic
+        chars.extend(text[pos:s])
+        new_owners.extend(owners[pos:s])
+        chars.extend(rep)
+        new_owners.extend([owner] * len(rep))
+        pos = e
+    chars.extend(text[pos:])
+    new_owners.extend(owners[pos:])
+    buf: dict[int, list[str]] = defaultdict(list)
+    for ch, o in zip(chars, new_owners):
+        buf[o].append(ch)
+    for k, seg in enumerate(para.segments):
+        if seg.attr:
+            seg_set(seg.el, seg.attr, "".join(buf.get(k, [])))
+    return done
+
+
+def _sync_labels(applied: list[Issue], book: EpubBook) -> None:
+    """Keep contents labels matching their chapter titles after the titles were fixed: a label
+    that matched (or was fixed to match) takes the title as it reads now."""
+    from sift.checkers.chapters import clean_heading, label_target  # checkers sit above apply
+
+    fixed = {id(i.para) for i in applied if i.checker.id == "toc_label"}
+    by_href = {d.href: d for d in book.docs}
+    for href in book.toc_docs:
+        toc = by_href.get(href)
+        for label in toc.paragraphs if toc is not None else []:
+            if not label.meta or label.role:
+                continue
+            heading = label_target(book, label, by_href)
+            segs = [s for s in label.segments if s.attr]
+            if heading is None or len(segs) != 1 or not heading.doc.dirty:
+                continue
+            if id(label) not in fixed and label.text.strip() != clean_heading(heading.text):
+                continue  # it differed on purpose (or the user left it): leave it
+            live = clean_heading("".join(heading.block.itertext()))
+            if live and seg_get(segs[0].el, segs[0].attr) != live:
+                seg_set(segs[0].el, segs[0].attr, live)
+                label.doc.dirty = True
+
+
+def _span_like(el: etree._Element, **attrib: str) -> etree._Element:
+    """Make an empty <span> in the same namespace as el."""
+    ns = etree.QName(el).namespace
+    return etree.Element(f"{{{ns}}}span" if ns else "span", attrib)
+
+
+def merge_next(para: Paragraph) -> bool:
+    """Append the next <p>'s content to this one; keep its id as an empty anchor."""
+    cur = para.block
+    nxt = cur.getnext()
+    following = para.doc.paragraphs[para.index + 1].block if para.index + 1 < len(para.doc.paragraphs) else None
+    if nxt is None or nxt is not following:
+        return False  # the paragraph checked at scan time is gone (e.g. removed by another fix)
+    if cur.getparent() is None or local(nxt.tag) != "p" or (nxt.tail and nxt.tail.strip()):
+        return False
+    tail_holder = cur[-1] if len(cur) else None
+    end = ((tail_holder.tail if tail_holder is not None else cur.text) or "").rstrip() + " "
+    start = (nxt.text or "").lstrip()
+    if nxt.get("id"):
+        if tail_holder is not None:
+            tail_holder.tail = end
+        else:
+            cur.text = end
+        anchor = _span_like(cur, id=nxt.get("id"))
+        anchor.tail = start
+        cur.append(anchor)
+    elif tail_holder is not None:
+        tail_holder.tail = end + start
+    else:
+        cur.text = end + start
+    for child in list(nxt):
+        cur.append(child)
+    nxt.getparent().remove(nxt)
+    return True
+
+
+def remove_block(el: etree._Element) -> bool:
+    """Delete a block element, keeping any text after it."""
+    parent = el.getparent()
+    if parent is None or not removable(el):
+        return False
+    if el.tail:  # keep tail text
+        prev = el.getprevious()
+        if prev is not None:
+            prev.tail = (prev.tail or "") + el.tail
+        else:
+            parent.text = (parent.text or "") + el.tail
+    parent.remove(el)
+    return True
+
+
+def remove_meta(el: etree._Element) -> bool:
+    """Delete a package metadata entry and the <meta refines> about it."""
+    parent = el.getparent()
+    if parent is None:
+        return False
+    if el.get("id"):
+        for m in list(parent):
+            if m.get("refines") == f"#{el.get('id')}":
+                parent.remove(m)
+    parent.remove(el)
+    return True
+
+
+def _expand_quotes(choice: Issue, book: EpubBook, by_para: dict[int, tuple[Paragraph, list[Issue]]]) -> None:
+    """The book-wide 'straight to curly quotes' choice as one edit per quote. A quote inside
+    another chosen edit (a watermark being cut, a typed fix) is left to that edit; a chosen
+    space fix on the same quote ('me! " he said') takes the curly form."""
+    for doc in book.docs:
+        for para in doc.paragraphs:
+            chosen = by_para.setdefault(id(para), (para, []))[1]
+            same = {
+                (i.f.start, i.f.end): k
+                for k, i in enumerate(chosen)
+                if i.checker.id == choice.checker.id and i.custom is None
+            }
+            picked = range(len(chosen))  # the user's own edits (few); not the conversions added below
+            for f in choice.checker.conversions(para):
+                k = same.get((f.start, f.end))
+                if k is not None:
+                    chosen[k] = Issue(chosen[k].id, chosen[k].checker, para, f, chosen[k].original, True)
+                    continue
+                hit = [k for k in picked if f.start < chosen[k].f.end and chosen[k].f.start < f.end]
+                if not hit:
+                    chosen.append(Issue(-1, choice.checker, para, f, para.text[f.start : f.end], True))
+                elif len(hit) == 1:
+                    chosen[hit[0]] = _curl_inside(chosen[hit[0]], f, para.text)
+            if not chosen:
+                del by_para[id(para)]
+
+
+def _curl_inside(edit: Issue, quote, text: str) -> Issue:
+    """Curl a quote inside another fix ('"Damnation.â€™' -> '“Damnation.’') when that fix keeps
+    the text before it as it was; else leave the fix alone."""
+    rep, s = edit.f.replacement, edit.f.start
+    if edit.custom is not None or edit.f.op != "replace" or rep is None or quote.end - quote.start != 1:
+        return edit
+    o = quote.start - s
+    if rep[:o] != text[s : quote.start] or rep[o : o + 1] != text[quote.start]:
+        return edit
+    f = edit.f._replace(replacement=rep[:o] + quote.replacement + rep[o + 1 :])
+    return Issue(edit.id, edit.checker, edit.para, f, edit.original, edit.default)
+
+
+def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
+    """Apply the chosen issues. Returns (applied issues, skip messages).
+    Pass book when removing whole chapters: the spine and contents need updating."""
+    by_para: dict[int, tuple[Paragraph, list[Issue]]] = {}
+    structural: list[Issue] = []
+    applied: list[Issue] = []
+    skipped: list[str] = []
+    for i in issues:
+        if not i.fixable:
+            continue
+        if i.f.op == "replace":
+            by_para.setdefault(id(i.para), (i.para, []))[1].append(i)
+        else:
+            structural.append(i)
+    quotes = [i for i in structural if i.f.op == "convert_quotes"]
+    structural = [i for i in structural if i.f.op != "convert_quotes"]
+    if quotes and book is None:
+        skipped.append("quotes not converted (no book given)")
+    elif quotes:
+        _expand_quotes(quotes[0], book, by_para)
+    for para, items in by_para.values():
+        done = apply_text_edits(para, items, skipped)
+        if done:
+            para.doc.dirty = True
+            applied.extend(done)
+    for i in [i for i in structural if i.f.op == "strip_invisible"]:
+        structural.remove(i)
+        changed = False
+        text = i.para.text
+        stray = set(stray_zero_width(text))  # judged on the whole paragraph: 'was\ufeff<em>\u2014</em>' keeps it
+        for seg in i.para.segments:
+            if seg.attr:
+                v = seg_get(seg.el, seg.attr)
+                if v == text[seg.start : seg.end]:
+                    clean = "".join(ch for k, ch in enumerate(v, seg.start) if k not in stray)
+                else:  # changed by a text edit just now: judge it on its own
+                    clean = strip_zero_width(v)  # joiners inside emoji stay
+                if clean != v:
+                    seg_set(seg.el, seg.attr, clean)
+                    changed = True
+        if changed:
+            i.para.doc.dirty = True
+            applied.append(i)
+    if book is not None:
+        _sync_labels(applied, book)
+    docs = [i for i in structural if i.f.op == "remove_doc"]
+    structural = [i for i in structural if i.f.op != "remove_doc"]
+    order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
+    actions = {"merge_next": lambda i: merge_next(i.para), "remove_meta": lambda i: remove_meta(i.para.block)}
+    for i in sorted(structural, key=lambda i: (order[i.para.doc.href], i.para.index), reverse=True):
+        ok = actions.get(i.f.op, lambda i: remove_block(i.para.block))(i)
+        if ok:
+            i.para.doc.dirty = True
+            applied.append(i)
+        else:
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
+    if docs and book is None:
+        skipped.extend(f"{i.para.doc.href}: chapter not removed (no book given)" for i in docs)
+    elif docs:
+        remove_documents(book, {i.para.doc.href for i in docs})  # last: other fixes may touch these pages
+        applied.extend(docs)
+    return applied, skipped

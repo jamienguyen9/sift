@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=83"]               # older releases have known CVEs
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sift"
+version = "0.5.0"
+description = "Find and fix text problems in EPUB files, review them in a terminal UI, export EPUB or KEPUB."
+readme = "README.md"
+requires-python = ">=3.10"
+# Minimum versions are the oldest releases with no known vulnerabilities (checked with
+# pip-audit, October 2026). Never lower one without checking; after a new CVE, raise it here (CVE in
+# a comment), run `uv lock`, and add a flake.nix securityUpdates entry if nixpkgs lags behind.
+dependencies = [
+    "lxml>=6.1.0",                          # CVE-2026-41066 (external entities could read local files)
+    "rich>=14.2.0",
+    "textual>=8.2",
+    "pyspellchecker>=0.9",
+    "tomli>=2.0; python_version < '3.11'",  # themes.toml on Python 3.10
+    "fonttools>=4.60.2",                    # fonts for the Kobo; CVE-2025-66034, CVE-2023-45139
+    "brotli>=1.2.0",                        # .woff2 web fonts; CVE-2020-8927, CVE-2025-6176
+    # Security floors for libraries we don't import ourselves. pip keeps an old copy that is
+    # already installed if nothing asks for newer, so we ask.
+    "pygments>=2.20.0",                     # CVE-2026-4539 (ReDoS)
+    "markdown-it-py>=2.2.0",                # CVE-2023-26302/26303 (denial of service)
+]
+
+[project.optional-dependencies]
+hunspell = ["spylls>=0.1.7"]                # second dictionary, fewer false spelling flags
+grammar = [                                 # needs Java 17+ for a local LanguageTool server
+    "language_tool_python>=3.4",
+    # It downloads LanguageTool and talks HTTP, so keep the network stack patched:
+    "requests>=2.33.0",
+    "urllib3>=2.8.0",                       # CVE-2026-97687/97688/97689 and older
+    "idna>=3.15",                           # CVE-2026-45409
+    "certifi>=2024.7.4",                    # removed untrusted root certificates
+    "tqdm>=4.66.3",                         # CVE-2024-34062
+]
+dev = [
+    "pytest>=9.0.3",                        # CVE-2025-71176
+    "pytest-asyncio>=1.0",
+    "ruff>=0.16",
+    "pip-audit>=2.10",
+]
+
+[project.scripts]
+sift = "sift.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"sift.tui" = ["*.tcss"]                    # the shared stylesheet
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501", "E731"]                  # long regexes/word lists; small lambdas are fine
+
+[tool.ruff.lint.isort]
+known-first-party = ["sift"]

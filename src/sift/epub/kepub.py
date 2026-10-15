@@ -1,0 +1,122 @@
+"""Convert to Kobo KEPUB, with kepubify if installed or a built-in converter."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+from lxml import etree
+
+from sift.common.constants import BLOCK, SKIP
+from sift.epub.book import EpubBook
+from sift.epub.writer import write_epub
+from sift.epub.xmlutil import local
+from sift.files.library import scratch
+
+SENT = re.compile(r"[^.!?…]*(?:[.!?…]+['\"”’)\]]*\s*|$)")
+
+
+def sentence_fragments(text: str) -> list[str]:
+    """Split text into sentence pieces for Kobo spans (lossless)."""
+    frags = [f for f in SENT.findall(text) if f]
+    assert "".join(frags) == text, "sentence split lost text"
+    return frags
+
+
+def kepubify_tree(tree: etree._ElementTree) -> None:
+    """Add Kobo sentence spans and wrapper divs (like kepubify, ids differ)."""
+    root = tree.getroot()
+    ns = etree.QName(root).namespace
+
+    def q(t: str) -> str:
+        return f"{{{ns}}}{t}" if ns else t
+
+    body = tree.xpath("//*[local-name()='body']")
+    if not body or tree.xpath("//*[@class='koboSpan']"):
+        return
+    body = body[0]
+    st = {"p": 0, "s": 0}
+
+    def span(text: Optional[str]) -> etree._Element:
+        st["s"] += 1
+        sp = etree.Element(q("span"), {"class": "koboSpan", "id": f"kobo.{st['p']}.{st['s']}"})
+        sp.text = text
+        return sp
+
+    def frags(text: str) -> tuple[str, list[str]]:
+        lead = text[: len(text) - len(text.lstrip())]
+        return lead, sentence_fragments(text[len(lead) :])
+
+    def walk(el: etree._Element) -> None:
+        name = local(el.tag)
+        if name in BLOCK or name == "body":
+            st["p"], st["s"] = st["p"] + 1, 0
+        children = list(el)
+        if el.text and el.text.strip():
+            lead, fs = frags(el.text)
+            el.text = lead or None
+            for k, f in enumerate(fs):
+                el.insert(k, span(f))
+        for child in children:
+            cname = local(child.tag)
+            if cname == "img":
+                sp = span(None)
+                el.replace(child, sp)
+                sp.append(child)
+                sp.tail, child.tail = child.tail, None
+                child = sp
+            elif cname and cname not in SKIP:
+                walk(child)
+            if child.tail and child.tail.strip():
+                lead, fs = frags(child.tail)
+                child.tail = lead or None
+                pos = el.index(child)
+                for k, f in enumerate(fs):
+                    el.insert(pos + 1 + k, span(f))
+
+    walk(body)
+    cols = etree.Element(q("div"), id="book-columns")
+    inner = etree.SubElement(cols, q("div"), id="book-inner")
+    inner.text, body.text = body.text, None
+    for c in list(body):
+        inner.append(c)
+    body.append(cols)
+    head = tree.xpath("//*[local-name()='head']")
+    if head:
+        style = etree.SubElement(head[0], q("style"), type="text/css")
+        style.text = "div#book-inner { margin-top: 0; margin-bottom: 0; }"
+
+
+def make_kepub(book: EpubBook, out: Path) -> str:
+    """Write a KEPUB to out. Returns which converter was used (and why kepubify wasn't)."""
+    book.use_xhtml()  # Kobo's KEPUB engine reads XHTML only
+    exe = shutil.which("kepubify")
+    why = ""
+    if exe:
+        with tempfile.TemporaryDirectory() as td:
+            fixed = Path(td) / "fixed.epub"
+            target = Path(td) / "converted.kepub.epub"
+            write_epub(book, fixed)
+            try:
+                r = subprocess.run([exe, "-o", str(target), str(fixed)], capture_output=True, text=True, timeout=600)
+                if r.returncode == 0 and target.is_file():
+                    part = scratch(out.parent)
+                    try:  # copy next to out first, so out is never left half-written
+                        shutil.copyfile(target, part)  # a new file: normal permissions, not kepubify's 0600
+                        part.replace(out)
+                    finally:
+                        part.unlink(missing_ok=True)
+                    return "kepubify"
+                why = f"kepubify failed: {(r.stderr or r.stdout).strip()[:200]}"
+            except (OSError, subprocess.TimeoutExpired) as e:
+                why = f"kepubify could not run: {e}"
+    for d in book.docs:
+        if d.in_spine:
+            kepubify_tree(d.tree)
+            d.dirty = True
+    write_epub(book, out)
+    return f"built-in converter ({why})" if why else "built-in converter"
