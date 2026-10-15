@@ -1,0 +1,15 @@
+# Weekly pull requests for newer Python packages (uv.lock) and GitHub Actions.
+# Security updates are opened as soon as an advisory is published.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tools
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Tool output (never commit books or results)
+*.epub
+*.changes.json
+*.bak
+*.tmp
+*.part
+
+# Nix
+result
+result-*
+.direnv/
+
+# Local secrets
+.env
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

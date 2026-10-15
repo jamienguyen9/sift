@@ -1,0 +1,174 @@
+"""Website leftovers: footers, 'COMMENT' buttons and translator credit lines."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+
+from sift.checkers.base import INJECT, Checker, register
+from sift.clean.issues import Finding
+from sift.common.textutil import squash
+from sift.epub.xmlutil import local, removable
+
+SITE_JUNK = [
+    (
+        re.compile(r"if you find any errors\s*\(\s*broken links.*?as soon as possible\.?", re.I | re.S),
+        "site footer: “If you find any errors … report chapter …”",
+    ),
+    (
+        re.compile(r"find authori[sz]ed novels in webnovel.*?(?:for visiting|webnovel\.com)\s*[.。]?", re.I | re.S),
+        "site ad: “Find authorized novels in Webnovel …”",
+    ),
+    (
+        re.compile(r"please (?:go to|visit) \S+\s+to read the latest chapters?(?: for free)?\.?", re.I),
+        "site ad: “visit … to read the latest chapters”",
+    ),
+]
+
+
+NAV_JUNK_RX = re.compile(
+    r"(?i)^[-=*~_.:|<>()\[\]\s\u2013\u2014]*(?:comments?|report chapter|next chapter|previous chapter|"
+    r"prev chapter|chapter list|advertisements?|sponsored content|add to library|bookmark|read more)"
+    r"[-=*~_.:|<>()\[\]\s\u2013\u2014]*$"
+)  # '---Read More---' too, but not a line of dialogue ('"Comments?"')
+
+
+CREDIT_LABEL = (
+    r"(?:translator|translated by|editor|edited by|proofreader|proofread by|tl|tlc|ed|pr|qc|"
+    r"raw provider)s?"
+)
+
+
+# A credited name: 1-4 words, no sentence punctuation.
+CREDIT_NAME = r"[^\s:：|/&;.!?“”\"]+(?:\s[^\s:：|/&;.!?“”\"]+){0,3}"
+
+
+CREDIT_LINE_RX = re.compile(r"(?i)^\W*(?:" + CREDIT_LABEL + r"\s*[:：]\s*" + CREDIT_NAME + r"\s*(?:[|/,&;]\s*)?)+\W*$")
+
+
+CREDIT_NAME_RX = re.compile(
+    r"(?i)" + CREDIT_LABEL + r"\s*[:：]\s*(" + CREDIT_NAME + r")\s*(?=$|[|/&;]|" + CREDIT_LABEL + r"\s*[:：])"
+)
+
+
+_squash = squash  # short local name, used a lot below
+
+
+_DIGITS_RX = re.compile(r"\d+")
+
+
+def _shape(text: str) -> str:
+    """'Chapter 12 by X' and 'Chapter 13 by X' look the same: digits become '#'."""
+    return _DIGITS_RX.sub("#", text.lower())
+
+
+@register
+class SiteBoilerplate(Checker):
+    """Website leftovers: footers, 'COMMENT' buttons, credit lines, repeated junk."""
+
+    id, section, title, priority = "boilerplate", INJECT, "Site boilerplate & credits", 40
+
+    def prepare(self, book, cfg):
+        chapters = [d for d in book.docs if d.in_spine]
+        seen: dict[str, set[str]] = defaultdict(set)
+        names: Counter[str] = Counter()
+        for d in chapters:
+            for p in d.paragraphs:
+                t = p.squashed
+                if CREDIT_LINE_RX.match(t) and len(t) <= 160:
+                    names.update(n.strip() for n in CREDIT_NAME_RX.findall(t) if n.strip())
+                elif len(t) >= 40 and local(p.block.tag) not in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                    seen[_shape(t)].add(d.href)
+        floor = max(5, len(chapters) // 4)
+        self.repeated = {k: len(v) for k, v in seen.items() if len(v) >= floor}
+        self.total = max(len(chapters), 1)
+        known = sorted((re.escape(n) for n in names if len(n) <= 40), key=len, reverse=True)
+        self.inline_credit = (
+            re.compile(
+                r"(?i)^\W*(?:" + CREDIT_LABEL + r"\s*[:：]\s*(?:" + "|".join(known) + r")\s*(?:[|/,&;]\s*)?)+\s*"
+            )
+            if known
+            else None
+        )
+
+    def _whole(self, para, key, msg, default=True):
+        """Finding that removes the whole paragraph."""
+        op = "remove_block" if removable(para.block) else "note"
+        return Finding(0, len(para.text), None, key, msg, op=op, default=default)
+
+    def check(self, para):
+        if para.meta:
+            return
+        t = para.squashed
+        if not t:
+            return
+        for rx, key in SITE_JUNK:
+            m = rx.search(para.text)
+            if m:
+                if len(_squash(para.text[: m.start()] + para.text[m.end() :])) == 0:
+                    yield self._whole(para, key, "Remove this site footer/ad")
+                else:
+                    yield Finding(m.start(), m.end(), "", key, "Remove this site footer/ad")
+                return
+        if NAV_JUNK_RX.match(t):
+            yield self._whole(para, f"site button text: “{t}”", "Leftover website button/label")
+            return
+        if CREDIT_LINE_RX.match(t) and len(t) <= 160:
+            yield self._whole(para, "translator/editor credit line", f"“{t}”", default=False)
+            return
+        if self.inline_credit:
+            m = self.inline_credit.match(para.text)
+            if m and m.end() < len(para.text):
+                yield Finding(
+                    m.start(),
+                    m.end(),
+                    "",
+                    "translator/editor credit before the text",
+                    f"Remove “{_squash(m.group())}”",
+                    default=False,
+                )
+                return
+        n = self.repeated.get(_shape(t)) if self.repeated else None
+        if n:
+            yield self._whole(
+                para,
+                f"identical paragraph in {n / self.total:.0%} of chapters (likely boilerplate)",
+                f"“{t[:80]}” repeats in {n} chapters",
+                default=False,
+            )
+
+
+AD_SIGNALS = [
+    re.compile(r"(?i)download(?:ing)?\s+(?:our|the)\s+(?:mobile\s+)?app"),
+    re.compile(r"(?i)download\s+all\s+your\s+favou?rite\s+(?:light\s+)?novels"),
+    re.compile(r"(?i)stay\s+up\s+to\s+date\s+on\s+(?:light\s+)?novels"),
+    re.compile(r"(?i)\bj-?novels(?:\.\w+)?\b"),
+    re.compile(r"(?i)\bzerobooks\b"),
+]
+
+
+@register
+class AdPage(Checker):
+    """A short page that only advertises the site or app the book came from (JNovels, Zerobooks)."""
+
+    id, section, title = "ad_page", INJECT, "Distributor ad page"
+    MAX_WORDS = 150  # a real chapter is longer; ad pages are a few lines
+
+    def prepare(self, book, cfg):
+        self.ads: dict[str, int] = {}
+        for d in book.docs:
+            if not d.in_spine:
+                continue
+            body = " ".join(p.text for p in d.paragraphs if not p.meta)
+            if len(body.split()) > self.MAX_WORDS:
+                continue
+            hits = sum(1 for rx in AD_SIGNALS if rx.search(body))
+            if hits >= 2:
+                self.ads[d.href] = hits
+
+    def check(self, para):
+        if para.meta or para.doc.href not in self.ads:
+            return
+        if next(p for p in para.doc.paragraphs if not p.meta) is para:
+            msg = f"{para.doc.label} only advertises an app or site; removing it also removes it from the contents"
+            yield Finding(0, len(para.text), None, "advertises an app or site, nothing else", msg, op="remove_doc")

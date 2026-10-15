@@ -1,0 +1,59 @@
+"""Shared pytest fixtures: each loads a sample book and runs a full scan."""
+
+from __future__ import annotations
+
+import pytest
+
+from samples import MARKUP_CH, RI, make_epub, make_web_epub
+from sift.clean.scan import scan
+from sift.clean.spell import SpellBackend
+from sift.common.config import Config
+from sift.epub.book import EpubBook
+
+
+@pytest.fixture(autouse=True)
+def isolated_config(tmp_path, monkeypatch):
+    """Point settings, ignore lists and saved scans at temp folders (never ~/.config or ~/.cache)."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+
+@pytest.fixture()
+def scanned(tmp_path):
+    """The main sample book (names, quotes, whitespace traps), scanned."""
+    book = EpubBook(make_epub(tmp_path / "book.epub"))
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    assert cfg.spell is not None, "pyspellchecker should be installed for these tests"
+    book.load(cfg.base_lang)
+    issues = scan(book, cfg)
+    assert not [w for w in cfg.warnings if "error" in w.lower()], cfg.warnings
+    return book, cfg, issues
+
+
+@pytest.fixture()
+def web(tmp_path):
+    """A scraped web-novel sample (watermarks, lookalike letters, en_US tags)."""
+    book = EpubBook(make_web_epub(tmp_path / "web.epub"))
+    cfg = Config(lang=book.language)
+    cfg.spell = SpellBackend.create(cfg)
+    book.load(cfg.base_lang)
+    return book, cfg, scan(book, cfg)
+
+
+@pytest.fixture()
+def ri(tmp_path):
+    """A novelfull-style sample (zero-width spam, footers, credits)."""
+    book = EpubBook(make_epub(tmp_path / "ri.epub", ch1=RI))
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    book.load("en")
+    return book, cfg, scan(book, cfg)
+
+
+@pytest.fixture()
+def markup_book(tmp_path):
+    """A sample with structural markup problems (not scanned)."""
+    book = EpubBook(make_epub(tmp_path / "m.epub", ch1=MARKUP_CH))
+    book.load("en")
+    return book

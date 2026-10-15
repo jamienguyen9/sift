@@ -1,0 +1,138 @@
+"""Optional grammar checking through LanguageTool (needs Java or a server)."""
+
+from __future__ import annotations
+
+import bisect
+import time
+from collections import defaultdict
+
+from sift.checkers.base import GRAMMAR, Checker, register
+from sift.clean.issues import Finding
+from sift.common.config import Config
+from sift.common.textutil import WORD_RX, at_sentence_start
+from sift.epub.book import Paragraph
+
+
+@register
+class Grammar(Checker):
+    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks."""
+
+    id, section, title, default_selected = "grammar", GRAMMAR, "Grammar", False
+    # Rules that repeat other checkers or misfire on fiction.
+    NOISY = {
+        "WHITESPACE_RULE",
+        "COMMA_PARENTHESIS_WHITESPACE",
+        "EN_QUOTES",
+        "DOUBLE_PUNCTUATION",
+        "ENGLISH_WORD_REPEAT_RULE",
+        "ELLIPSIS",
+        "DASH_RULE",
+        "EN_UNPAIRED_QUOTES",
+        "EN_UNPAIRED_BRACKETS",
+        "UPPERCASE_SENTENCE_START",
+        "PUNCTUATION_PARAGRAPH_END",
+        "SENTENCE_WHITESPACE",
+        "TOO_LONG_SENTENCE",
+        "ENGLISH_WORD_REPEAT_BEGINNING_RULE",
+        "EN_CONTRACTION_SPELLING",
+        "MULTIPLICATION_SIGN",
+        "WORD_CONTAINS_UNDERSCORE",
+    }
+    NOISY_CATEGORIES = {"TYPOS", "CASING", "STYLE", "REDUNDANCY", "TYPOGRAPHY"}
+
+    def prepare(self, book, cfg):
+        self.results: dict[int, list[Finding]] = defaultdict(list)
+        self.enabled = cfg.grammar
+        if not cfg.grammar:
+            return
+        try:
+            import language_tool_python as ltp
+
+            tool = (
+                ltp.LanguageToolPublicAPI(cfg.lang)
+                if cfg.lt_public
+                else ltp.LanguageTool(cfg.lang, remote_server=cfg.lt_remote)
+                if cfg.lt_remote
+                else ltp.LanguageTool(cfg.lang)
+            )
+        except Exception as e:  # ImportError, missing Java, network
+            cfg.warnings.append(f"LanguageTool disabled: {e}")
+            self.enabled = False
+            return
+        sent: list[tuple[float, int]] = []
+        try:
+            for doc in book.docs:
+                for chunk, starts, paras in self._chunks(doc.paragraphs):
+                    if cfg.lt_public:  # public API: 20 req/min, 75 KB/min
+                        while True:
+                            sent = [(t, n) for t, n in sent if time.time() - t < 60]
+                            if len(sent) < 18 and sum(n for _, n in sent) + len(chunk) < 70_000:
+                                break
+                            time.sleep(1)
+                        sent.append((time.time(), len(chunk)))
+                    for m in tool.check(chunk):
+                        self._map(m, chunk, starts, paras, cfg)
+        except Exception as e:
+            cfg.warnings.append(f"LanguageTool error (partial results): {e}")
+        finally:
+            try:
+                tool.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _chunks(paras: list[Paragraph], limit: int = 18_000):
+        """Join paragraphs into text chunks small enough for one request."""
+        buf: list[str] = []
+        starts: list[int] = []
+        ps: list[Paragraph] = []
+        size = 0
+        for p in paras:
+            if size + len(p.text) + 2 > limit and buf:
+                yield "\n\n".join(buf), starts, ps
+                buf, starts, ps, size = [], [], [], 0
+            starts.append(size)
+            buf.append(p.text)
+            ps.append(p)
+            size += len(p.text) + 2
+        if buf:
+            yield "\n\n".join(buf), starts, ps
+
+    def _map(self, m, chunk: str, starts: list[int], paras: list[Paragraph], cfg: Config) -> None:
+        """Turn one LanguageTool match back into a Finding on its paragraph."""
+
+        def g(snake: str, camel: str):  # language_tool_python 3.x vs 2.x names
+            return getattr(m, snake, getattr(m, camel, None))
+
+        rule, length = g("rule_id", "ruleId"), g("error_length", "errorLength")
+        cat = (getattr(m, "category", "") or "").upper()
+        if rule in self.NOISY or (cat in self.NOISY_CATEGORIES and not (cat == "TYPOS" and cfg.lt_spelling)):
+            return
+        if m.offset is None or length is None:
+            return
+        k = bisect.bisect_right(starts, m.offset) - 1
+        if k < 0:
+            return
+        p, s = paras[k], m.offset - starts[k]
+        if s + length > len(p.text) or p.touches_virtual(s, s + length):
+            return
+        orig = p.text[s : s + length]
+        expected = g("matched_text", "matchedText")
+        if isinstance(expected, str) and expected and expected != orig:
+            return  # offsets drifted (e.g. astral chars): don't guess
+        if (
+            any(
+                w[0].isupper() and not at_sentence_start(p.text, s + i)
+                for i, w in ((mm.start(), mm.group()) for mm in WORD_RX.finditer(orig))
+            )
+            and rule
+            and ("CASE" in rule or "AGREEMENT" in rule)
+        ):
+            return  # names tripping case/agreement rules
+        reps = list(getattr(m, "replacements", None) or [])
+        self.results[id(p)].append(
+            Finding(s, s + length, reps[0] if reps else None, f"{rule}: “{orig}”", m.message or "")
+        )
+
+    def check(self, para):
+        yield from self.results.get(id(para), [])

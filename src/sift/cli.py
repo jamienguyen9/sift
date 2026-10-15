@@ -1,0 +1,503 @@
+"""Command-line entry point: `sift book.epub` cleans one file, plain `sift` opens the
+library browser. Other options edit metadata, split volumes, install fonts or test rules."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+from rich.markup import escape
+from rich.progress import Progress, TaskID
+
+from sift import session
+from sift.clean.cache import clear_cache
+from sift.clean.issues import IssueGroup
+from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
+from sift.common.config import default_ignore_file
+from sift.common.errors import EpubError
+from sift.common.textutil import normalize_lang
+from sift.device.kobo import eject, find_kobo
+from sift.epub.book import EpubBook
+from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
+from sift.epub.split import DEFAULT_PATTERN, SplitError, plan_volumes, read_contents, volume_names, write_volumes
+from sift.epub.writer import output_path, write_epub
+from sift.files.library import fmt_of, side_file, unique_path
+from sift.files.locks import unregister
+from sift.files.settings import forget_library, get_library, load_defaults, set_library
+from sift.session import Scanned, apply_and_write, backup, send_to_kobo, summary, write_log
+
+
+def non_negative(text: str) -> int:
+    """argparse type: a whole number, 0 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Command-line options."""
+    ap = argparse.ArgumentParser(
+        prog="sift",
+        description="Scan, review and fix EPUB files in a terminal UI. Run without a file to browse your library.",
+    )
+    ap.add_argument("epub", nargs="*", help="book(s) to clean (leave out to open the library browser)")
+    ap.add_argument(
+        "--auto",
+        action="store_true",
+        help="clean without the review screen, using the default fixes (several files ok)",
+    )
+    ap.add_argument(
+        "--format",
+        choices=["epub", "kepub"],
+        help="output format for --auto (default: your setting, else the book's own)",
+    )
+    ap.add_argument("--dir", help="set the library folder and open the browser")
+    ap.add_argument("--forget-dir", action="store_true", help="forget the saved library folder")
+    ap.add_argument("--meta", action="store_true", help="edit the book's metadata only (opens a form)")
+    ap.add_argument(
+        "--set",
+        action="append",
+        metavar="FIELD=VALUE",
+        help="set metadata without the form, e.g. --set title='My Book' --set 'authors=A & B' (repeatable)",
+    )
+    ap.add_argument("--chapters", action="store_true", help="list the book's chapters and their numbers")
+    ap.add_argument(
+        "--split",
+        metavar="RANGES",
+        help='split into volumes, e.g. --split "1-500, 501-1000, 1001-" or --split "every 500"',
+    )
+    ap.add_argument(
+        "--split-title", default=DEFAULT_PATTERN, help=f'volume title pattern (default "{DEFAULT_PATTERN}")'
+    )
+    ap.add_argument(
+        "-o", "--output", help="output file for one book, or a folder ending in / (default: <name>.fixed.epub)"
+    )
+    ap.add_argument("--lang", help="BCP-47 language (default: the book's dc:language, else en-US)")
+    ap.add_argument("--no-spelling", action="store_true")
+    ap.add_argument("--grammar", action="store_true", help="enable LanguageTool (local Java server by default)")
+    ap.add_argument("--lt-remote", help="URL of your own LanguageTool server")
+    ap.add_argument("--lt-public", action="store_true", help="use public API (rate limited; small books only)")
+    ap.add_argument("--lt-spelling", action="store_true", help="keep LanguageTool spelling (TYPOS) matches")
+    ap.add_argument("--ignore-words", help=f"word list to never flag (default: {default_ignore_file()})")
+    ap.add_argument(
+        "--spell-freq-ignore",
+        type=non_negative,
+        help="skip unknown words seen N+ times with no close correction (0=off; default 5)",
+    )
+    fonts = ap.add_argument_group("fonts for your Kobo")
+    fonts.add_argument("--fonts", nargs="+", metavar="PATH", help="font files, folders or .zip downloads to check")
+    fonts.add_argument("--to-kobo", action="store_true", help="with --fonts: install them on the connected Kobo")
+    fonts.add_argument("--out", metavar="DIR", help="with --fonts: write the Kobo-ready files to DIR instead")
+    fonts.add_argument("--no-kobo-fix", action="store_true", help="with --fonts: copy fonts without the Kobo fix")
+    fonts.add_argument("--kobo-fonts", action="store_true", help="list the fonts installed on the connected Kobo")
+    ap.add_argument("--theme", help="colour theme for this run (see --themes; Settings saves one for good)")
+    ap.add_argument("--themes", action="store_true", help="list colour themes, and check your themes.toml")
+    ap.add_argument("--rules", metavar="FILE", help="use this rules file instead of ~/.config/sift/rules.toml")
+    ap.add_argument("--no-rules", action="store_true", help="don't use your find-and-replace rules")
+    ap.add_argument("--test-rules", action="store_true", help="show what your rules would change in a book")
+    ap.add_argument("--no-cache", action="store_true", help="scan again even if this book was scanned before")
+    ap.add_argument("--clear-cache", action="store_true", help="delete all saved scans")
+    ap.add_argument("--report-only", action="store_true", help="print grouped report and exit")
+    return ap
+
+
+class RichProgress:
+    """Shows a session Progress as Rich progress bars in the terminal."""
+
+    def __init__(self) -> None:
+        self.bars = Progress()
+        self.tasks: dict[str, TaskID] = {}
+
+    def __enter__(self) -> "RichProgress":
+        self.bars.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.finish()
+        self.bars.stop()
+
+    def finish(self) -> None:
+        """Show every step so far as done (a new step means the older ones finished)."""
+        for task in self.bars.tasks:
+            self.bars.update(task.id, total=task.total or 1, completed=task.total or 1)
+
+    def __call__(self, stage: str, done: int, total: int) -> None:
+        if stage not in self.tasks:
+            self.finish()
+            self.tasks[stage] = self.bars.add_task(escape(stage), total=total or None)  # "[...]" in names
+        self.bars.update(self.tasks[stage], completed=done, total=total or None)
+
+
+def scan_book(src: Path, a: argparse.Namespace) -> Scanned:
+    """Scan with progress bars in the terminal, then print warnings and a summary."""
+    with RichProgress() as progress:
+        s = session.scan_book(src, a, progress)
+    for note in s.notes:
+        print(note)
+    print(s.stats())
+    return s
+
+
+def print_report(book: EpubBook, sections: dict[str, list[IssueGroup]]) -> None:
+    """Print the grouped issues (used by --report-only)."""
+    for name, gs in sections.items():
+        print(f"\n== {name} ==")
+        for g in gs:
+            sel = sum(i.default and i.fixable for i in g.issues)
+            mark = "x" if sel == len(g.issues) else "-" if sel else " "
+            print(f"  [{mark}] {g.checker.title}: {g.key} - {g.stats(book)}")
+
+
+def clean_one(src: Path, a: argparse.Namespace) -> int:
+    """Single-file mode: scan and review in the app, then write <name>.fixed.epub next to it."""
+    from sift.tui.app import FixerApp  # imported here: the UI and font tools are slow to load
+
+    if not src.is_file():
+        print(f"File not found: {src}", file=sys.stderr)
+        return 2
+    if a.report_only:
+        try:
+            s = scan_book(src, a)
+        except EpubError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        print_report(s.book, s.sections)
+        markup = session.pending_markup(s, {i.id for i in s.issues if i.default and i.fixable})
+        if markup:  # what is left once the ticked fixes are in
+            print(f"\n== Page structure (fixed only when chosen at the end) ==\n{markup}")
+        return 0
+    app = FixerApp(src=src, args=a)
+    result = app.run()
+    leave_if_abandoned(app)
+    if result is None or isinstance(result, str):
+        print(result or "No changes made.", file=sys.stderr if result else sys.stdout)
+        return 1 if result else 0
+    s, r = result
+    if r is None:
+        print(f"{src.name}: nothing to fix.")
+        return 0
+    for note in session.save_review(s, r, a):
+        print(note)
+    if r.choice is None:
+        print("No changes made.")
+        return 0
+    try:
+        out = output_path(src, a.output, r.choice[1])
+        backup(out)
+        print(f"Writing {out.name}...")
+        outcome = apply_and_write(s, r.choice, out)
+    except (EpubError, MetadataError, OSError) as e:
+        print(f"Error writing output: {e}", file=sys.stderr)
+        return 1
+    warning = write_log(side_file(out, ".changes.json"), outcome)
+    if warning:
+        print(warning, file=sys.stderr)
+    print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
+    if s.send_kobo:
+        print(send_to_kobo(out))
+    return 0
+
+
+def edit_one(src: Path, a: argparse.Namespace) -> int:
+    """Metadata only: `--set FIELD=VALUE` or the `--meta` form. Writes <name>.fixed.epub."""
+    from sift.tui.metadata import MetadataApp  # imported here: the UI and font tools are slow to load
+
+    if not src.is_file():
+        print(f"File not found: {src}", file=sys.stderr)
+        return 2
+    try:
+        book = EpubBook(src)
+        meta = read_metadata(book)
+        new = with_changes(meta, parse_assignments(a.set)) if a.set else MetadataApp(meta, src.name).run()
+        if new is None:
+            print("No changes made.")
+            return 0
+        changes = apply_metadata(book, new)
+        if not changes:
+            print("Nothing changed.")
+            return 0
+        out = output_path(src, a.output, fmt_of(src))
+        backup(out)
+        write_epub(book, out)
+    except (EpubError, MetadataError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    try:
+        side_file(out, ".changes.json").write_text(
+            json.dumps({"metadata": changes}, ensure_ascii=False, indent=1), "utf-8"
+        )
+    except OSError as e:  # the book itself is written
+        print(f"warning: could not save the change log: {e}", file=sys.stderr)
+    print("\n".join(f"  {c}" for c in changes))
+    print(f"Wrote {out}.")
+    return 0
+
+
+def auto_one(src: Path, a: argparse.Namespace) -> int:
+    """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub."""
+    d = load_defaults()
+    fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
+    try:
+        s = scan_book(src, a)
+        ids = {i.id for i in s.issues if i.default and i.fixable}
+        if not ids and not (s.markup and d.repair_markup):
+            print(f"{src.name}: nothing to fix.")
+            return 0
+        to_folder = a.output and (a.output.endswith(("/", "\\")) or Path(a.output).expanduser().is_dir())
+        out = output_path(src, a.output if a.output and (len(a.epub) == 1 or to_folder) else None, fmt)
+        backup(out)
+        outcome = apply_and_write(s, (ids, fmt, d.repair_markup), out)
+    except (EpubError, MetadataError, OSError) as e:
+        print(f"Error with {src.name}: {e}", file=sys.stderr)
+        return 1
+    warning = write_log(side_file(out, ".changes.json"), outcome)
+    if warning:
+        print(warning, file=sys.stderr)
+    print(f"{summary(outcome)}. Wrote {out} via {outcome.how}.")
+    return 0
+
+
+def fonts_command(a: argparse.Namespace) -> int:
+    """--fonts: report each family; with --to-kobo or --out, prepare and copy them."""
+    from sift.device.fonts import (  # imported here: the UI and font tools are slow to load
+        FontError,
+        install,
+        prepare,
+        read_fonts,
+    )
+
+    families, problems = read_fonts([Path(p).expanduser() for p in a.fonts])
+    for p in problems:
+        print(f"skipped: {p}", file=sys.stderr)
+    if not families:
+        print("No fonts found.", file=sys.stderr)
+        return 1
+    fix = not a.no_kobo_fix and load_defaults().kobo_font_fix
+    kobo = find_kobo() if a.to_kobo else None
+    if a.to_kobo and kobo is None:
+        print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
+        return 2
+    out = Path(a.out).expanduser() if a.out else None
+    failed = 0
+    for fam in families:
+        styles = ", ".join(fam.pick()) or "none usable"
+        print(f"{fam.name}: {styles}; kerning: {fam.kerning}")
+        for note in fam.notes():
+            print(f"    {note}")
+        if not (kobo or out):
+            continue
+        try:
+            prepared = prepare(fam, kobo_fix=fix)
+            if kobo:
+                written, replaced = install(kobo, prepared)
+                where = f"{kobo.name}" + (" (replaced an older version: restart the Kobo)" if replaced else "")
+            else:
+                out.mkdir(parents=True, exist_ok=True)
+                for name, data in prepared.files.items():
+                    unique_path(out / name).write_bytes(data)
+                where = str(out)
+        except (FontError, OSError) as e:
+            print(f"    could not prepare it: {e}", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"    -> {prepared.name}: {len(prepared.files)} file(s) to {where}. " + "; ".join(prepared.notes))
+    if kobo and load_defaults().eject:
+        print(eject(kobo)[1])
+    return 1 if failed else 0
+
+
+def list_kobo_fonts() -> int:
+    """--kobo-fonts: the font families on the connected Kobo."""
+    from sift.device.fonts import KOBO_FONTS_DIR, device_fonts  # imported here: the UI and font tools are slow to load
+
+    kobo = find_kobo()
+    if kobo is None:
+        print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
+        return 2
+    families = device_fonts(kobo)
+    for d in families:
+        print(f"{d.name}: {', '.join(f.name for f in d.files)}")
+    print(f"{len(families)} font families in {kobo.root / KOBO_FONTS_DIR}")
+    return 0
+
+
+def list_themes() -> int:
+    """--themes: every theme name, the current one marked, and problems in themes.toml."""
+    from sift.tui.theme import (  # imported here: the UI and font tools are slow to load
+        available_themes,
+        load_user_themes,
+        themes_file,
+    )
+
+    names, problems = available_themes()
+    current = load_defaults().theme
+    yours = {t.name for t in load_user_themes()[0]}
+    for name in names:
+        tags = [t for t, on in (("current", name == current), ("yours", name in yours)) if on]
+        print(f"{'*' if name == current else ' '} {name}" + (f"  ({', '.join(tags)})" if tags else ""))
+    path = themes_file()
+    print(f"\nYour themes: {path}" + ("" if path.exists() else " (not created yet: Settings > Create example)"))
+    for p in problems:
+        print(f"problem: {p}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def test_rules_command(src: Path, a: argparse.Namespace) -> int:
+    """--test-rules: what each rule would change in a book (nothing is written)."""
+    rules, problems = load_rules(Path(a.rules).expanduser() if a.rules else None)
+    for p in problems:
+        print(f"problem: {p}", file=sys.stderr)
+    for r in rules:
+        if r.warning:
+            print(f"warning: {r.name}: {r.warning}", file=sys.stderr)
+    if not rules:
+        print(f"No rules to test. Write some in {rules_file()} (or press u in the library).")
+        return 1 if problems else 0
+    try:
+        book = EpubBook(src)
+        book.load(normalize_lang(a.lang or "") or book.language or "en")
+    except (EpubError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    title = read_metadata(book).title
+    for r in report(rules, title, src.name, book_paragraphs(book)):
+        if not r.applies:
+            print(f"{r.rule.name}: not for this book (books = {r.rule.books})")
+            continue
+        print(f"{r.rule.name}: {r.count} match(es)" + (" (not ticked by default)" if not r.rule.selected else ""))
+        for ex in r.examples:
+            print(f"    {ex}")
+    return 1 if problems else 0
+
+
+def list_chapters(src: Path) -> int:
+    """--chapters: print each chapter's number and title, to help choose split ranges."""
+    try:
+        contents = read_contents(EpubBook(src))
+    except (EpubError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    how = "numbers from the chapter titles" if contents.numbered else "numbered by position"
+    print(f"{len(contents.chapters)} chapters ({how}); {len(contents.front)} front-matter file(s) go in every volume.")
+    try:
+        for c in contents.chapters:
+            print(f"{c.number:>6}  {c.label}")
+    except BrokenPipeError:  # piped into `head` or `less`, which stopped reading early
+        sys.stdout = open(os.devnull, "w")
+    return 0
+
+
+def split_one(src: Path, a: argparse.Namespace) -> int:
+    """--split: write the volumes next to the book. The book itself is not changed."""
+    try:
+        book = EpubBook(src)
+        contents = read_contents(book)
+        vols, warnings = plan_volumes(a.split, contents)
+        outs = [unique_path(src.with_name(n)) for n in volume_names(src, len(vols))]
+        for w in warnings:
+            print(f"warning: {w}")
+        titles = write_volumes(book, contents, vols, a.split_title, outs)
+    except (SplitError, MetadataError, EpubError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    for v, out, t in zip(vols, outs, titles):
+        print(f"  {out.name}: chapters {v.first}-{v.last} ({len(v.chapters)}), {t}")
+    print(f"Wrote {len(outs)} volumes.")
+    return 0
+
+
+def leave_if_abandoned(app) -> None:
+    """End the process now if the user quit during a stuck scan (it would wait for that thread)."""
+    if app.abandoned:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+
+def run_library(a: argparse.Namespace) -> int:
+    """Browse the library folder; cleaning, batches and everything else happen inside the app."""
+    from sift.tui.library import LibraryApp  # imported here: the UI and font tools are slow to load
+
+    if a.dir:
+        folder = Path(a.dir).expanduser()
+        if not folder.is_dir():
+            print(f"Not a folder: {folder}", file=sys.stderr)
+            return 2
+        set_library(folder)
+    app = LibraryApp(get_library(), args=a)
+    try:
+        app.run()
+    finally:
+        unregister(app._presence)  # in case the app ended without unmounting
+    leave_if_abandoned(app)
+    return 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Run the tool. Returns the process exit code."""
+    a = build_parser().parse_args(argv)
+    if a.forget_dir:
+        forget_library()
+        print("Forgot the saved library folder.")
+        return 0
+    if a.clear_cache:
+        print(f"Deleted {clear_cache()} saved scan(s).")
+        return 0
+    if a.themes:
+        return list_themes()
+    if a.kobo_fonts:
+        return list_kobo_fonts()
+    if a.fonts:
+        return fonts_command(a)
+    if a.theme:
+        from sift.tui import theme  # imported here: loading the UI is slow
+
+        names, _ = theme.available_themes()
+        if a.theme not in names:
+            print(f'Unknown theme "{a.theme}". Run sift --themes to see them all.', file=sys.stderr)
+            return 2
+        theme.OVERRIDE = a.theme
+    if a.rules and not Path(a.rules).expanduser().is_file():
+        print(f"Rules file not found: {a.rules}", file=sys.stderr)
+        return 2
+    if len(a.epub) > 1 and not a.auto:
+        print("To clean several files at once, add --auto (no review screen).", file=sys.stderr)
+        return 2
+    if a.auto:
+        if not a.epub:
+            print("--auto needs book files. In the library browser, mark books and press b.", file=sys.stderr)
+            return 2
+        missing = [f for f in a.epub if not Path(f).is_file()]
+        if missing:
+            print(f"File not found: {', '.join(missing)}", file=sys.stderr)
+            return 2
+        return max(auto_one(Path(f), a) for f in a.epub)
+    if a.epub:
+        src = Path(a.epub[0])
+        if a.split is not None and not a.split.strip():
+            print('--split needs ranges, like --split "1-500, 501-" or --split "every 500"', file=sys.stderr)
+            return 2
+        if (a.chapters or a.split or a.test_rules) and not src.is_file():
+            print(f"File not found: {src}", file=sys.stderr)
+            return 2
+        if a.chapters:
+            return list_chapters(src)
+        if a.test_rules:
+            return test_rules_command(src, a)
+        if a.split:
+            return split_one(src, a)
+        if a.meta or a.set:
+            return edit_one(src, a)
+        return clean_one(src, a)
+    if a.meta or a.set or a.chapters or a.split:
+        print("That option needs a book file. In the library browser use m (metadata) or v (split).", file=sys.stderr)
+        return 2
+    return run_library(a)
