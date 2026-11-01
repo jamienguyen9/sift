@@ -8,6 +8,7 @@ from collections import Counter
 from typing import Iterator, Optional
 
 from sift.checkers.base import TYPO, Checker, RegexChecker, register
+from sift.checkers.wordlists import TITLES
 from sift.clean.issues import Finding
 from sift.common.constants import SEPARATOR_RX, V_BREAK, V_OBJECT
 from sift.common.textutil import DASHES, EM_DASH, EN_DASH, before, in_url, span_back
@@ -59,7 +60,9 @@ class RepeatedWord(Checker):
     HYPHENS = "-\u2010\u2011"
     # correct as often as not
     MAYBE = {"her": "gave her her coat", "you": "told you you were right", "was": "all there was was noise"}
-    CLEFT = re.compile(r"\b(?:all|what|whatever|thing|only)\b", re.I)  # 'all there was was noise'
+    SUBJECT = re.compile(r"""(?:^|[.!?…]["”’']*\s+)["“‘']*([^\W\d_]+)\s+$""")  # one word opens the sentence
+    AFTER_TITLE = re.compile(r"""([^\W\d_]+)\.\s+["“‘']*[^\W\d_]+\s+$""")  # that '.' was 'Mr.'
+    NOT_SUBJECTS = {"all", "how", "that", "what", "whatever", "when", "where", "which", "who", "whoever", "why"}
     # 'heaven's will will', 'Your will will pass': the noun, then the verb
     OWNERS = {"his", "her", "my", "your", "our", "their", "its", "the", "a", "free", "own", "whose"}
     # Repetitions that are usually deliberate (emphasis, sound, idiom, 'had had').
@@ -238,7 +241,7 @@ class RepeatedWord(Checker):
                 key = f'"{lw} {lw}" (content word: may be deliberate)'
             elif w1.islower() and w2[0].isupper():
                 key, default = f'"{w1} {w2}" (capitalized: may be a name or title)', False  # 'a A grade'
-            elif lw in self.MAYBE and (lw != "was" or self._cleft(m)):
+            elif lw in self.MAYBE and (lw != "was" or not self._was_typo(m)):
                 key, default = f'"{lw} {lw}" (often right: "{self.MAYBE[lw]}")', False
             else:
                 key = f'"{lw} {lw}"'
@@ -246,9 +249,14 @@ class RepeatedWord(Checker):
                 default = False  # 'I I' is often a written stutter
             yield Finding(s, e, "", key, "Remove the duplicated word", default=default)
 
-    def _cleft(self, m: re.Match) -> bool:
-        """True if the sentence so far makes 'was was' correct English; 'It was was' stays a typo."""
-        return bool(self.CLEFT.search(re.split(r"[.!?…]", before(m.string, m.start()))[-1]))
+    def _was_typo(self, m: re.Match) -> bool:
+        """'It was was' is a typo; 'Whoever he was was gone' is English, so only a one-word subject counts."""
+        text = before(m.string, m.start())
+        first = self.SUBJECT.search(text)
+        if not first or first.group(1).lower() in self.NOT_SUBJECTS:
+            return False
+        title = self.AFTER_TITLE.search(text)
+        return not (title and title.group(1).lower() in TITLES)
 
     def _eligible(self, m: re.Match) -> bool:
         """False for repeats that are usually on purpose (m is a match on the visible text)."""

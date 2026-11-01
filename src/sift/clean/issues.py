@@ -49,6 +49,11 @@ class Issue:
     def snippet(self, width: int = 40) -> str:
         """The text around this issue on one line: '…all there [ was → ] was noise…'."""
         t, s, e = self.para.text, self.f.start, self.f.end
+        if not t.strip():
+            return "(empty paragraph)"
+        if self.f.op == "merge_next":
+            rest = self.para.doc.paragraphs[self.para.index + 1].text[:width]
+            return f"…{t[-width:]} [joins the next paragraph] {rest}…".replace(V_BREAK, " ")
         fix = self.replacement if self.f.op == "replace" else None
         change = self.original if fix is None else f"{self.original} → {fix}"
         text = ("…" if s > width else "") + t[max(0, s - width) : s] + f"[{change}]" + t[e : e + width]

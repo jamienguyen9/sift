@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from samples import MARKUP_CH, RI, make_epub, make_web_epub
@@ -9,6 +11,17 @@ from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
 from sift.epub.book import EpubBook
+
+LEVELS = {"component", "system", "robustness", "security", "regression"}
+
+
+def pytest_collection_modifyitems(config, items):
+    """Each test's marker is its top folder (pytest -m system), so a test can't sit outside a level."""
+    for item in items:
+        level = item.path.relative_to(Path(__file__).parent).parts[0]
+        if level not in LEVELS:
+            raise pytest.UsageError(f"{item.nodeid}: tests go in one of these folders: {', '.join(sorted(LEVELS))}")
+        item.add_marker(level)
 
 
 @pytest.fixture(autouse=True)

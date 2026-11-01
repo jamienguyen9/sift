@@ -100,6 +100,7 @@ def _reading_db(device, rel, percent):
 
     con = sqlite3.connect(device.root / ".kobo" / "KoboReader.sqlite")
     con.execute("CREATE TABLE content (ContentID, ContentType, ReadStatus, ___PercentRead, DateLastRead)")
+    con.execute("CREATE TABLE Bookmark (VolumeID)")
     con.execute("INSERT INTO content VALUES (?, 6, 0, ?, NULL)", (f"file:///mnt/onboard/{rel}", percent))
     con.commit()
     con.close()
@@ -108,6 +109,7 @@ def _reading_db(device, rel, percent):
 def test_send_replaces_the_same_book_under_another_name(device, tmp_path):
     book = make_meta_epub(tmp_path / "Story.epub")
     old = _sideload(device, "Author/Story - Author.epub", book)
+    _reading_db(device, "Other.epub", 0)  # the Kobo knows its books, and this one is unread
     dest, replaced, kept = send(book, device, as_kepub=True)
     assert dest == device.root / "Author" / "Story - Author.kepub.epub" and replaced and kept is None
     assert not old.exists()
@@ -135,3 +137,95 @@ def test_new_books_go_in_the_chosen_folder(device, tmp_path):
     book = make_epub(tmp_path / "Story.fixed.epub", ch1=CH1)
     dest, _, _ = send(book, device, as_kepub=False)
     assert dest == device.root / "books" / "novels" / "Story.epub"  # no '..', no hidden folder, no '.fixed'
+
+
+def test_a_book_stored_on_the_kobo_is_never_touched(device, tmp_path):
+    from sift.device.kobo import has_copy
+
+    own = _sideload(device, "Book.epub", make_meta_epub(tmp_path / "s.epub"))
+    before = own.read_bytes()
+    assert not has_copy(device, own)
+    dest, _, kept = send(own, device, as_kepub=True)  # it matches itself by title and authors
+    assert own.read_bytes() == before and dest == device.root / "Book.kepub.epub" and kept is None
+    fixed = device.root / "Book.fixed.epub"
+    fixed.write_bytes(make_epub(tmp_path / "f.epub", ch1=CH1).read_bytes())
+    dest, replaced, _ = send(fixed, device, as_kepub=False)  # '.fixed' must not map onto the original
+    assert own.read_bytes() == before and (dest, replaced) == (fixed, False)
+
+
+def test_placeholder_and_series_details_keep_books_apart():
+    from sift.device.kobo import _book_key
+    from sift.epub.metadata import BookMeta
+
+    assert _book_key(BookMeta(title="Untitled", authors=["Jo"])) is None
+    assert _book_key(BookMeta(title="Story", authors=["Unknown"])) is None
+    one, two = (BookMeta(title="Saga", authors=["Jo"], series="S", series_index=n) for n in "12")
+    assert _book_key(one) != _book_key(two)
+    same = BookMeta(title="SAGA", authors=["Jo"], series="S", series_index="1")  # red herring: only the case differs
+    assert _book_key(one) == _book_key(same)
+
+
+def test_placeholder_books_do_not_replace_each_other(device, tmp_path, monkeypatch):
+    from sift.epub.metadata import BookMeta
+
+    monkeypatch.setattr(kobo, "peek_metadata", lambda p: BookMeta(title="Untitled", authors=["Unknown"]))
+    other = _sideload(device, "Other.epub", make_epub(tmp_path / "Other.epub", ch1=CH1))
+    before = other.read_bytes()
+    dest, replaced, _ = send(make_meta_epub(tmp_path / "New.epub"), device, as_kepub=False)
+    assert other.read_bytes() == before and dest == device.root / "New.epub" and not replaced
+
+
+def test_a_case_only_difference_never_deletes_the_new_copy(device, tmp_path):
+    book = make_meta_epub(tmp_path / "Bar.epub")
+    old = _sideload(device, "Foo.EPUB", book)
+    _reading_db(device, "Other.epub", 0)
+    dest, replaced, kept = send(book, device, as_kepub=False)
+    assert dest == old and dest.exists() and replaced and kept is None  # on FAT, 'Foo.epub' would be this same file
+
+
+def test_a_different_book_with_the_target_name_survives(device, tmp_path):
+    book = make_meta_epub(tmp_path / "Zed.epub")
+    _sideload(device, "Story.epub", book)
+    other = _sideload(device, "Story.kepub.epub", make_epub(tmp_path / "x.epub", ch1=CH1))
+    before = other.read_bytes()
+    _reading_db(device, "Other.epub", 0)
+    dest, _, _ = send(book, device, as_kepub=True)
+    assert other.read_bytes() == before and dest.name == "Story (2).kepub.epub"
+
+
+@pytest.mark.parametrize("state", ["no database", "journal", "notes"])
+def test_when_in_doubt_the_older_copy_stays(device, tmp_path, state):
+    import sqlite3
+
+    book = make_meta_epub(tmp_path / "Story.epub")
+    old = _sideload(device, "Story - Author.epub", book)
+    db = device.root / ".kobo" / "KoboReader.sqlite"
+    if state != "no database":
+        _reading_db(device, "Other.epub", 0)
+    if state == "journal":
+        db.with_name(db.name + "-wal").write_bytes(b"unsaved")
+    if state == "notes":
+        con = sqlite3.connect(db)
+        con.execute("INSERT INTO Bookmark VALUES ('file:///mnt/onboard/Story - Author.epub')")
+        con.commit()
+        con.close()
+    _, replaced, kept = send(book, device, as_kepub=True)
+    assert kept == old and old.exists() and not replaced
+
+
+def test_a_new_book_takes_your_rename_pattern(device, tmp_path):
+    from sift.files.settings import Defaults, save_defaults
+
+    save_defaults(Defaults(rename_pattern="{title}"))
+    meta = kobo.peek_metadata(make_meta_epub(tmp_path / "x.epub"))
+    dest, _, _ = send(make_meta_epub(tmp_path / "x.epub"), device, as_kepub=False)
+    assert dest.name == kobo.safe_name(meta.title) + ".epub"
+
+
+def test_send_dialog_warns_about_a_copy_under_another_name(device, tmp_path):
+    from sift.device.kobo import has_copy
+
+    book = make_meta_epub(tmp_path / "Story.epub")
+    assert not has_copy(device, book)  # red herring: nothing there yet
+    _sideload(device, "Author/Story - Author.epub", book)
+    assert has_copy(device, book)

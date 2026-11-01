@@ -49,7 +49,8 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             if d.rename_pattern:
                 yield Checkbox(Text(f"Rename: {d.rename_pattern}"), value=d.rename_after_clean, id="rename")
             if self.kobo_name:
-                yield Checkbox(Text(f"Copy to {self.kobo_name} and eject it"), value=d.send_to_kobo, id="send-kobo")
+                label = f"Copy to {self.kobo_name}{' and eject it' if d.eject else ''}"
+                yield Checkbox(Text(label), value=d.send_to_kobo, id="send-kobo")
             with Horizontal():
                 yield Button("Clean as EPUB", id="epub", variant="primary")
                 yield Button("Clean as KEPUB", id="kepub", variant="warning")

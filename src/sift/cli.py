@@ -65,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CHECK[:GROUP]",
         help="with --auto: leave out these fixes, e.g. --skip 'repeat:was was' (--context shows the names)",
     )
+    ap.add_argument(
+        "--to-kobo",
+        action="store_true",
+        help="with --auto: copy the cleaned books to the connected Kobo; with --fonts: install them on it",
+    )
     ap.add_argument("--dir", help="set the library folder and open the browser")
     ap.add_argument("--forget-dir", action="store_true", help="forget the saved library folder")
     ap.add_argument("--meta", action="store_true", help="edit the book's metadata only (opens a form)")
@@ -100,11 +105,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fonts = ap.add_argument_group("fonts for your Kobo")
     fonts.add_argument("--fonts", nargs="+", metavar="PATH", help="font files, folders or .zip downloads to check")
-    fonts.add_argument(
-        "--to-kobo",
-        action="store_true",
-        help="with --fonts: install them on the connected Kobo; with --auto: copy the cleaned books to it",
-    )
     fonts.add_argument("--out", metavar="DIR", help="with --fonts: write the Kobo-ready files to DIR instead")
     fonts.add_argument("--no-kobo-fix", action="store_true", help="with --fonts: copy fonts without the Kobo fix")
     fonts.add_argument("--kobo-fonts", action="store_true", help="list the fonts installed on the connected Kobo")
@@ -118,12 +118,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--report-only", action="store_true", help="print grouped report and exit")
     ap.add_argument(
         "--context",
-        nargs="?",
-        const=3,
-        type=non_negative,
-        metavar="N",
-        help="with --report-only: show each check's name and N examples per group in their sentences (default 3)",
+        action="store_true",
+        help="with --report-only: show each check's name and examples from the book",
     )
+    ap.add_argument("--examples", type=non_negative, metavar="N", help="with --context: examples per group (default 3)")
     return ap
 
 
@@ -152,6 +150,12 @@ class RichProgress:
             self.finish()
             self.tasks[stage] = self.bars.add_task(escape(stage), total=total or None)  # "[...]" in names
         self.bars.update(self.tasks[stage], completed=done, total=total or None)
+
+
+def show_backup(bak: Optional[Path]) -> None:
+    """Say so when an earlier output was kept beside the new one."""
+    if bak:
+        print(f"Kept the earlier output as {bak.name}.")
 
 
 def scan_book(src: Path, a: argparse.Namespace) -> Scanned:
@@ -190,7 +194,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         except EpubError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
-        print_report(s.book, s.sections, a.context)
+        print_report(s.book, s.sections, (3 if a.examples is None else a.examples) if a.context else None)
         markup = session.pending_markup(s, {i.id for i in s.issues if i.default and i.fixable})
         if markup:  # what is left once the ticked fixes are in
             print(f"\n== Page structure (fixed only when chosen at the end) ==\n{markup}")
@@ -212,7 +216,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         return 0
     try:
         out = output_path(src, a.output, r.choice[1])
-        backup(out)
+        show_backup(backup(out))
         print(f"Writing {out.name}...")
         outcome = apply_and_write(s, r.choice, out)
     except (EpubError, MetadataError, OSError) as e:
@@ -246,7 +250,7 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
             print("Nothing changed.")
             return 0
         out = output_path(src, a.output, fmt_of(src))
-        backup(out)
+        show_backup(backup(out))
         write_epub(book, out)
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -272,8 +276,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub.
     Adds the book to finals (what --to-kobo copies)."""
     d = load_defaults()
-    wanted = "kepub" if a.to_kobo and kobo_wants_kepub(a) else None
-    fmt = a.format or wanted or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
+    fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
     try:
         s = scan_book(src, a)
         ids = {i.id for i in s.issues if i.default and i.fixable}
@@ -287,7 +290,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
             return 0
         to_folder = a.output and (a.output.endswith(("/", "\\")) or Path(a.output).expanduser().is_dir())
         out = output_path(src, a.output if a.output and (len(a.epub) == 1 or to_folder) else None, fmt)
-        backup(out)
+        show_backup(backup(out))
         outcome = apply_and_write(s, (ids, fmt, d.repair_markup), out)
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error with {src.name}: {e}", file=sys.stderr)
@@ -308,8 +311,15 @@ def auto_many(a: argparse.Namespace) -> int:
     finals: list[Path] = []
     code = max(auto_one(Path(f), a, finals) for f in a.epub)
     if a.to_kobo:
+        copied = False
         for f in finals:
-            print(send_to_kobo(f, eject_after=f is finals[-1], as_kepub=kobo_wants_kepub(a)))
+            worked, message = session.copy_to_kobo(f, kobo_wants_kepub(a))
+            print(message, file=sys.stdout if worked else sys.stderr)
+            copied = copied or worked
+            code = code if worked else max(code, 1)
+        note = session.eject_kobo() if copied else ""  # once, even if the last copy failed
+        if note:
+            print(note)
     return code
 
 
@@ -522,8 +532,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     if (a.skip or a.to_kobo) and not a.auto:
         print("--skip and --to-kobo need --auto (or --to-kobo with --fonts).", file=sys.stderr)
         return 2
-    if a.context is not None and not a.report_only:
-        print("--context needs --report-only.", file=sys.stderr)
+    if (a.context or a.examples is not None) and not a.report_only:
+        print("--context and --examples need --report-only.", file=sys.stderr)
+        return 2
+    if a.examples is not None and not a.context:
+        print("--examples needs --context.", file=sys.stderr)
         return 2
     if a.auto:
         if not a.epub:

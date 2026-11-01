@@ -77,4 +77,19 @@ def test_was_was_is_often_right(tmp_path):
     was = next(i for i in found(issues, "repeat") if "barbarous" in i.para.text)
     assert not was.default and "often right" in was.f.group  # listed, not ticked
     typo = next(i for i in found(issues, "repeat") if "collective" in i.para.text)
-    assert typo.default  # red herring: nothing in the sentence makes this one right
+    assert typo.default  # red herring: 'It' is all there is before it
+
+
+def test_was_was_after_a_clause_stays_unticked(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    right = [
+        "Whoever he was was gone from the valley by then.",
+        "Where he was was dark and cold for most of the year.",
+        "Who she was was a mystery to all of the others.",
+        "That he was was obvious to the others in the room.",
+        "All Mr. Smith was was tired after the long road.",
+        "Whoever was was gone by the time the others came.",
+    ]
+    _, issues = scan_chapter(tmp_path / "b.epub", HEAD + "".join(f"<p>{t}</p>" for t in right) + TAIL)
+    assert len(found(issues, "repeat")) == len(right) and not [i for i in found(issues, "repeat") if i.default]

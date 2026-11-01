@@ -349,3 +349,46 @@ async def test_report_screen(tmp_path):
         await pilot.press("enter")
         await pilot.pause()
         assert not isinstance(app.screen, ReportScreen)
+
+
+async def test_a_kept_copy_is_a_note_not_a_failure(tmp_path, monkeypatch):
+    lib = make_meta_library(tmp_path)
+    root = tmp_path / "KOBOeReader"
+    (root / ".kobo").mkdir(parents=True)
+    monkeypatch.setenv(KOBO_ENV, str(root))
+    monkeypatch.setattr("sift.tui.library.eject", lambda k: (True, "ejected."))
+    monkeypatch.setattr(
+        "sift.tui.library.send", lambda p, k, as_kepub: (root / "New.kepub.epub", False, root / "Old.epub")
+    )
+    app = LibraryApp(lib)
+    shown = []
+    async with app.run_test(size=(150, 30)) as pilot:
+        monkeypatch.setattr(app, "notify", lambda message, **kw: shown.append((message, kw.get("severity"))))
+        await pilot.pause()
+        await pilot.press("k")
+        await pilot.pause()
+        await pilot.click("#kepub")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.press("q")
+    message, severity = shown[-1]
+    assert "stays on it too" in message and "Failed" not in message and severity == "information"
+
+
+async def test_kobo_checkbox_only_promises_an_eject_when_it_will(tmp_path):
+    from textual.app import App
+    from textual.widgets import Checkbox
+
+    from sift.files.settings import Defaults
+
+    for eject, label in ((True, "Copy to Kobo and eject it"), (False, "Copy to Kobo")):
+        screen = BatchScreen([tmp_path / "a.epub"], Defaults(eject=eject), "Kobo")
+
+        class Host(App):
+            def on_mount(self):
+                self.push_screen(screen)
+
+        app = Host()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            assert str(app.screen.query_one("#send-kobo", Checkbox).label) == label

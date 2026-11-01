@@ -13,7 +13,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Checkbox, Label
 
-from sift.device.kobo import Kobo, device_name, existing_copy
+from sift.device.kobo import Kobo, has_copy
 from sift.files.library import fmt_of, shown_name
 from sift.files.settings import Defaults
 from sift.tui.screens import DIALOG_CSS
@@ -47,9 +47,12 @@ class KoboScreen(ModalScreen[Optional[SendChoice]]):
             yield Label(Text(f"Send {what} to {self.kobo.name} ({self.kobo.root})?"))
             if not all_kepub:
                 yield Label("KEPUB is Kobo's faster format, with better page turns and stats.", classes="note")
-            older = [existing_copy(self.kobo, device_name(b, k)) for b in self.books for k in (True, False)]
-            if any(older):
-                yield Label("Copies already on the Kobo are replaced (your reading position is kept).", classes="note")
+            if any(has_copy(self.kobo, b) for b in self.books):
+                yield Label(
+                    "Copies already on the Kobo are replaced. Your reading position is kept if the file name and "
+                    "format stay the same; a copy you have started under another name or format stays too.",
+                    classes="note",
+                )
             yield Checkbox("Eject the Kobo when done", value=self.defaults.eject, id="eject")
             with Horizontal():
                 if all_kepub:

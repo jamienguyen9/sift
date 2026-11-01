@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 from textual.app import App
 from textual.widgets import Select
@@ -151,3 +154,21 @@ async def test_switching_back_to_textuals_default_theme_is_saved(tmp_path):
         app.theme = "textual-dark"
         await pilot.pause()
     assert load_defaults().theme == "textual-dark"
+
+
+SRC = Path(__file__).resolve().parents[3] / "src" / "sift"
+
+
+def test_no_hard_coded_colours_in_the_ui():
+    """Rule 11: colours come from the theme (CSS variables or tui.theme.style)."""
+    named = r"(?:red|green|yellow|blue|cyan|magenta|white|black|grey\d*|#[0-9a-fA-F]{3,6})"
+    rx = re.compile(r"""style=["'][^"']*\b""" + named + r"""\b|["'](?:bold |italic )?""" + named + r"""["']\)""")
+    assert (SRC / "tui" / "theme.py").is_file()  # a wrong path would find nothing and pass
+    found = [
+        f"{f.name}:{n}"
+        for f in (SRC / "tui").glob("*.py")
+        if f.name != "theme.py"  # the themes themselves
+        for n, line in enumerate(f.read_text("utf-8").splitlines(), 1)
+        if rx.search(line)
+    ]
+    assert found == []

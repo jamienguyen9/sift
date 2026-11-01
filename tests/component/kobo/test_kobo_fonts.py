@@ -1,4 +1,4 @@
-"""Fonts for the Kobo: reading families, picking styles, the Kobo fix, and the device folder."""
+"""Fonts for the Kobo: reading families, picking styles, the Kobo fix, and installing on the device."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from font_samples import make_family, make_font
-from sift import cli
 from sift.device import fonts
 from sift.device.fonts import (
     FontFamily,
@@ -155,70 +154,9 @@ def test_install_replace_and_remove(tmp_path, kobo):
     assert remove(on_device[0]) == 4 and device_fonts(kobo) == []
 
 
-def test_cli_fonts(tmp_path, kobo, monkeypatch, capsys):
-    make_family(tmp_path / "src")
-    assert cli.main(["--fonts", str(tmp_path / "src")]) == 0
-    assert "Test Serif: Regular, Italic, Bold, BoldItalic; kerning: GPOS" in capsys.readouterr().out
-    assert cli.main(["--fonts", str(tmp_path / "src"), "--out", str(tmp_path / "out")]) == 0
-    assert len(list((tmp_path / "out").glob("KFTestSerif-*.ttf"))) == 4
-    monkeypatch.setattr(cli, "eject", lambda k: (True, "ejected"))
-    assert cli.main(["--fonts", str(tmp_path / "src"), "--to-kobo", "--no-kobo-fix"]) == 0
-    assert sorted(p.name for p in (kobo.root / "fonts").iterdir())[0] == "TestSerif-Bold.ttf"
-    assert cli.main(["--kobo-fonts"]) == 0
-    assert "Test Serif: TestSerif-Bold.ttf" in capsys.readouterr().out
-    assert cli.main(["--fonts", str(tmp_path / "nothing-here")]) == 1
-
-
 def test_family_with_no_usable_style():
     with pytest.raises(fonts.FontError, match="no Regular"):
         prepare(FontFamily("Empty", []))
-
-
-async def test_fonts_screen_install_and_remove(tmp_path, kobo, monkeypatch):
-    from textual.widgets import Checkbox, DataTable, Input
-
-    from sift.files.settings import load_defaults
-    from sift.tui import fonts as fonts_ui
-    from sift.tui.fonts import ConfirmScreen, FontsScreen
-    from sift.tui.library import LibraryApp
-    from sift.tui.paths import PathScreen
-
-    make_family(tmp_path / "MyFonts")
-    (tmp_path / "Books").mkdir()
-    ejected = []
-    monkeypatch.setattr(fonts_ui, "eject", lambda k: ejected.append(k) or (True, "ejected"))
-    app = LibraryApp(tmp_path / "Books")
-    async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.pause()
-        await pilot.press("f")
-        await pilot.pause()
-        assert isinstance(app.screen, PathScreen)  # no fonts folder yet: asks for one
-        app.screen.query_one(Input).value = str(tmp_path / "MyFonts")
-        await pilot.press("enter")
-        await pilot.pause()
-        screen = app.screen
-        assert isinstance(screen, FontsScreen)
-        local = screen.query_one("#local", DataTable)
-        assert [str(c) for c in local.get_row_at(0)[:3]] == ["Test Serif", "R I B BI", "GPOS"]
-        screen.query_one("#eject", Checkbox).value = True
-        await pilot.press("i")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        assert sorted(p.name for p in (kobo.root / "fonts").iterdir())[0] == "KFTestSerif-Bold.ttf"
-        assert local.get_row_at(0)[3] == "yes" and len(ejected) == 1
-        device = screen.query_one("#device", DataTable)
-        assert [str(c) for c in device.get_row_at(0)[:2]] == ["KF Test Serif", "4"]
-        await pilot.press("d")
-        await pilot.pause()
-        assert isinstance(app.screen, ConfirmScreen)
-        await pilot.click("#yes")
-        await pilot.pause()
-        assert not list((kobo.root / "fonts").iterdir()) and device.row_count == 0
-        await pilot.press("escape")
-        await pilot.pause()
-        assert not isinstance(app.screen, FontsScreen)
-    d = load_defaults()
-    assert d.fonts_folder == str((tmp_path / "MyFonts").resolve()) and d.eject is True
 
 
 def test_a_font_name_cannot_point_outside_the_fonts_folder(tmp_path):

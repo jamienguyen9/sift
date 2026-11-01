@@ -148,7 +148,7 @@ sift book.epub --report-only   # print the grouped report, change nothing
 | `--auto` | No review screen: apply the default fixes (works with several files) |
 | `--format epub\|kepub` | Output format for `--auto` (default: your setting, else the book's own format) |
 | `--skip CHECK[:GROUP]` | With `--auto`: leave out these fixes, e.g. `--skip 'repeat:was was'` (repeatable) |
-| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo, then eject it as your settings say |
+| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo (as KEPUB if your settings say; your local files keep their format), then eject it as your settings say |
 | `--no-cache` / `--clear-cache` | Scan again / delete all saved scans |
 | `--test-rules` | Show what your rules would change in a book, change nothing (see Your rules) |
 | `--rules FILE` / `--no-rules` | Use another rules file / skip your rules for this run |
@@ -165,7 +165,8 @@ sift book.epub --report-only   # print the grouped report, change nothing
 | `--ignore-words FILE` | Extra words to never flag |
 | `--spell-freq-ignore N` | Treat unknown words seen N+ times as jargon (default 5, 0 = off) |
 | `--report-only` | Report and exit |
-| `--context [N]` | With `--report-only`: show each check's name for `--skip`, and N examples per group in their sentences (default 3) |
+| `--context` | With `--report-only`: show each check's name for `--skip`, and examples from the book |
+| `--examples N` | With `--context`: examples per group (default 3) |
 
 The scan options (`--lang`, `--no-spelling`, `--grammar`, `--ignore-words`, `--spell-freq-ignore`,
 `--rules`, `--no-rules`) also work in library mode.
@@ -395,9 +396,11 @@ Characters the Kobo's FAT storage can't hold (`: ? * " < > |`) are left out of t
 device, so `Re:Zero.epub` arrives as `Re-Zero.epub`.
 If the book is already on the Kobo (same file name, any folder), that copy is replaced in place,
 so your reading position is kept. A copy under another file name but with the same title and authors
-is replaced too, unless you have started reading it: then both stay and Sift tells you. This is the one
-time Sift deletes a file you already had: an unread second copy of the book, on the Kobo only. Other books
-go to the **Folder on the Kobo** from Settings (the top of the drive if empty). The Kobo is found
+(and the same place in a series) is replaced too, unless you have started reading it or Sift can't tell:
+then both stay and Sift tells you. This is the one time Sift deletes a file you already had: an unread
+second copy of the book, on the Kobo only. Books without a real title or author are never matched, and
+a book already stored on the Kobo is never overwritten or deleted. Other books go to the **Folder on the
+Kobo** from Settings (the top of the drive if empty), named by your rename pattern if you set one. The Kobo is found
 by the hidden `.kobo` folder on the drive (Linux, macOS and Windows); ejecting uses `udisksctl`,
 `gio` or `umount` on Linux, `diskutil` on macOS and Explorer on Windows. If your Kobo is mounted
 somewhere unusual, set `SIFT_KOBO=/path/to/kobo`.
@@ -467,7 +470,7 @@ like Charlie in Flowers for Algernon) gets one group for its words.
 
 ```bash
 uv sync --all-extras          # exact versions from uv.lock (or: pip install -e ".[dev,hunspell]")
-uv run pytest                 # about 400 tests, under a minute
+uv run pytest                 # about 400 tests, under a minute (tests/README.md is the test plan)
 uv run ruff check . && uv run ruff format .
 ```
 
@@ -534,7 +537,7 @@ java -jar epubcheck.jar book.fixed.epub   # must not add errors
 ```
 
 When a real book shows a false positive, copy the smallest piece of text that triggers it into
-a sample in `tests/samples.py` and add a test that it is not flagged.
+a sample in `tests/support/samples.py` and add a test that it is not flagged.
 
 ### Security
 
@@ -550,7 +553,7 @@ Books come from the internet, so Sift treats them as untrusted:
 - Outputs go to temp files first and originals move to `old/`; nothing is overwritten.
 - Rules that can backtrack for ages, like `(a+)+`, get a warning.
 
-`tests/epub/test_security.py` checks the parser settings with booby-trapped books.
+`tests/security/test_untrusted_books.py` checks the parser settings with booby-trapped books.
 
 Each dependency minimum in `pyproject.toml` is the oldest release with no known vulnerability,
 with the CVE in a comment, so don't lower one without checking. Transitive packages that matter
