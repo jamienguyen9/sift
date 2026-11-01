@@ -210,3 +210,22 @@ def test_impossible_dates_and_numbers_are_refused(tmp_path, values):
     book = EpubBook(make_meta_epub(tmp_path / "m.epub"))
     with pytest.raises(MetadataError):
         apply_metadata(book, with_changes(read_metadata(book), values))
+
+
+def test_kepubify_is_pointed_at_the_cover_image(tmp_path):
+    from sift.epub.metadata import OPF, cover_item, point_at_cover_image
+
+    book = EpubBook(make_meta_epub(tmp_path / "b.epub"))
+    root = book.opf_doc().tree.getroot()
+    item = cover_item(book)
+    for meta in root.findall(f".//{OPF}meta"):
+        if meta.get("name") == "cover":
+            meta.getparent().remove(meta)
+    item.set("properties", "cover-image")
+    point_at_cover_image(book)
+    names = {m.get("name"): m.get("content") for m in root.findall(f".//{OPF}meta")}
+    assert names["cover"] == item.get("id") and book.opf_doc().dirty
+
+    other = EpubBook(make_meta_epub(tmp_path / "c.epub", version=2, cover=False))  # red herring: no cover image, no tag
+    point_at_cover_image(other)
+    assert not [m for m in other.opf_doc().tree.getroot().findall(f".//{OPF}meta") if m.get("name") == "cover"]

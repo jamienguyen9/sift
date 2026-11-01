@@ -4,6 +4,7 @@ chosen theme is saved in settings.json."""
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Optional
 
@@ -11,7 +12,7 @@ from textual.app import App
 from textual.color import Color, ColorParseError
 from textual.theme import BUILTIN_THEMES, Theme
 
-from sift.common.config import config_dir, tomllib
+from sift.common.config import config_dir
 from sift.files.settings import load_defaults, save_defaults
 
 DEFAULT_THEME = "galaxy"

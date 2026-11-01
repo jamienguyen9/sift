@@ -36,7 +36,7 @@ listed unselected, so nothing changes unless you pick it.
 
 ## Install
 
-Needs Python 3.10+. Install it as a command you can run from any folder, like `git` or `claude`:
+Needs Python 3.11+. Install it as a command you can run from any folder, like `git` or `claude`:
 
 ```bash
 # with uv (https://docs.astral.sh/uv/)
@@ -147,6 +147,8 @@ sift book.epub --report-only   # print the grouped report, change nothing
 | --- | --- |
 | `--auto` | No review screen: apply the default fixes (works with several files) |
 | `--format epub\|kepub` | Output format for `--auto` (default: your setting, else the book's own format) |
+| `--skip CHECK[:GROUP]` | With `--auto`: leave out these fixes, e.g. `--skip 'repeat:was was'` (repeatable) |
+| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo, then eject it as your settings say |
 | `--no-cache` / `--clear-cache` | Scan again / delete all saved scans |
 | `--test-rules` | Show what your rules would change in a book, change nothing (see Your rules) |
 | `--rules FILE` / `--no-rules` | Use another rules file / skip your rules for this run |
@@ -163,6 +165,7 @@ sift book.epub --report-only   # print the grouped report, change nothing
 | `--ignore-words FILE` | Extra words to never flag |
 | `--spell-freq-ignore N` | Treat unknown words seen N+ times as jargon (default 5, 0 = off) |
 | `--report-only` | Report and exit |
+| `--context [N]` | With `--report-only`: show each check's name for `--skip`, and N examples per group in their sentences (default 3) |
 
 The scan options (`--lang`, `--no-spelling`, `--grammar`, `--ignore-words`, `--spell-freq-ignore`,
 `--rules`, `--no-rules`) also work in library mode.
@@ -287,7 +290,7 @@ replaced. Names never overwrite another file. The original in `old/` is renamed 
 ### Settings (`s`)
 
 Saved in `~/.config/sift/settings.json` and used to pre-fill every dialog and for unattended
-cleaning: output format (or ask), repair page structure, copy to Kobo, send as KEPUB, eject,
+cleaning: output format (or ask), repair page structure, copy to Kobo, send as KEPUB, eject, folder on the Kobo,
 rename pattern and rename after cleaning, spelling on or off, language, the jargon threshold,
 remembering scans, and the colour theme. Command-line options always win.
 
@@ -391,7 +394,10 @@ Plug in your Kobo and tap **Connect** on it. Then either:
 Characters the Kobo's FAT storage can't hold (`: ? * " < > |`) are left out of the name on the
 device, so `Re:Zero.epub` arrives as `Re-Zero.epub`.
 If the book is already on the Kobo (same file name, any folder), that copy is replaced in place,
-so your reading position is kept. Otherwise it goes to the top folder of the Kobo. The Kobo is found
+so your reading position is kept. A copy under another file name but with the same title and authors
+is replaced too, unless you have started reading it: then both stay and Sift tells you. This is the one
+time Sift deletes a file you already had: an unread second copy of the book, on the Kobo only. Other books
+go to the **Folder on the Kobo** from Settings (the top of the drive if empty). The Kobo is found
 by the hidden `.kobo` folder on the drive (Linux, macOS and Windows); ejecting uses `udisksctl`,
 `gio` or `umount` on Linux, `diskutil` on macOS and Explorer on Windows. If your Kobo is mounted
 somewhere unusual, set `SIFT_KOBO=/path/to/kobo`.

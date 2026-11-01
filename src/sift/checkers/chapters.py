@@ -10,7 +10,7 @@ from typing import Optional
 
 from sift.checkers.base import TITLES, Checker, register
 from sift.clean.issues import Finding
-from sift.common.textutil import DASHES, span_back, squash
+from sift.common.textutil import DASHES, EM_DASH, EN_DASH, span_back, squash
 from sift.epub.book import Paragraph
 from sift.epub.metadata import clean_title, is_placeholder_author
 from sift.epub.prune import resolve
@@ -154,6 +154,9 @@ class RepeatedHeading(Checker):
             yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op)
 
 
+PLAIN_DASH = str.maketrans(EN_DASH + EM_DASH, "--")
+
+
 @register
 class TocLabel(Checker):
     """Make contents labels match their chapter titles ('1: Dawn' -> 'Chapter 1: Dawn').
@@ -195,6 +198,8 @@ class TocLabel(Checker):
         if heading is None or para.virtual:
             return
         wanted = clean_heading(heading.text)
+        if para.text.translate(PLAIN_DASH) == wanted:
+            return  # the label's en or em dash reads better than the title's hyphen
         if para.text != wanted and heading_key(para.text) == heading_key(heading.text):
             yield Finding(
                 0,

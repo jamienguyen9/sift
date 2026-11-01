@@ -8,7 +8,7 @@ import zipfile
 import pytest
 from lxml import etree
 
-from samples import CH2_BROKEN, HEAD, TAIL, ZW, found, make_epub
+from samples import CH1, CH2_BROKEN, HEAD, TAIL, ZW, found, make_epub
 from sift.clean.apply import apply_fixes
 from sift.clean.issues import Finding, Issue
 from sift.clean.scan import scan
@@ -129,3 +129,45 @@ def test_kepubify_output_gets_normal_permissions(tmp_path, monkeypatch):
     plain = tmp_path / "plain"
     plain.write_bytes(b"")
     assert out.stat().st_mode & 0o777 == plain.stat().st_mode & 0o777
+
+
+def test_blank_page_is_left_out_when_a_cover_comes_first(tmp_path, monkeypatch):
+    from sift.epub import kepub
+
+    fake = tmp_path / "kepubify"
+    fake.write_text('#!/bin/sh\necho "$@" >> "$(dirname "$0")/args"\nfor last; do :; done\ncp "$last" "$2"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake) if name == "kepubify" else None)
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    book.load("en")
+    assert not kepub.starts_with_cover(book)  # red herring: a chapter first keeps kepubify's blank page
+    make_kepub(book, tmp_path / "plain.kepub.epub")
+    book.spine.insert(0, "OEBPS/Text/Cover.xhtml")  # non-linear or not, it is what opens first
+    assert kepub.starts_with_cover(book)
+    make_kepub(book, tmp_path / "cover.kepub.epub")
+    first, second = (tmp_path / "args").read_text().splitlines()
+    assert "--no-add-dummy-titlepage" not in first and "--no-add-dummy-titlepage" in second
+
+
+def test_empty_files_are_reported(tmp_path):
+    book = EpubBook(make_epub(tmp_path / "b.epub", extra={"OEBPS/Images/blank.svg": b""}))
+    book.media_types["OEBPS/Images/blank.svg"] = "image/svg+xml"
+    book.load("en")
+    assert [e for e in book.errors if "empty file" in e] == ["OEBPS/Images/blank.svg: empty file listed in the book"]
+
+
+def test_change_log_shows_the_sentence(tmp_path):
+    import json
+
+    from samples import scan_chapter
+    from sift.clean.apply import apply_fixes
+    from sift.session import Outcome, write_log
+
+    book, issues = scan_chapter(tmp_path / "b.epub", CH1)
+    the = next(i for i in issues if i.checker.id == "repeat" and "room" in i.para.text)
+    applied, _ = apply_fixes([the], book)
+    write_log(tmp_path / "log.json", Outcome(applied, [], [], [], "test"))
+    assert (
+        "walked into the[ the → ] room"
+        in json.loads((tmp_path / "log.json").read_text("utf-8"))["applied"][0]["context"]
+    )

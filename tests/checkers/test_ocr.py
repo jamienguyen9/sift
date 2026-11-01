@@ -33,3 +33,32 @@ def test_dash_in_born_digital_book(web):
     _, _, issues = web
     hy = found(issues, "hyphenation")
     assert any(i.original == "him- drowning" and i.replacement == "him\u2014drowning" for i in hy)
+
+
+def test_bracket_read_from_an_f(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>It was causing a lot of trouble [or the outpost in the hills.</p>"
+        + "<p>A blue window opened and read [or the guild] in small letters.</p>"  # red herring: it closes
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = found(issues, "ocr_bracket")
+    assert [i.replacement for i in hits] == ["for"] and "outpost" in hits[0].para.text and not hits[0].default
+
+
+def test_period_read_from_a_comma(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>There was no counter of shadow fragments. instead, the fiend grew.</p>"
+        + "<p>He packed the rope, the lamp, etc. and left at dawn with the others.</p>"  # red herring
+        + "<p>He packed the rope. And he left at dawn with all of the others.</p>"  # red herring: capital
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = found(issues, "ocr_period")
+    assert [i.replacement for i in hits] == [","] and "fragments" in hits[0].para.text and not hits[0].default

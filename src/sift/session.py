@@ -180,6 +180,19 @@ def scan_book(src: Path, a: argparse.Namespace, progress: Progress = no_progress
     )
 
 
+def skipped_ids(issues: list[Issue], patterns: list[str]) -> tuple[set[int], list[str]]:
+    """Issues named by --skip ('repeat' or 'repeat:was was', part of the group). Returns (ids, unused patterns)."""
+    ids: set[int] = set()
+    unused = []
+    for pattern in patterns:
+        check, _, group = pattern.partition(":")
+        hits = {i.id for i in issues if i.checker.id == check and group.casefold() in i.f.group.casefold()}
+        ids |= hits
+        if not hits:
+            unused.append(pattern)
+    return ids, unused
+
+
 def pending_markup(s: Scanned, chosen: set[int]) -> str:
     """The page-structure summary for these picks: problems inside a paragraph or chapter that a
     chosen fix removes don't count (2,334 footers with align="center" go anyway)."""
@@ -253,6 +266,7 @@ def write_log(path: Path, outcome: Outcome) -> Optional[str]:
             "op": i.f.op,
             "from": i.original,
             "to": i.replacement,
+            "context": i.snippet(),
         }
         for i in outcome.applied
     ]
@@ -302,17 +316,20 @@ def write_in_library(src: Path, s: Scanned, choice: Choice) -> str:
     return message + (" " + send_to_kobo(final) if s.send_kobo else "")
 
 
-def send_to_kobo(path: Path, eject_after: bool = True) -> str:
-    """Copy a finished book to the connected Kobo (and eject it). Returns what happened."""
+def send_to_kobo(path: Path, eject_after: bool = True, as_kepub: bool = False) -> str:
+    """Copy a finished book to the connected Kobo (and eject it). Returns what happened.
+    The format was usually chosen already; as_kepub converts a book that wasn't cleaned."""
     kobo = find_kobo()
     if kobo is None:
         return "No Kobo found, so nothing was copied to it."
     try:
-        dest, replaced = send(path, kobo, as_kepub=False)  # the format was already chosen
+        dest, replaced, kept = send(path, kobo, as_kepub=as_kepub)
     except (EpubError, OSError) as e:
         return f"Could not copy {shown_name(path)} to {kobo.name}: {e}."
     note = " " + eject(kobo)[1] if eject_after and load_defaults().eject else ""
     as_fmt = fmt_of(dest).upper()
+    if kept:
+        note = f" {shown_name(kept)} stays on it too: you have started reading that copy.{note}"
     return f"Copied to {kobo.name} as {as_fmt}{' (replaced the older copy)' if replaced else ''}.{note}"
 
 

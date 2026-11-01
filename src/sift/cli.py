@@ -59,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["epub", "kepub"],
         help="output format for --auto (default: your setting, else the book's own)",
     )
+    ap.add_argument(
+        "--skip",
+        action="append",
+        metavar="CHECK[:GROUP]",
+        help="with --auto: leave out these fixes, e.g. --skip 'repeat:was was' (--context shows the names)",
+    )
     ap.add_argument("--dir", help="set the library folder and open the browser")
     ap.add_argument("--forget-dir", action="store_true", help="forget the saved library folder")
     ap.add_argument("--meta", action="store_true", help="edit the book's metadata only (opens a form)")
@@ -94,7 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fonts = ap.add_argument_group("fonts for your Kobo")
     fonts.add_argument("--fonts", nargs="+", metavar="PATH", help="font files, folders or .zip downloads to check")
-    fonts.add_argument("--to-kobo", action="store_true", help="with --fonts: install them on the connected Kobo")
+    fonts.add_argument(
+        "--to-kobo",
+        action="store_true",
+        help="with --fonts: install them on the connected Kobo; with --auto: copy the cleaned books to it",
+    )
     fonts.add_argument("--out", metavar="DIR", help="with --fonts: write the Kobo-ready files to DIR instead")
     fonts.add_argument("--no-kobo-fix", action="store_true", help="with --fonts: copy fonts without the Kobo fix")
     fonts.add_argument("--kobo-fonts", action="store_true", help="list the fonts installed on the connected Kobo")
@@ -106,6 +116,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-cache", action="store_true", help="scan again even if this book was scanned before")
     ap.add_argument("--clear-cache", action="store_true", help="delete all saved scans")
     ap.add_argument("--report-only", action="store_true", help="print grouped report and exit")
+    ap.add_argument(
+        "--context",
+        nargs="?",
+        const=3,
+        type=non_negative,
+        metavar="N",
+        help="with --report-only: show each check's name and N examples per group in their sentences (default 3)",
+    )
     return ap
 
 
@@ -146,14 +164,17 @@ def scan_book(src: Path, a: argparse.Namespace) -> Scanned:
     return s
 
 
-def print_report(book: EpubBook, sections: dict[str, list[IssueGroup]]) -> None:
-    """Print the grouped issues (used by --report-only)."""
+def print_report(book: EpubBook, sections: dict[str, list[IssueGroup]], examples: Optional[int] = None) -> None:
+    """Print the grouped issues (used by --report-only); examples adds lines from the book."""
     for name, gs in sections.items():
         print(f"\n== {name} ==")
         for g in gs:
             sel = sum(i.default and i.fixable for i in g.issues)
             mark = "x" if sel == len(g.issues) else "-" if sel else " "
-            print(f"  [{mark}] {g.checker.title}: {g.key} - {g.stats(book)}")
+            name = f"({g.checker.id}) " if examples is not None else ""
+            print(f"  [{mark}] {name}{g.checker.title}: {g.key} - {g.stats(book)}")
+            for i in g.issues[: examples or 0]:
+                print(f"        {i.para.doc.short}: {i.snippet()}")
 
 
 def clean_one(src: Path, a: argparse.Namespace) -> int:
@@ -169,7 +190,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         except EpubError as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
-        print_report(s.book, s.sections)
+        print_report(s.book, s.sections, a.context)
         markup = session.pending_markup(s, {i.id for i in s.issues if i.default and i.fixable})
         if markup:  # what is left once the ticked fixes are in
             print(f"\n== Page structure (fixed only when chosen at the end) ==\n{markup}")
@@ -241,15 +262,28 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
     return 0
 
 
-def auto_one(src: Path, a: argparse.Namespace) -> int:
-    """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub."""
+def kobo_wants_kepub(a: argparse.Namespace) -> bool:
+    """--auto --to-kobo: send as KEPUB? Your --format wins, then your settings."""
     d = load_defaults()
-    fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
+    return a.format == "kepub" or (not a.format and d.format != "epub" and d.kobo_as_kepub)
+
+
+def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
+    """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub.
+    Adds the book to finals (what --to-kobo copies)."""
+    d = load_defaults()
+    wanted = "kepub" if a.to_kobo and kobo_wants_kepub(a) else None
+    fmt = a.format or wanted or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
     try:
         s = scan_book(src, a)
         ids = {i.id for i in s.issues if i.default and i.fixable}
+        skipped, unused = session.skipped_ids(s.issues, a.skip or [])
+        ids -= skipped
+        for pattern in unused:
+            print(f"warning: --skip {pattern} matched nothing in {src.name}", file=sys.stderr)
         if not ids and not (s.markup and d.repair_markup):
             print(f"{src.name}: nothing to fix.")
+            finals.append(src)
             return 0
         to_folder = a.output and (a.output.endswith(("/", "\\")) or Path(a.output).expanduser().is_dir())
         out = output_path(src, a.output if a.output and (len(a.epub) == 1 or to_folder) else None, fmt)
@@ -262,7 +296,21 @@ def auto_one(src: Path, a: argparse.Namespace) -> int:
     if warning:
         print(warning, file=sys.stderr)
     print(f"{summary(outcome)}. Wrote {out} via {outcome.how}.")
+    finals.append(out)
     return 0
+
+
+def auto_many(a: argparse.Namespace) -> int:
+    """--auto on every file, then --to-kobo copies what came out and ejects the Kobo once."""
+    if a.to_kobo and find_kobo() is None:
+        print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
+        return 2
+    finals: list[Path] = []
+    code = max(auto_one(Path(f), a, finals) for f in a.epub)
+    if a.to_kobo:
+        for f in finals:
+            print(send_to_kobo(f, eject_after=f is finals[-1], as_kepub=kobo_wants_kepub(a)))
+    return code
 
 
 def fonts_command(a: argparse.Namespace) -> int:
@@ -471,6 +519,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if len(a.epub) > 1 and not a.auto:
         print("To clean several files at once, add --auto (no review screen).", file=sys.stderr)
         return 2
+    if (a.skip or a.to_kobo) and not a.auto:
+        print("--skip and --to-kobo need --auto (or --to-kobo with --fonts).", file=sys.stderr)
+        return 2
+    if a.context is not None and not a.report_only:
+        print("--context needs --report-only.", file=sys.stderr)
+        return 2
     if a.auto:
         if not a.epub:
             print("--auto needs book files. In the library browser, mark books and press b.", file=sys.stderr)
@@ -479,7 +533,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if missing:
             print(f"File not found: {', '.join(missing)}", file=sys.stderr)
             return 2
-        return max(auto_one(Path(f), a) for f in a.epub)
+        return auto_many(a)
     if a.epub:
         src = Path(a.epub[0])
         if a.split is not None and not a.split.strip():

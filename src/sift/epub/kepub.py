@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from lxml import etree
 
 from sift.common.constants import BLOCK, SKIP
 from sift.epub.book import EpubBook
+from sift.epub.metadata import point_at_cover_image
 from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
 from sift.files.library import scratch
@@ -91,9 +93,16 @@ def kepubify_tree(tree: etree._ElementTree) -> None:
         style.text = "div#book-inner { margin-top: 0; margin-bottom: 0; }"
 
 
+def starts_with_cover(book: EpubBook) -> bool:
+    """True if the first spine file is a cover or title page, even a non-linear one kepubify looks past."""
+    name = posixpath.basename(book.spine[0]).lower() if book.spine else ""
+    return "cover" in name or "title" in name
+
+
 def make_kepub(book: EpubBook, out: Path) -> str:
     """Write a KEPUB to out. Returns which converter was used (and why kepubify wasn't)."""
     book.use_xhtml()  # Kobo's KEPUB engine reads XHTML only
+    point_at_cover_image(book)
     exe = shutil.which("kepubify")
     why = ""
     if exe:
@@ -101,8 +110,12 @@ def make_kepub(book: EpubBook, out: Path) -> str:
             fixed = Path(td) / "fixed.epub"
             target = Path(td) / "converted.kepub.epub"
             write_epub(book, fixed)
+            # Kobo gives the first file cover treatment: kepubify's blank page protects chapter 1 from that.
+            blank = ["--no-add-dummy-titlepage"] if starts_with_cover(book) else []
             try:
-                r = subprocess.run([exe, "-o", str(target), str(fixed)], capture_output=True, text=True, timeout=600)
+                r = subprocess.run(
+                    [exe, "-o", str(target), *blank, str(fixed)], capture_output=True, text=True, timeout=600
+                )
                 if r.returncode == 0 and target.is_file():
                     part = scratch(out.parent)
                     try:  # copy next to out first, so out is never left half-written

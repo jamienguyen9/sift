@@ -284,8 +284,15 @@ class EpubBook:
             except ValueError:
                 raise e from None
 
+    def _note_empty_files(self) -> None:
+        """Files in the book with nothing in them: EPUBCheck calls these fatal, some readers refuse them."""
+        for href in self.media_types:
+            if href in self.data and not self.data[href]:
+                self.errors.append(f"{href}: empty file listed in the book")
+
     def load(self, lang: str, tick: Callable[[], None] = lambda: None) -> None:
         """Parse every spine document (full read before any UI is shown)."""
+        self._note_empty_files()
         parser = xml_parser()
         as_html: list[str] = []
         for href in self.spine:

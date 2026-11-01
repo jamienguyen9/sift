@@ -602,8 +602,10 @@ class LibraryApp(SiftApp[None]):
         sent, problems = [], []
         for path in paths:
             try:
-                dest, replaced = send(path, kobo, choice.as_kepub)
+                dest, replaced, kept = send(path, kobo, choice.as_kepub)
                 sent.append(with_format(dest) + (" (replaced)" if replaced else ""))
+                if kept:
+                    problems.append(f"{shown_name(kept)} stays on it too: you have started reading that copy")
             except (EpubError, OSError) as e:
                 problems.append(f"{shown_name(path)}: {e}")
             except Exception as e:  # one odd book must not stop the others or the app

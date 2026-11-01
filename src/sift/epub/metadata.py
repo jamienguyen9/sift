@@ -111,6 +111,20 @@ def cover_item(book: EpubBook) -> Optional[etree._Element]:
     return None
 
 
+def point_at_cover_image(book: EpubBook) -> None:
+    """kepubify marks what <meta name="cover"> names, else id="cover", as the cover: keep that the image."""
+    item = cover_item(book)
+    if item is None or not item.get("id") or not (item.get("media-type") or "").startswith("image/"):
+        return
+    md = _metadata(book)
+    meta = _legacy_meta(md, "cover")
+    if meta is None:
+        meta = etree.SubElement(md, f"{OPF}meta", name="cover")
+    if meta.get("content") != item.get("id"):
+        meta.set("content", item.get("id"))
+        book.opf_doc().dirty = True
+
+
 def _full_path(book: EpubBook, href: str) -> str:
     """Manifest href (relative to the .opf) -> path inside the ZIP."""
     return posixpath.normpath(posixpath.join(posixpath.dirname(book.opf_path), unquote(href)))

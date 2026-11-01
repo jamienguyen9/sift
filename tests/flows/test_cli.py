@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
+import tomllib
 import zipfile
 from pathlib import Path
 
 import sift
 from samples import CH1, make_chapters_epub, make_epub, make_meta_epub
 from sift import cli, session
-from sift.common.config import tomllib
 from sift.device.kobo import KOBO_ENV
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata, with_changes
@@ -209,7 +209,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(FixerApp, "run", review)
     assert cli.main([str(src), "--no-spelling"]) == 0
-    assert (root / "Story.fixed.epub").read_bytes() == (tmp_path / "Story.fixed.epub").read_bytes()
+    assert (root / "Story.epub").read_bytes() == (tmp_path / "Story.fixed.epub").read_bytes()  # no ".fixed"
     assert "Copied to KOBOeReader" in capsys.readouterr().out
     (root / ".kobo").rmdir()  # unplugged: the book is still written, with a note
     assert cli.main([str(src), "--no-spelling"]) == 0
@@ -325,3 +325,33 @@ def test_command_line_starts_without_loading_the_ui():
 def test_version_matches_pyproject():
     project = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())["project"]
     assert project["name"] == "sift" and project["version"] == sift.__version__
+
+
+def test_auto_can_skip_fixes(tmp_path, capsys):
+    book = make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main([str(book), "--auto", "--no-spelling", "--skip", "repeat:the the", "--skip", "nosuch"]) == 0
+    assert "--skip nosuch matched nothing" in capsys.readouterr().err
+    log = json.loads((tmp_path / "b.fixed.epub.changes.json").read_text("utf-8"))["applied"]
+    assert log and not [c for c in log if c["group"] == '"the the"']
+
+
+def test_report_context_shows_names_and_sentences(tmp_path, capsys):
+    book = make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main([str(book), "--report-only", "--no-spelling", "--context"]) == 0
+    out = capsys.readouterr().out
+    assert "(repeat) Repeated word" in out and "[ the → ]" in out
+    assert cli.main([str(book), "--no-spelling", "--context"]) == 2  # needs --report-only
+
+
+def test_auto_to_kobo_copies_and_ejects_once(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "KOBOeReader"
+    (root / ".kobo").mkdir(parents=True)
+    monkeypatch.setenv(KOBO_ENV, str(root))
+    ejected = []
+    monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
+    a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-kobo"]) == 0
+    assert {p.name for p in root.glob("*.epub")} == {"a.kepub.epub", "b.kepub.epub"} and len(ejected) == 1
+    monkeypatch.setenv(KOBO_ENV, str(tmp_path / "gone"))
+    assert cli.main([str(a), "--auto", "--no-spelling", "--to-kobo"]) == 2
+    assert cli.main([str(a), "--to-kobo"]) == 2  # needs --auto

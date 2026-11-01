@@ -113,3 +113,19 @@ def test_duplicate_needs_the_book(messy):
     dup = found(issues, "duplicate_chapter")
     applied, skipped = apply_fixes(dup)  # no book given: chapter removal is skipped, not crashed
     assert not applied and "not removed" in skipped[0]
+
+
+def test_label_keeps_a_better_dash():
+    from types import SimpleNamespace
+
+    from sift.checkers.chapters import TocLabel
+
+    def findings(label, title):
+        block = object()
+        checker = TocLabel()
+        checker.targets = {id(block): SimpleNamespace(text=title)}
+        para = SimpleNamespace(meta=True, role=None, block=block, virtual=False, text=label)
+        return list(checker.check(para))
+
+    assert not findings("Chapter 1: Ep. 22 – Three Promises", "Chapter 1: Ep. 22 - Three Promises")
+    assert findings("1: Three Promises", "Chapter 1: Three Promises")  # red herring: real format fix

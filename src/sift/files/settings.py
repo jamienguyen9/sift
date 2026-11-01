@@ -90,6 +90,7 @@ class Defaults:
     send_to_kobo: bool = True  # tick "copy to Kobo" when a Kobo is connected
     kobo_as_kepub: bool = True  # send plain EPUBs to the Kobo as KEPUB
     eject: bool = True  # eject the Kobo after sending
+    kobo_folder: str = ""  # folder on the Kobo for new books; empty = the top of the drive
     rename_pattern: str = ""  # e.g. "{author} - {series} {index} - {title}"; empty = never rename
     rename_after_clean: bool = False  # rename books with the pattern after cleaning them
     cache: bool = True  # remember scans so reopening a book is instant

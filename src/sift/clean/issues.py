@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
+from sift.common.constants import V_BREAK
 from sift.epub.book import EpubBook, Paragraph
 
 if TYPE_CHECKING:
@@ -44,6 +45,14 @@ class Issue:
     def replacement(self) -> Optional[str]:
         """The user's typed fix if any, else the checker's suggestion."""
         return self.custom if self.custom is not None else self.f.replacement
+
+    def snippet(self, width: int = 40) -> str:
+        """The text around this issue on one line: '…all there [ was → ] was noise…'."""
+        t, s, e = self.para.text, self.f.start, self.f.end
+        fix = self.replacement if self.f.op == "replace" else None
+        change = self.original if fix is None else f"{self.original} → {fix}"
+        text = ("…" if s > width else "") + t[max(0, s - width) : s] + f"[{change}]" + t[e : e + width]
+        return (text + ("…" if e + width < len(t) else "")).replace(V_BREAK, " ")
 
     @property
     def fixable(self) -> bool:
