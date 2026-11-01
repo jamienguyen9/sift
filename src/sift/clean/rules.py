@@ -5,16 +5,13 @@ from __future__ import annotations
 
 import fnmatch
 import re
-
-try:  # the regex parser: re._parser from Python 3.11, sre_parse before
-    from re import _parser as sre_parse
-except ImportError:  # pragma: no cover
-    import sre_parse  # type: ignore[no-redef]
+import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from re import _parser as sre_parse
 from typing import Optional
 
-from sift.common.config import config_dir, tomllib
+from sift.common.config import config_dir
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.textutil import ZERO_WIDTH_RX
 

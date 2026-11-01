@@ -25,6 +25,8 @@ pytest                                   # all tests (~50 s); pytest tests/check
 pytest -k watermark                      # tests matching a name
 ruff check . --fix && ruff format .      # lint + format (line length 120)
 sift book.epub --report-only             # try it on a real book without the UI
+sift book.epub --report-only --context   # the same, with examples and each check's name
+sift book.epub --auto --skip 'repeat:was was' --to-kobo   # unattended, minus some fixes, then copy
 sift --dir ~/Books                       # library mode on a folder (remembered)
 sift book.epub --set title="X"           # metadata only, writes book.fixed.epub
 sift book.epub --chapters                # how the splitter numbers the chapters
@@ -242,6 +244,14 @@ New modules must be imported in `checkers/__init__.py`.
   into `EpubError`. The scan cache is best effort: its errors never stop a scan.
 - `SpellBackend.create` reuses one backend per language for the whole run (batches, tests).
 - The review tree redraws only the toggled branch (`refresh_labels(node)`).
+- `kobo.send` replaces a copy with the same file name in place. A copy with another name but the same
+  title and authors (`same_book`) goes too, unless `reading_started` finds a position for it in the
+  Kobo's database: then it stays and `send` returns it as the third value. New books go in `kobo_folder`.
+- `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
+  kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
+  sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.
+- Spelling words that make a known word with a neighbour ('dr eam') are listed with no suggestion and
+  never ticked: books break words up on purpose. `was was` is ticked unless the sentence has 'all' or 'what'.
 - We use our own `AppHeader` instead of Textual's `Header`, which joins title and sub_title with
   an em dash.
 

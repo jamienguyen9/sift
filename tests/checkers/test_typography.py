@@ -62,3 +62,19 @@ def test_quote_spacing_and_closing_quote(web):
     para = next(p for p in book.paragraphs() if p.text.endswith('"') and "technique" in p.text)
     last = list(StraightQuotes().conversions(para))[-1]  # a straight-quote book: part of the book-wide choice
     assert last.replacement == "”" and last.start == len(para.text) - 1
+
+
+def test_was_was_is_often_right(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>There was nothing graceful about it; all there was was barbarous violence.</p>"
+        + "<p>It was a long day. It was was a collective term for such things.</p>"
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    was = next(i for i in found(issues, "repeat") if "barbarous" in i.para.text)
+    assert not was.default and "often right" in was.f.group  # listed, not ticked
+    typo = next(i for i in found(issues, "repeat") if "collective" in i.para.text)
+    assert typo.default  # red herring: nothing in the sentence makes this one right

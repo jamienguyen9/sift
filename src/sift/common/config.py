@@ -11,11 +11,6 @@ if TYPE_CHECKING:
     from sift.clean.rules import Rule
     from sift.clean.spell import SpellBackend
 
-try:  # TOML files (themes, rules): tomllib from Python 3.11, tomli before
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib  # noqa: F401  (used by theme.py and rules.py)
-
 
 @dataclass
 class Config:

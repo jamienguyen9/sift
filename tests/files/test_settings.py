@@ -65,9 +65,11 @@ async def test_settings_screen(tmp_path):
         assert "needs" in str(s.query_one("#settings-error", Label).render())
         s.query_one("#rename", Input).value = "{author} - {title}"
         s.query_one("#lang", Input).value = "en_gb"
+        s.query_one("#kobo-folder", Input).value = " books "
         await pilot.press("ctrl+s")
         await pilot.pause()
     d = app.result
+    assert d.kobo_folder == "books"
     assert (d.format, d.eject, d.spell_freq_ignore, d.rename_pattern, d.lang) == (
         "kepub",
         False,

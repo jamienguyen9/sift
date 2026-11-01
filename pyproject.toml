@@ -7,7 +7,7 @@ name = "sift"
 version = "0.5.0"
 description = "Find and fix text problems in EPUB files, review them in a terminal UI, export EPUB or KEPUB."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # Minimum versions are the oldest releases with no known vulnerabilities (checked with
 # pip-audit, October 2026). Never lower one without checking; after a new CVE, raise it here (CVE in
 # a comment), run `uv lock`, and add a flake.nix securityUpdates entry if nixpkgs lags behind.
@@ -16,9 +16,8 @@ dependencies = [
     "rich>=14.2.0",
     "textual>=8.2",
     "pyspellchecker>=0.9",
-    "tomli>=2.0; python_version < '3.11'",  # themes.toml on Python 3.10
     "fonttools>=4.60.2",                    # fonts for the Kobo; CVE-2025-66034, CVE-2023-45139
-    "brotli>=1.2.0",                        # .woff2 web fonts; CVE-2020-8927, CVE-2025-6176
+    "brotli>=1.2.1",                        # .woff2 web fonts; CVE-2026-111497, CVE-2020-8927, CVE-2025-6176
     # Security floors for libraries we don't import ourselves. pip keeps an old copy that is
     # already installed if nothing asks for newer, so we ask.
     "pygments>=2.20.0",                     # CVE-2026-4539 (ReDoS)
@@ -33,7 +32,7 @@ grammar = [                                 # needs Java 17+ for a local Languag
     "requests>=2.33.0",
     "urllib3>=2.8.0",                       # CVE-2026-97687/97688/97689 and older
     "idna>=3.15",                           # CVE-2026-45409
-    "certifi>=2024.7.4",                    # removed untrusted root certificates
+    "certifi>=2026.10.18",                  # removed untrusted root certificates (emSign, eMudhra)
     "tqdm>=4.66.3",                         # CVE-2024-34062
 ]
 dev = [

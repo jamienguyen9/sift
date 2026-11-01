@@ -29,6 +29,7 @@ from sift.epub.book import Paragraph
 URLISH_TAIL = re.compile(r"(?:://|www\.|\.\w+/)\S*$")  # 'site.com/x' just before a word
 UK_RE_RX = re.compile(r"^(.*[^aeiou])re(s|d)?$")
 LETTERS_RX = re.compile(r"[^\W\d_]+")
+SPACES_RX = re.compile("[ \u00a0]+")
 
 
 def ignore_form(word: str) -> str:
@@ -151,6 +152,15 @@ class Spelling(Checker):
                 return f"{a} {b}"
         return None
 
+    def _joins_neighbour(self, text: str, last: Optional[re.Match], s: int, e: int) -> bool:
+        """True if the word and the one beside it make a known word: 'dr eam' is 'dream' split apart."""
+        word = text[s:e]
+        if last and not text[last.end() : s].strip(" \u00a0") and self.spell.known((last.group() + word).lower()):
+            return True
+        gap = SPACES_RX.match(text, e)
+        nxt = WORD_RX.match(text, gap.end()) if gap else None
+        return bool(nxt and self.spell.known((word + nxt.group()).lower()))
+
     def _ocr_suggest(self, lw: str) -> tuple[Optional[str], str]:
         """Prefer a common OCR misreading: 'leamed' -> 'learned'. Returns (word, what was misread)."""
         best, best_f, swap = None, -1, ""
@@ -211,8 +221,8 @@ class Spelling(Checker):
             if c >= 20 and w[:1].isupper() and w[1:].islower() and c >= 0.8 * self.book_lower[w.lower()]
         }
         # Per word: [total, mid-sentence, mid-sentence capitalized, italic/foreign,
-        #            after a title like 'Mr.', used like a sound ('Guh.')]
-        stats: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+        #            after a title like 'Mr.', used like a sound ('Guh.'), joins the word beside it]
+        stats: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0])
         skip: dict[str, bool] = {}
         fine = self._fine_words(raw_counts, skip)
         doc_words: Counter[str] = Counter()  # words per chapter, and unknown ones per chapter below
@@ -259,8 +269,10 @@ class Spelling(Checker):
                     or len(p.text.split()) <= 4
                 ):
                     st[5] += 1
+                if self._joins_neighbour(p.text, last, s, c[2]):
+                    st[6] += 1
             doc_words[p.doc.href] += n
-        for lw, (tot, mid, caps, styled, titled, sound) in stats.items():
+        for lw, (tot, mid, caps, styled, titled, sound, joined) in stats.items():
             if sound / tot >= 0.5:
                 continue  # interjection/onomatopoeia: 'Guh.', 'Piak piak!'
             if titled or (mid and caps / mid >= 0.5) or (not mid and tot >= 2):
@@ -302,6 +314,9 @@ class Spelling(Checker):
                 hint += f", lowercase mid-sentence {mid - caps}/{mid}"
             else:
                 hint += ", only at a sentence start (could be a name)"
+            if joined:  # replacing the fragment alone can't mend it: 'b orn' is not 'b om'
+                self.flag[lw] = (None, hint + "; may be part of a word split by a space", None, False)
+                continue
             if ocr_sug and sug == ocr_sug and swap in ("rn read as m", "m read as rn") and mid and not caps:
                 # 'indiscemibly': an unknown word one rn/m misreading away from a real one, seen in
                 # lowercase mid-sentence ('Comy tun lareon!' at a sentence start could be anything)

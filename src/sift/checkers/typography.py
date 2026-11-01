@@ -57,7 +57,9 @@ class RepeatedWord(Checker):
     NEXT_WORD = re.compile(r"[,…\u2013\u2014]?\s+([^\W\d_]+)")  # 'this this, this': a stutter
     PREV_WORD = re.compile(r"([^\W\d_]+(?:['’][^\W\d_]*)?)[,…\u2013\u2014]?\s+$")  # "heaven's", "twins'"
     HYPHENS = "-\u2010\u2011"
-    MAYBE = {"her": "gave her her coat", "you": "told you you were right"}  # correct as often as not
+    # correct as often as not
+    MAYBE = {"her": "gave her her coat", "you": "told you you were right", "was": "all there was was noise"}
+    CLEFT = re.compile(r"\b(?:all|what|whatever|thing|only)\b", re.I)  # 'all there was was noise'
     # 'heaven's will will', 'Your will will pass': the noun, then the verb
     OWNERS = {"his", "her", "my", "your", "our", "their", "its", "the", "a", "free", "own", "whose"}
     # Repetitions that are usually deliberate (emphasis, sound, idiom, 'had had').
@@ -236,13 +238,17 @@ class RepeatedWord(Checker):
                 key = f'"{lw} {lw}" (content word: may be deliberate)'
             elif w1.islower() and w2[0].isupper():
                 key, default = f'"{w1} {w2}" (capitalized: may be a name or title)', False  # 'a A grade'
-            elif lw in self.MAYBE:
+            elif lw in self.MAYBE and (lw != "was" or self._cleft(m)):
                 key, default = f'"{lw} {lw}" (often right: "{self.MAYBE[lw]}")', False
             else:
                 key = f'"{lw} {lw}"'
             if lw == "i":
                 default = False  # 'I I' is often a written stutter
             yield Finding(s, e, "", key, "Remove the duplicated word", default=default)
+
+    def _cleft(self, m: re.Match) -> bool:
+        """True if the sentence so far makes 'was was' correct English; 'It was was' stays a typo."""
+        return bool(self.CLEFT.search(re.split(r"[.!?…]", before(m.string, m.start()))[-1]))
 
     def _eligible(self, m: re.Match) -> bool:
         """False for repeats that are usually on purpose (m is a match on the visible text)."""

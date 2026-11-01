@@ -44,6 +44,7 @@
       hunspellDeps = ps: [ ps.spylls ];
       grammarDeps = ps: [
         ps.language-tool-python
+        ps.packaging # language-tool-python imports it, but nixpkgs doesn't list it
         ps.requests
         ps.urllib3
         ps.idna
@@ -72,6 +73,37 @@
             })
           else
             prev.urllib3;
+        # CVE-2026-111497 (out-of-bounds write in the decoder; read when loading .woff2 fonts).
+        # The Python package links nixpkgs' C library and takes its version from it: replace that.
+        brotli =
+          if lib.versionOlder prev.brotli.version "1.2.1" then
+            prev.brotli.override {
+              brotli = pkgs.brotli.overrideAttrs (_old: rec {
+                version = "1.2.1";
+                src = pkgs.fetchFromGitHub {
+                  owner = "google";
+                  repo = "brotli";
+                  tag = "v${version}";
+                  hash = "sha256-llY72cYffDv0ugsH0p89xIPEbElV4L8u7U/Fe8hT3gI=";
+                };
+              });
+            }
+          else
+            prev.brotli;
+        # Removed untrusted root certificates (used by the grammar extra)
+        certifi =
+          if lib.versionOlder prev.certifi.version "2026.10.18" then
+            prev.certifi.overridePythonAttrs (_old: rec {
+              version = "2026.10.23";
+              src = pkgs.fetchFromGitHub {
+                owner = "certifi";
+                repo = "python-certifi";
+                tag = version;
+                hash = "sha256-uESJgC07To+bUePmwi180SCtAzAZkmEn1UolTWpB4X0=";
+              };
+            })
+          else
+            prev.certifi;
       };
       pythonFor =
         pkgs:
@@ -116,8 +148,7 @@
           withGrammar ? false, # LanguageTool grammar checks (--grammar); adds Java
         }:
         let
-          # The grammar extra talks to the network: use the set with security updates.
-          ps = if withGrammar then (pythonFor pkgs).pkgs else pkgs.python3Packages;
+          ps = (pythonFor pkgs).pkgs; # the set with security updates
         in
         ps.buildPythonApplication {
           pname = "sift";
@@ -134,13 +165,18 @@
             # Tests write settings and saved scans; give them a writable home.
             export HOME=$(mktemp -d)
           '';
-          pythonImportsCheck = [ "sift" ];
+          pythonImportsCheck = [ "sift" ] ++ lib.optionals withGrammar [ "language_tool_python" ];
 
           makeWrapperArgs =
             let
-              tools = runtimeTools pkgs ++ lib.optionals withGrammar [ pkgs.jre ];
+              tools = runtimeTools pkgs ++ lib.optionals withGrammar [ pkgs.jre_headless ]; # LanguageTool draws nothing
             in
-            lib.optionals (tools != [ ]) [ "--prefix PATH : ${lib.makeBinPath tools}" ];
+            lib.optionals (tools != [ ]) [
+              "--prefix"
+              "PATH"
+              ":"
+              (lib.makeBinPath tools)
+            ];
 
           meta = {
             description = "Find and fix text problems in EPUB files, review them in a terminal UI, export EPUB or KEPUB";
@@ -180,7 +216,7 @@
             pkgs.ruff
             pkgs.pip-audit # check Python dependencies for known CVEs
             pkgs.epubcheck # validate output: epubcheck book.fixed.epub
-            pkgs.jre # for --grammar (LanguageTool)
+            pkgs.jre_headless # for --grammar (LanguageTool)
             # Run the code in src/ directly, like an editable install.
             (pkgs.writeShellScriptBin "sift" ''exec python -m sift "$@"'')
           ]
@@ -194,13 +230,13 @@
 
       checks = forAllSystems (pkgs: {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.default; # builds and runs the tests
+        package-full = self.packages.${pkgs.stdenv.hostPlatform.system}.sift-full; # and that --grammar can load
 
         # Fails if nixpkgs (after security updates) has anything older than pyproject.toml's minimums.
         security-floors =
           let
             old =
-              tooOld pkgs.python3Packages (floorsOf (pyproject.project.dependencies ++ extras.hunspell))
-              ++ tooOld (pythonFor pkgs).pkgs (floorsOf extras.grammar);
+              tooOld (pythonFor pkgs).pkgs (floorsOf (pyproject.project.dependencies ++ extras.hunspell ++ extras.grammar));
           in
           assert lib.assertMsg (old == [ ])
             "Below Sift's minimum (security) versions: ${lib.concatStringsSep ", " old}. Add an entry to securityUpdates in flake.nix.";

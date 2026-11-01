@@ -9,7 +9,7 @@ from collections import Counter
 from sift.checkers.base import OCR, Checker, RegexChecker, register
 from sift.checkers.hidden_text import zero_width_spam
 from sift.clean.issues import Finding
-from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX
+from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url
 from sift.epub.xmlutil import local, special_context
 
 MOJIBAKE_RX = re.compile("[À-ï][\u0080-\u009f]|[ÂÃ][\u00a0-¿]|(?:[Ð-ï][¡-¿]){2,}")
@@ -240,6 +240,40 @@ class OcrLForI(Checker):
                     "unknown word that becomes a real word with I",
                     f"“{w}” → “I{w[1:]}”",
                 )
+
+
+@register
+class BracketForF(RegexChecker):
+    """'[or the outpost' -> 'for the outpost': a bracket that never closes, read from an f."""
+
+    id, section, title, default_selected = "ocr_bracket", OCR, "Opening bracket instead of f", False
+    languages = {"en"}
+    rx = re.compile(r"(?<![\w\[])\[([a-z]+)\b(?![^\]]*\])")
+
+    def prepare(self, book, cfg):
+        self.spell = cfg.spell
+
+    def fix(self, m, para):
+        word = "f" + m.group(1)
+        if self.spell is None or not self.spell.known(word):
+            return None
+        return word, f"“{m.group()}” → “{word}”"
+
+
+@register
+class PeriodForComma(RegexChecker):
+    """'fragments. instead, the' -> 'fragments, instead, the': a period before a lowercase joining word."""
+
+    id, section, title, default_selected = "ocr_period", OCR, "Period instead of a comma", False
+    languages = {"en"}
+    rx = re.compile(r"(?<=[a-z]{3})\.(?= (?:but|instead|especially|and|then|which|however)\b)")
+    ABBREVIATIONS = {"etc", "approx", "vol", "misc", "dept", "incl", "est", "esp", "feat", "min", "max", "sec"}
+
+    def fix(self, m, para):
+        words = re.findall(r"[^\W\d_]+", before(m.string, m.start()))
+        if (words and words[-1] in self.ABBREVIATIONS) or in_url(m.string, m.start()):
+            return None
+        return ",", "period before a lowercase joining word"
 
 
 @register

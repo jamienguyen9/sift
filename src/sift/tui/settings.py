@@ -100,6 +100,11 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
                 for name, label in CHECKBOXES:
                     yield Checkbox(label, value=getattr(d, name), id=name)
                 with Horizontal(classes="row"):
+                    yield Label("Folder on the Kobo")
+                    yield Input(
+                        value=d.kobo_folder, placeholder="empty = top of the drive (e.g. books)", id="kobo-folder"
+                    )
+                with Horizontal(classes="row"):
                     yield Label("Rename pattern")
                     yield Input(
                         value=d.rename_pattern, placeholder="{author} - {series} {index} - {title}", id="rename"
@@ -151,6 +156,7 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         d.theme = str(self.query_one("#theme", Select).value)
         for name, _ in CHECKBOXES:
             setattr(d, name, self.query_one(f"#{name}", Checkbox).value)
+        d.kobo_folder = self.query_one("#kobo-folder", Input).value.strip()
         d.rename_pattern = self.query_one("#rename", Input).value.strip()
         if d.rename_pattern:
             check_pattern(d.rename_pattern)

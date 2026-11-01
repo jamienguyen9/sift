@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from samples import CH1, make_epub
+from samples import CH1, make_epub, make_meta_epub
 from sift.device import kobo
 from sift.device.kobo import KOBO_ENV, Kobo, eject, existing_copy, find_kobo, linux_mounts, send
 
@@ -35,7 +35,7 @@ def test_linux_mounts_parsing():
 
 def test_send_as_kepub(device, tmp_path):
     book = make_epub(tmp_path / "Story.epub", ch1=CH1)
-    dest, replaced = send(book, device, as_kepub=True)
+    dest, replaced, _ = send(book, device, as_kepub=True)
     assert dest == device.root / "Story.kepub.epub" and not replaced
     with zipfile.ZipFile(dest) as zf:
         assert b"koboSpan" in zf.read("OEBPS/Text/ch1.xhtml")
@@ -49,7 +49,7 @@ def test_send_replaces_older_copy_in_its_folder(device, tmp_path):
     old.write_bytes(b"old")
     book = make_epub(tmp_path / "Story.epub", ch1=CH1)
     assert existing_copy(device, "story.EPUB") == old
-    dest, replaced = send(book, device, as_kepub=False)
+    dest, replaced, _ = send(book, device, as_kepub=False)
     assert (dest, replaced) == (old, True)
     assert old.read_bytes() == book.read_bytes()
     assert not (device.root / "Story.epub").exists()
@@ -86,3 +86,52 @@ def test_names_a_kobo_can_store():
     assert device_name(Path("Re:Zero.epub"), False) == "Re-Zero.epub"  # FAT refuses ":"
     assert device_name(Path("Book: Two? *.kepub.epub"), False) == "Book - Two.kepub.epub"
     assert device_name(Path("Story.EPUB"), True) == "Story.kepub.epub"
+
+
+def _sideload(device, rel, src):
+    path = device.root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(src.read_bytes())
+    return path
+
+
+def _reading_db(device, rel, percent):
+    import sqlite3
+
+    con = sqlite3.connect(device.root / ".kobo" / "KoboReader.sqlite")
+    con.execute("CREATE TABLE content (ContentID, ContentType, ReadStatus, ___PercentRead, DateLastRead)")
+    con.execute("INSERT INTO content VALUES (?, 6, 0, ?, NULL)", (f"file:///mnt/onboard/{rel}", percent))
+    con.commit()
+    con.close()
+
+
+def test_send_replaces_the_same_book_under_another_name(device, tmp_path):
+    book = make_meta_epub(tmp_path / "Story.epub")
+    old = _sideload(device, "Author/Story - Author.epub", book)
+    dest, replaced, kept = send(book, device, as_kepub=True)
+    assert dest == device.root / "Author" / "Story - Author.kepub.epub" and replaced and kept is None
+    assert not old.exists()
+
+
+def test_send_keeps_a_copy_you_have_started(device, tmp_path):
+    book = make_meta_epub(tmp_path / "Story.epub")
+    old = _sideload(device, "Author/Story - Author.epub", book)
+    _reading_db(device, "Author/Story - Author.epub", 12)
+    dest, replaced, kept = send(book, device, as_kepub=True)
+    assert kept == old and old.exists() and dest.exists() and not replaced
+
+
+def test_send_leaves_other_books_alone(device, tmp_path):
+    other = _sideload(device, "Other.epub", make_epub(tmp_path / "Other.epub", ch1=CH1))
+    book = make_meta_epub(tmp_path / "Story.epub")
+    dest, replaced, kept = send(book, device, as_kepub=False)
+    assert other.exists() and dest == device.root / "Story.epub" and not replaced and kept is None
+
+
+def test_new_books_go_in_the_chosen_folder(device, tmp_path):
+    from sift.files.settings import Defaults, save_defaults
+
+    save_defaults(Defaults(kobo_folder="books/../.hidden/novels"))
+    book = make_epub(tmp_path / "Story.fixed.epub", ch1=CH1)
+    dest, _, _ = send(book, device, as_kepub=False)
+    assert dest == device.root / "books" / "novels" / "Story.epub"  # no '..', no hidden folder, no '.fixed'

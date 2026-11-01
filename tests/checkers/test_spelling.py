@@ -103,3 +103,21 @@ def test_ignore_form_matches_what_the_checker_compares():
     from sift.checkers.spelling import ignore_form
 
     assert ignore_form("Zar\u200bquon") == "zarquon" and ignore_form("O’Brien") == "o'brien"
+
+
+def test_split_up_words_are_not_ocr_fixed(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    # styled text broken up with spaces: 'dr eam' is 'dream', not a misread 'earn'
+    ch = (
+        HEAD
+        + "<p>He spoke. Your mastery over the dr eam is not enough, and that was all it said to him then.</p>"
+        + "<p>The old voice went on. Because he was b orn in the tragedy he can finish it in the end.</p>"
+        + "<p>She walked on. He leamed the truth about the city from the others who had stayed behind.</p>"
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    sp = {i.f.group: i for i in found(issues, "spelling")}
+    for part in ("eam", "orn"):  # still listed, but never ticked, and no half-fix to tick by hand
+        assert not sp[part].default and sp[part].replacement is None, part
+    assert sp["leamed"].default and sp["leamed"].replacement == "learned"  # red herring: a real misread stays ticked
