@@ -23,7 +23,11 @@ SRC = str(TESTS.parent / "src")
 
 def other_process(code: str) -> subprocess.Popen:
     """Run code in a separate Python (another Sift window), with the same cache folder."""
-    path = [SRC, str(TESTS), *(p for p in sys.path if p)]  # keep our dependencies (Nix finds them via the path)
+    path = [
+        SRC,
+        str(TESTS / "support"),
+        *(p for p in sys.path if p),
+    ]  # keep our dependencies (Nix finds them via the path)
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(path)}
     return subprocess.Popen([sys.executable, "-c", textwrap.dedent(code)], env=env, stdout=subprocess.PIPE, text=True)
 

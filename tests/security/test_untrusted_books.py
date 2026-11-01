@@ -61,17 +61,3 @@ def test_every_xml_parse_uses_the_safe_parser():
         if (m := calls.search(line)) and "parser" not in m.group(1)
     ]
     assert unsafe == []
-
-
-def test_no_hard_coded_colours_in_the_ui():
-    """Rule 11: colours come from the theme (CSS variables or tui.theme.style)."""
-    named = r"(?:red|green|yellow|blue|cyan|magenta|white|black|grey\d*|#[0-9a-fA-F]{3,6})"
-    rx = re.compile(r"""style=["'][^"']*\b""" + named + r"""\b|["'](?:bold |italic )?""" + named + r"""["']\)""")
-    found = [
-        f"{f.name}:{n}"
-        for f in (SRC / "tui").glob("*.py")
-        if f.name != "theme.py"  # the themes themselves
-        for n, line in enumerate(f.read_text("utf-8").splitlines(), 1)
-        if rx.search(line)
-    ]
-    assert found == []

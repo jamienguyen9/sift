@@ -1,0 +1,48 @@
+"""Saved defaults: what is stored, and how bad or unwritable settings are handled."""
+
+from __future__ import annotations
+
+import json
+
+from textual.app import App
+
+from sift.files.settings import Defaults, load_defaults, save_defaults, settings_file
+
+
+def test_defaults_round_trip_and_bad_values():
+    assert load_defaults() == Defaults()
+    save_defaults(Defaults(format="kepub", spell_freq_ignore=3, rename_pattern="{title}"))
+    d = load_defaults()
+    assert (d.format, d.spell_freq_ignore, d.rename_pattern) == ("kepub", 3, "{title}")
+    data = json.loads(settings_file().read_text())
+    data["defaults"].update(format="pdf", cache="yes", spell_freq_ignore=True, unknown=1)
+    settings_file().write_text(json.dumps(data))
+    d = load_defaults()  # bad values fall back, good ones stay
+    assert (d.format, d.cache, d.spell_freq_ignore, d.rename_pattern) == ("ask", True, 5, "{title}")
+
+
+class Host(App):
+    """Opens one screen and keeps its result."""
+
+    def __init__(self, screen):
+        super().__init__()
+        self.screen_to_show, self.result = screen, "unset"
+
+    def on_mount(self):
+        self.push_screen(self.screen_to_show, lambda r: setattr(self, "result", r))
+
+
+def test_hand_edited_settings_with_wrong_types(tmp_path):
+    from sift.files.settings import get_library
+
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text(json.dumps({"library": 7, "defaults": {"spell_freq_ignore": -5, "theme": 5}}))
+    assert get_library() is None  # used to raise TypeError at startup
+    d = load_defaults()
+    assert d.spell_freq_ignore == 0 and d.theme == "galaxy"
+
+
+def test_unwritable_settings_are_reported_not_fatal():
+    settings_file().mkdir(parents=True)  # a folder where the file should be
+    problem = save_defaults(Defaults(theme="nord"))
+    assert problem and "Could not save settings" in problem

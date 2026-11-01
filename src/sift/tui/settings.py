@@ -14,6 +14,7 @@ from textual.widgets import Checkbox, Input, Label, Select
 
 from sift.clean.cache import cache_dir, clear_cache
 from sift.common.textutil import normalize_lang
+from sift.device.kobo import clean_folder
 from sift.files.rename import RenameError, check_pattern
 from sift.files.settings import Defaults, settings_file
 from sift.tui.paths import home_short
@@ -156,7 +157,10 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         d.theme = str(self.query_one("#theme", Select).value)
         for name, _ in CHECKBOXES:
             setattr(d, name, self.query_one(f"#{name}", Checkbox).value)
-        d.kobo_folder = self.query_one("#kobo-folder", Input).value.strip()
+        folder = self.query_one("#kobo-folder", Input).value.replace("\\", "/")
+        d.kobo_folder = clean_folder(folder)
+        if d.kobo_folder != "/".join(p.strip() for p in folder.split("/") if p.strip()):
+            raise ValueError("Folder on the Kobo can't use '..', hidden folders or characters the Kobo can't store.")
         d.rename_pattern = self.query_one("#rename", Input).value.strip()
         if d.rename_pattern:
             check_pattern(d.rename_pattern)

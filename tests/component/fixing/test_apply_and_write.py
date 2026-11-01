@@ -171,3 +171,35 @@ def test_change_log_shows_the_sentence(tmp_path):
         "walked into the[ the → ] room"
         in json.loads((tmp_path / "log.json").read_text("utf-8"))["applied"][0]["context"]
     )
+
+
+def test_cover_names_are_whole_words(tmp_path):
+    from sift.epub import kepub
+
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    for name, cover in [
+        ("cover.xhtml", True),
+        ("Text/Cover1.xhtml", True),
+        ("titlepage.xhtml", True),
+        ("Discovery.xhtml", False),  # red herrings: chapters
+        ("recovery_01.xhtml", False),
+        ("subtitle.xhtml", False),
+    ]:
+        book.spine[0] = name
+        assert kepub.starts_with_cover(book) is cover, name
+
+
+def test_snippets_say_something_for_merges_and_empty_paragraphs(tmp_path):
+    from types import SimpleNamespace
+
+    from sift.clean.issues import Issue
+
+    doc = SimpleNamespace(paragraphs=[SimpleNamespace(text="the last words of"), SimpleNamespace(text="the sentence.")])
+
+    def issue(text, op):
+        para = SimpleNamespace(doc=doc, index=0, text=text)
+        f = SimpleNamespace(start=len(text), end=len(text), op=op, replacement=None)
+        return Issue(0, None, para, f, "", False)
+
+    assert "words of [joins the next paragraph] the sentence." in issue("the last words of", "merge_next").snippet()
+    assert issue("  ", "note").snippet() == "(empty paragraph)"

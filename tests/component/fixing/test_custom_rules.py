@@ -1,4 +1,4 @@
-"""Your own find-and-replace rules: parsing, matching, the checker, the editor and the CLI."""
+"""Your own find-and-replace rules: parsing, matching and the checker."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from samples import HEAD, TAIL, found, make_epub
 from sift import cli
 from sift.clean.apply import apply_fixes
 from sift.clean.cache import scan_key
-from sift.clean.rules import EXAMPLE, Rule, parse_rules, rules_file, try_rules
+from sift.clean.rules import EXAMPLE, Rule, parse_rules, try_rules
 from sift.clean.scan import scan
 from sift.common.config import Config
 from sift.epub.book import EpubBook
@@ -182,64 +182,6 @@ def test_rules_change_the_saved_scan_key(story):
     plain = Config(lang="en", spelling=False)
     with_rules = Config(lang="en", spelling=False, rules=rules(RULES))
     assert scan_key(story.path, plain) != scan_key(story.path, with_rules)
-
-
-def test_cli_rules(tmp_path, capsys):
-    src = make_epub(tmp_path / "Story.epub", ch1=STORY)
-    rules_path = tmp_path / "my-rules.toml"
-    rules_path.write_text(RULES + '\n[[rule]]\nfind = "("\nregex = true\n')
-    assert cli.main([str(src), "--test-rules", "--rules", str(rules_path)]) == 1  # 1: a rule has a problem
-    out = capsys.readouterr()
-    assert "TL notes: 2 match(es)" in out.out and "[removed: Please support the translator on our site!]" in out.out
-    assert "Not this book: not for this book" in out.out and "not a valid regular expression" in out.err
-    assert cli.main([str(src), "--report-only", "--no-spelling", "--rules", str(rules_path)]) == 0
-    report = capsys.readouterr().out
-    assert "== Your rules ==" in report and "rule 5" in report  # the broken rule is a warning, not a crash
-    assert cli.main([str(src), "--report-only", "--no-spelling", "--rules", str(rules_path), "--no-rules"]) == 0
-    assert "== Your rules ==" not in capsys.readouterr().out
-    assert cli.main([str(src), "--test-rules"]) == 0  # no rules file yet
-    assert "No rules to test" in capsys.readouterr().out
-
-
-async def test_rules_editor(tmp_path):
-    from textual.widgets import Input, Static, TextArea
-
-    from sift.tui.library import LibraryApp
-    from sift.tui.rules import RulesScreen
-
-    lib = tmp_path / "Books"
-    lib.mkdir()
-    make_epub(lib / "Story.epub", ch1=STORY)
-    app = LibraryApp(lib)
-    async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.pause()
-        await pilot.press("u")
-        await pilot.pause()
-        screen = app.screen
-        assert isinstance(screen, RulesScreen)
-        editor = screen.query_one("#editor", TextArea)
-        assert editor.text == EXAMPLE and not rules_file().exists()  # example shown, nothing saved yet
-        editor.text = RULES + '\n[[rule]]\nname = "Broken"\nfind = "("\nregex = true\n'
-        await pilot.pause()
-        status = str(screen.query_one("#status", Static).render())
-        assert "TL notes" in status and 'rule 5 ("Broken")' in status
-        screen.query_one("#sample", Input).value = "He nodded [TL Note: x] and left."
-        await pilot.pause()
-        assert "He nodded and left." in str(screen.query_one("#result", Static).render())
-        await pilot.press("ctrl+t")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        counts = str(screen.query_one("#book-result", Static).render())
-        assert "TL notes  2 match(es)" in counts and "Not this book  not for this book" in counts
-        await pilot.press("escape")  # unsaved: first Esc only warns
-        await pilot.pause()
-        assert app.screen is screen
-        await pilot.press("ctrl+s")
-        await pilot.pause()
-        assert rules_file().read_text().startswith(RULES)
-        await pilot.press("escape")
-        await pilot.pause()
-        assert not isinstance(app.screen, RulesScreen)
 
 
 @pytest.mark.parametrize(

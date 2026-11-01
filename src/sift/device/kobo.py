@@ -11,6 +11,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
@@ -20,15 +21,16 @@ from lxml import etree
 
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
-from sift.epub.metadata import BookMeta, peek_metadata
-from sift.files.library import book_stem, fmt_of, fold, readable, scratch
+from sift.epub.metadata import BookMeta, is_placeholder_author, peek_metadata
+from sift.files.library import book_stem, fmt_of, fold, readable, scratch, unique_path
 from sift.files.locks import folder_lock
-from sift.files.rename import safe_name
+from sift.files.rename import RenameError, format_stem, safe_name
 from sift.files.settings import load_defaults
 
 KOBO_ENV = "SIFT_KOBO"  # set to a folder to treat it as a Kobo (testing, unusual setups)
 REMOVABLE_FS = {"vfat", "exfat", "msdos", "fuseblk", "fuse.exfat"}
 MAX_DEPTH = 4  # how deep to look on the device for an older copy of a book
+PLACEHOLDER_TITLES = {"", "untitled", "unknown", "no title", "book"}  # these say nothing about which book it is
 
 
 @dataclass
@@ -114,15 +116,18 @@ def existing_copy(kobo: Kobo, name: str) -> Optional[Path]:
     return next((p for p in _device_files(kobo) if p.name.casefold() == target), None)
 
 
-def _book_key(meta: Optional[BookMeta]) -> Optional[tuple[str, tuple[str, ...]]]:
-    """What makes two files the same book, or None if they don't say enough."""
-    if meta is None or not meta.title.strip() or not meta.authors:
+def _book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
+    """What makes two files the same book, or None if they don't say enough to tell."""
+    if meta is None or fold(meta.title.strip()) in PLACEHOLDER_TITLES:
         return None
-    return fold(meta.title.strip()), tuple(sorted(fold(a.strip()) for a in meta.authors))
+    authors = [fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)]
+    if not authors:
+        return None
+    return fold(meta.title.strip()), tuple(sorted(authors)), fold(meta.series.strip()), meta.series_index.strip()
 
 
 def same_book(kobo: Kobo, src: Path) -> Optional[Path]:
-    """A copy of this book under another file name: same title and authors."""
+    """A copy of this book under another file name: same title, authors and place in a series."""
     key = _book_key(peek_metadata(src))
     if key is None:
         return None
@@ -130,36 +135,66 @@ def same_book(kobo: Kobo, src: Path) -> Optional[Path]:
     return next((p for p in books if _book_key(peek_metadata(p)) == key), None)
 
 
-def reading_started(kobo: Kobo, path: Path) -> bool:
-    """True if the Kobo has a reading position for this file (or its database can't say)."""
-    db = kobo.root / ".kobo" / "KoboReader.sqlite"
-    if not db.is_file():
+def on_device(kobo: Kobo, path: Path) -> bool:
+    """True if path is stored on this Kobo."""
+    return path.resolve().is_relative_to(kobo.root.resolve())
+
+
+def has_copy(kobo: Kobo, src: Path) -> bool:
+    """True if sending src would replace or sit beside a copy already on the Kobo."""
+    if on_device(kobo, src):
         return False
+    names = (device_name(src, True), device_name(src, False))
+    return any(existing_copy(kobo, n) for n in names) or same_book(kobo, src) is not None
+
+
+def reading_started(kobo: Kobo, path: Path) -> bool:
+    """True if the Kobo has a position or notes for this file, or its database can't say."""
+    db = kobo.root / ".kobo" / "KoboReader.sqlite"
+    wal = db.with_name(db.name + "-wal")
+    if not db.is_file() or (wal.is_file() and wal.stat().st_size):
+        return True  # keep the file: losing a duplicate's position is worse than a duplicate
     content_id = "file:///mnt/onboard/" + path.relative_to(kobo.root).as_posix()
-    sql = "SELECT ReadStatus, ___PercentRead, DateLastRead FROM content WHERE ContentType = 6 AND ContentID = ?"
+    ids = (unicodedata.normalize("NFC", content_id), unicodedata.normalize("NFD", content_id))
+    book = "SELECT ReadStatus, ___PercentRead, DateLastRead FROM content WHERE ContentType = 6 AND ContentID IN (?, ?)"
     try:
         con = sqlite3.connect(f"file:{quote(str(db))}?immutable=1", uri=True)  # read only, leaves no journal
         try:
-            row = con.execute(sql, (content_id,)).fetchone()
+            row = con.execute(book, ids).fetchone()
+            notes = con.execute("SELECT 1 FROM Bookmark WHERE VolumeID IN (?, ?) LIMIT 1", ids).fetchone()
         finally:
             con.close()
     except sqlite3.Error:
-        return True  # keep the file: losing a duplicate's position is worse than a duplicate
-    return bool(row and (row[0] or row[1] or row[2]))
+        return True
+    return bool(notes or (row and (row[0] or row[1] or row[2])))
 
 
-def books_folder(kobo: Kobo) -> Path:
-    """Where a new book goes: the folder from Settings (never outside the Kobo), else the top."""
-    wanted = load_defaults().kobo_folder.replace("\\", "/").split("/")
-    parts = [safe_name(p) for p in wanted if p.strip(". ") and p[0] != "."]  # no '..', and Kobo skips hidden folders
-    return kobo.root.joinpath(*[p for p in parts if p])
+def clean_folder(text: str) -> str:
+    """A folder for the Kobo as 'books/novels': no '..', no hidden folders, nothing FAT can't store."""
+    parts = [safe_name(p) for p in text.replace("\\", "/").split("/") if p.strip(". ") and p.strip()[0] != "."]
+    return "/".join(p for p in parts if p)
+
+
+def _new_path(kobo: Kobo, src: Path, name: str) -> Path:
+    """Where a book new to the Kobo goes: your folder, named by your rename pattern if you have one."""
+    folder = kobo.root.joinpath(*filter(None, clean_folder(load_defaults().kobo_folder).split("/")))
+    pattern, meta = load_defaults().rename_pattern, peek_metadata(src)
+    try:
+        stem = safe_name(format_stem(pattern, meta)) if pattern and meta else ""
+    except RenameError:
+        stem = ""
+    return unique_path(folder / (stem + name[len(book_stem(name)) :])) if stem else folder / name
 
 
 def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Optional[Path]]:
     """Copy src to the Kobo (as KEPUB if asked). Returns (path on Kobo, replaced, older copy kept).
-    An older copy with the same name is replaced in place, which keeps your reading position.
-    A copy with another name (same title and authors) goes too, unless you have started it."""
+    The same file name is replaced in place, which keeps your reading position. A copy under
+    another name goes too, unless you have started it. A source on the Kobo is never touched."""
     name = device_name(src, as_kepub)
+    kepub = name.endswith(".kepub.epub")
+    stored = on_device(kobo, src)
+    if stored and kepub == (fmt_of(src) == "kepub"):
+        return src, False, None  # it is already there, in this format
     with tempfile.TemporaryDirectory() as td:
         source = src
         if as_kepub and fmt_of(src) != "kepub":  # convert first: slow, and needs no lock
@@ -172,14 +207,18 @@ def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Opti
                     pass  # a broken chapter is copied as it is
             make_kepub(book, source)
         with folder_lock(kobo.root):  # another Sift window may be copying to this Kobo too
-            old = existing_copy(kobo, name)
-            other = None if old else same_book(kobo, src)
-            if other:
-                suffix = ".kepub.epub" if name.endswith(".kepub.epub") else ".epub"
-                dest = other.with_name(book_stem(other.name) + suffix)  # 'Book - Author.epub' keeps its name
+            old = src.with_name(name) if stored else existing_copy(kobo, name)
+            old = old if old is None or old.exists() else None
+            other = None if old or stored else same_book(kobo, src)
+            if other and (fmt_of(other) == "kepub") == kepub:
+                dest = other  # the same entry, whatever its case: never delete it after writing it
+            elif other:
+                dest = other.with_name(book_stem(other.name) + (".kepub.epub" if kepub else ".epub"))
+                if _book_key(peek_metadata(dest)) != _book_key(peek_metadata(other)):
+                    dest = unique_path(dest)  # 'Story.kepub.epub' can be a different book
             else:
-                dest = old or books_folder(kobo) / name
-                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest = old or (src.with_name(name) if stored else _new_path(kobo, src, name))
+            dest.parent.mkdir(parents=True, exist_ok=True)
             part = scratch(dest.parent, ".part")
             try:
                 shutil.copyfile(source, part)

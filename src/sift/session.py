@@ -245,14 +245,15 @@ def apply_and_write(s: Scanned, choice: Choice, out: Path) -> Outcome:
     return Outcome(applied, skipped, markup_fixes, meta_changes, how)
 
 
-def backup(out: Path) -> None:
-    """Copy an existing out to out.bak (or out.2.bak...) before it is replaced."""
+def backup(out: Path) -> Optional[Path]:
+    """Copy an existing out to out.bak (or out.2.bak...) before it is replaced. Returns the copy."""
     if not out.exists():
-        return
+        return None
     bak, n = side_file(out, ".bak"), 2
     while bak.exists():
         bak, n = side_file(out, f".{n}.bak"), n + 1
     shutil.copy2(out, bak)
+    return bak
 
 
 def write_log(path: Path, outcome: Outcome) -> Optional[str]:
@@ -316,21 +317,34 @@ def write_in_library(src: Path, s: Scanned, choice: Choice) -> str:
     return message + (" " + send_to_kobo(final) if s.send_kobo else "")
 
 
-def send_to_kobo(path: Path, eject_after: bool = True, as_kepub: bool = False) -> str:
-    """Copy a finished book to the connected Kobo (and eject it). Returns what happened.
+def copy_to_kobo(path: Path, as_kepub: bool = False) -> tuple[bool, str]:
+    """Copy a finished book to the connected Kobo. Returns (worked, what happened).
     The format was usually chosen already; as_kepub converts a book that wasn't cleaned."""
     kobo = find_kobo()
     if kobo is None:
-        return "No Kobo found, so nothing was copied to it."
+        return False, "No Kobo found, so nothing was copied to it."
     try:
         dest, replaced, kept = send(path, kobo, as_kepub=as_kepub)
     except (EpubError, OSError) as e:
-        return f"Could not copy {shown_name(path)} to {kobo.name}: {e}."
-    note = " " + eject(kobo)[1] if eject_after and load_defaults().eject else ""
-    as_fmt = fmt_of(dest).upper()
+        return False, f"Could not copy {shown_name(path)} to {kobo.name}: {e}."
+    message = f"Copied {shown_name(dest)} to {kobo.name} as {fmt_of(dest).upper()}"
+    message += " (replaced the older copy)." if replaced else "."
     if kept:
-        note = f" {shown_name(kept)} stays on it too: you have started reading that copy.{note}"
-    return f"Copied to {kobo.name} as {as_fmt}{' (replaced the older copy)' if replaced else ''}.{note}"
+        message += f" {with_format(kept)} stays on it too: you have started reading that copy."
+    return True, message
+
+
+def eject_kobo() -> str:
+    """Eject the connected Kobo if your settings say to. Returns what happened, or ''."""
+    kobo = find_kobo()
+    return eject(kobo)[1] if kobo is not None and load_defaults().eject else ""
+
+
+def send_to_kobo(path: Path) -> str:
+    """Copy one finished book to the connected Kobo and eject it. Returns what happened."""
+    worked, message = copy_to_kobo(path)
+    note = eject_kobo() if worked else ""
+    return f"{message} {note}" if note else message
 
 
 def rename_final(path: Path, pattern: str, lines: list[str]) -> Path:
@@ -372,13 +386,20 @@ def run_batch(req: BatchRequest, a: argparse.Namespace, progress: Progress = no_
             finals.append(final)
     if req.send_kobo and finals:
         lines.append("")
+        copied = False
         for f in finals:
             try:
                 progress(f"Copying {shown_name(f)} to the Kobo", 0, 0)
             except Cancelled:
                 lines.append("Stopped before copying the rest to the Kobo; it was not ejected.")
                 break
-            lines.append(send_to_kobo(f, eject_after=f is finals[-1]))
+            worked, message = copy_to_kobo(f)
+            copied = copied or worked
+            lines.append(message)
+        else:
+            note = eject_kobo() if copied else ""  # once, even if the last copy failed
+            if note:
+                lines.append(note)
     total = ", ".join(f"{n} {what}" for what, n in counts.items() if n)
     return f"Batch done: {total}.", lines
 

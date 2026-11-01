@@ -1,0 +1,122 @@
+"""Cleaning books from the library browser: originals move to old/, batches, rename after cleaning."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+
+from samples import CH1, make_epub
+from sift import cli, session
+from sift.files.settings import Defaults, get_library, save_defaults, set_library
+from sift.session import BatchRequest
+from sift.tui.library import LibraryApp
+from sift.tui.review import ReviewScreen
+from uihelp import messages, settle
+
+
+async def clean_in_library(lib, fmt="epub"):
+    """Open the first book in the library app, apply the default fixes as fmt (None = quit)."""
+    app = LibraryApp(lib)
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await settle(pilot)
+        if isinstance(app.screen, ReviewScreen):
+            if fmt is None:
+                await pilot.press("q")
+            else:
+                await pilot.press("ctrl+a")
+                await pilot.pause()
+                await pilot.click(f"#{fmt}")
+            await settle(pilot)
+        assert app.screen is app.screen_stack[0]
+        return messages(app)
+
+
+async def test_library_clean_moves_original_to_old(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    book = make_epub(lib / "Story.epub", ch1=CH1)
+    original = book.read_bytes()
+    notes = await clean_in_library(lib)
+    assert (lib / "old" / "Story.epub").read_bytes() == original
+    assert (lib / "Story.epub").read_bytes() != original  # cleaned copy in its place
+    with zipfile.ZipFile(lib / "Story.epub") as zf:
+        assert zf.testzip() is None
+    log = json.loads((lib / "old" / "Story.epub.changes.json").read_text())
+    assert log["applied"]
+    assert sorted(p.name for p in lib.iterdir()) == ["Story.epub", "old"]  # no temp files left
+    assert any("to Story \u00b7 EPUB. Original moved to old/." in n for n in notes)
+
+
+async def test_library_kepub_and_no_changes(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    make_epub(lib / "Story.epub", ch1=CH1)
+    await clean_in_library(lib, None)  # user quits the review
+    assert sorted(p.name for p in lib.iterdir()) == ["Story.epub"]  # untouched
+    await clean_in_library(lib, "kepub")
+    assert sorted(p.name for p in lib.iterdir()) == ["Story.kepub.epub", "old"]
+    assert (lib / "old" / "Story.epub").exists()
+
+
+async def test_library_bad_book_is_left_alone(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    bad = lib / "Broken.epub"
+    bad.write_text("not a zip")
+    notes = await clean_in_library(lib)
+    assert bad.read_text() == "not a zip" and not (lib / "old").exists()
+    assert any("Could not open Broken:" in n for n in notes)
+
+
+def test_dir_option_opens_library(tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(LibraryApp, "run", lambda self: opened.append((self.folder, self.args.no_spelling)))
+    assert cli.main(["--dir", str(tmp_path), "--no-spelling"]) == 0
+    assert opened == [(tmp_path.resolve(), True)] and get_library() == tmp_path.resolve()
+
+
+def test_forget_and_bad_dir(tmp_path, capsys):
+    set_library(tmp_path)
+    assert cli.main(["--forget-dir"]) == 0 and get_library() is None
+    assert cli.main(["--dir", str(tmp_path / "nope")]) == 2
+
+
+def test_batch_from_library(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    good = make_epub(lib / "Story.epub", ch1=CH1)
+    bad = lib / "Broken.epub"
+    bad.write_text("not a zip")
+    save_defaults(Defaults(rename_pattern="{title}[ by {author}]"))
+    req = BatchRequest([good, bad], "epub", True, False, True)
+    seen = []
+    message, lines = session.run_batch(req, session.default_options(), lambda *p: seen.append(p))
+    assert message == "Batch done: 1 cleaned, 1 failed."
+    assert lines[0].startswith("OK      Story \u00b7 EPUB") and lines[1].endswith("renamed to T")  # no author: left out
+    assert lines[2].startswith("FAILED  Broken:")
+    assert sorted(p.name for p in lib.iterdir()) == ["Broken.epub", "T.epub", "old"]
+    assert sorted(p.name for p in (lib / "old").iterdir()) == ["T.epub", "T.epub.changes.json"]
+    assert any(stage.startswith("Book 1 of 2: Story\n") for stage, *_ in seen)  # progress per book
+
+
+def test_batch_reports_the_older_copy_it_moved(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    story = make_epub(lib / "Story.epub", ch1=CH1)
+    (lib / "Story.kepub.epub").write_bytes(b"older kepub")
+    req = BatchRequest([story], "kepub", False, False, False)
+    _, lines = session.run_batch(req, session.default_options())
+    assert any("the older Story \u00b7 KEPUB was moved to old/" in line for line in lines), lines
+    assert (lib / "old" / "Story.kepub.epub").read_bytes() == b"older kepub"
+
+
+async def test_rename_after_cleaning_in_library(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    make_epub(lib / "story-scraped.epub", ch1=CH1)
+    save_defaults(Defaults(rename_pattern="{author} - {title}", rename_after_clean=True))
+    notes = await clean_in_library(lib)
+    assert sorted(p.name for p in lib.iterdir()) == ["T.epub", "old"]
+    assert any(n.endswith(" Renamed to T.") for n in notes)

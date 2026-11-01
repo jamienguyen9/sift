@@ -19,6 +19,7 @@ from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
 from sift.files.library import scratch
 
+COVER_NAME = re.compile(r"(?:^|[^a-z])(?:cover|title)(?:page)?(?:[^a-z]|$)")
 SENT = re.compile(r"[^.!?…]*(?:[.!?…]+['\"”’)\]]*\s*|$)")
 
 
@@ -96,7 +97,7 @@ def kepubify_tree(tree: etree._ElementTree) -> None:
 def starts_with_cover(book: EpubBook) -> bool:
     """True if the first spine file is a cover or title page, even a non-linear one kepubify looks past."""
     name = posixpath.basename(book.spine[0]).lower() if book.spine else ""
-    return "cover" in name or "title" in name
+    return COVER_NAME.search(name) is not None  # whole words: 'Discovery.xhtml' is a chapter
 
 
 def make_kepub(book: EpubBook, out: Path) -> str:

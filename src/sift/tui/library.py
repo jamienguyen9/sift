@@ -599,18 +599,19 @@ class LibraryApp(SiftApp[None]):
 
     def _send_job(self, paths: list[Path], kobo: Kobo, choice: SendChoice) -> None:
         """Runs in a background thread (converting a big book to KEPUB takes a while)."""
-        sent, problems = [], []
+        sent, notes, problems = [], [], []
         for path in paths:
             try:
                 dest, replaced, kept = send(path, kobo, choice.as_kepub)
                 sent.append(with_format(dest) + (" (replaced)" if replaced else ""))
                 if kept:
-                    problems.append(f"{shown_name(kept)} stays on it too: you have started reading that copy")
+                    notes.append(f"{with_format(kept)} stays on it too: you have started reading that copy.")
             except (EpubError, OSError) as e:
                 problems.append(f"{shown_name(path)}: {e}")
             except Exception as e:  # one odd book must not stop the others or the app
                 problems.append(f"{shown_name(path)}: {e!r}")
         message = f"Copied to {kobo.name}: {', '.join(sent)}." if sent else f"Nothing copied to {kobo.name}."
+        message += "".join(f" {n}" for n in notes)
         if problems:
             message += " Failed: " + "; ".join(problems)
         severity = "warning" if problems else "information"

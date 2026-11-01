@@ -55,7 +55,9 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
                 yield Label(Text(self.markup), id="markup-detail")
             if self.kobo_name:
                 yield Checkbox(
-                    f"Copy to {self.kobo_name} and eject it", value=self.defaults.send_to_kobo, id="send-kobo"
+                    f"Copy to {self.kobo_name}{' and eject it' if self.defaults.eject else ''}",
+                    value=self.defaults.send_to_kobo,
+                    id="send-kobo",
                 )
             with Horizontal():
                 yield Button("EPUB", id="epub", variant="primary")

@@ -21,7 +21,8 @@ changes: start at `Sift Home.md`, then `Architecture/The Pipeline.md` and `Archi
 
 ```bash
 uv sync --all-extras                     # set up from uv.lock (or pip install -e ".[dev,hunspell]", or nix develop)
-pytest                                   # all tests (~50 s); pytest tests/checkers for one area
+pytest                                   # all tests (~50 s); pytest tests/component/detection for one area
+pytest -m system                         # one test level (see tests/README.md)
 pytest -k watermark                      # tests matching a name
 ruff check . --fix && ruff format .      # lint + format (line length 120)
 sift book.epub --report-only             # try it on a real book without the UI
@@ -82,10 +83,10 @@ src/sift/
                       rename.py, settings.py, fonts.py, rules.py (editors and dialogs),
                       paths.py (PathScreen, PathSuggester), screens.py (Confirm and other dialogs),
                       render.py (labels/previews)
-tests/                one folder per package (checkers, clean, epub, files, device, tui), plus flows
-                      (CLI, edge cases) and regressions (real books, audits); test module names must
-                      stay unique. Shared helpers sit at the top: conftest.py, samples.py (sample
-                      books), font_samples.py, uihelp.py
+tests/                by test level, then feature (README.md there is the test plan): component/, system/,
+                      robustness/, security/, regression/. Each folder is a pytest marker (pytest -m system).
+                      Test module names must stay unique. Helpers: conftest.py, support/ (samples.py,
+                      font_samples.py, uihelp.py)
 flake.nix           Nix package (+ sift-full with grammar), dev shell, overlay, checks
 uv.lock             exact, hashed versions for development and CI (regenerate with `uv lock`)
 .github/            CI (tests, lint, pip-audit, nix), Dependabot, weekly flake.lock update
@@ -106,7 +107,7 @@ Flakes only see files tracked by git: `git add` new files before `nix build`.
 2. **When in doubt, report it unselected** (`default=False`). Names, dialect, verse, scene breaks
    and style choices must never change unless the user picks them.
 3. **Every new heuristic needs a test**, including a "red herring" that must NOT be flagged.
-   Add tricky text to a sample in `tests/samples.py`.
+   Add tricky text to a sample in `tests/support/samples.py`.
 4. **No em dash characters anywhere** (code, comments, docs). In code use `EM_DASH`, `EN_DASH`
    and `DASHES` from `sift.textutil`. Write invisible characters as `\u00a0`-style escapes.
 5. **Keep comments and docstrings short.** One line where possible, never more than 3; say what
@@ -160,7 +161,7 @@ New modules must be imported in `checkers/__init__.py`.
   `session.Cancelled`. Only pass it for jobs where every progress call is a safe stopping point
   (scans, batches). Quitting (`SiftApp.action_quit`) stops such a job first and refuses while a
   save, split, Kobo copy or font install runs.
-- Applying the default fixes and scanning again must find nothing ticked (`tests/clean/test_quality.py`).
+- Applying the default fixes and scanning again must find nothing ticked (`tests/component/fixing/test_fix_quality.py`).
   Things that keep that true: `scan.py` drops a space a fix would add just before junk that is
   cut to the paragraph end; `apply._sync_labels` resets contents labels to their (fixed) chapter
   titles; the edge-whitespace checks look through zero-width characters.
@@ -217,7 +218,7 @@ New modules must be imported in `checkers/__init__.py`.
   means a fresh scan; the ignore list is applied when loading instead of being in the key.
 - Tests also point `XDG_CACHE_HOME` at a temp folder.
 - `fonts.py` silences fontTools' logger: its warnings would draw over the TUI.
-- Font tests build tiny fonts with fontTools (`tests/font_samples.py`): CI has no system fonts.
+- Font tests build tiny fonts with fontTools (`tests/support/font_samples.py`): CI has no system fonts.
 - Every app calls `setup_theme(self)` first thing in `on_mount`. It registers Sift's and
   your themes, applies the saved one and subscribes to theme changes (which are saved, and
   call `restyle()` on the app and every open screen that has one, so coloured labels are
@@ -245,13 +246,14 @@ New modules must be imported in `checkers/__init__.py`.
 - `SpellBackend.create` reuses one backend per language for the whole run (batches, tests).
 - The review tree redraws only the toggled branch (`refresh_labels(node)`).
 - `kobo.send` replaces a copy with the same file name in place. A copy with another name but the same
-  title and authors (`same_book`) goes too, unless `reading_started` finds a position for it in the
-  Kobo's database: then it stays and `send` returns it as the third value. New books go in `kobo_folder`.
+  title, real authors and series place (`same_book`) goes too, unless `reading_started` finds a position
+  or notes, or can't tell: then it stays and `send` returns it as the third value. A source already on
+  the Kobo is never touched. New books go in `kobo_folder`, named by `rename_pattern` if set.
 - `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
   kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
   sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.
 - Spelling words that make a known word with a neighbour ('dr eam') are listed with no suggestion and
-  never ticked: books break words up on purpose. `was was` is ticked unless the sentence has 'all' or 'what'.
+  never ticked: books break words up on purpose. `was was` is ticked only after a one-word subject ('It was was').
 - We use our own `AppHeader` instead of Textual's `Header`, which joins title and sub_title with
   an em dash.
 
