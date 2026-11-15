@@ -15,7 +15,7 @@ from textual.widgets import Checkbox, Label, Static
 from sift.files.library import with_format
 from sift.files.settings import Defaults
 from sift.session import BatchRequest
-from sift.tui.screens import DIALOG_CSS
+from sift.tui.screens import DIALOG_CSS, kobo_label
 from sift.tui.widgets import Button
 
 
@@ -49,8 +49,7 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             if d.rename_pattern:
                 yield Checkbox(Text(f"Rename: {d.rename_pattern}"), value=d.rename_after_clean, id="rename")
             if self.kobo_name:
-                label = f"Copy to {self.kobo_name}{' and eject it' if d.eject else ''}"
-                yield Checkbox(Text(label), value=d.send_to_kobo, id="send-kobo")
+                yield Checkbox(kobo_label(self.kobo_name, d), value=d.send_to_kobo, id="send-kobo")
             with Horizontal():
                 yield Button("Clean as EPUB", id="epub", variant="primary")
                 yield Button("Clean as KEPUB", id="kepub", variant="warning")

@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 from lxml import etree
 
+from sift.common.constants import MAX_PACKAGE
 from sift.common.textutil import NOT_XML, normalize_lang
 from sift.epub.book import ZIP_ERRORS, EpubBook, xml_parser
 from sift.epub.xmlutil import numeric_entities
@@ -173,20 +174,32 @@ def read_metadata(book: EpubBook) -> BookMeta:
 _PEEK_CACHE: dict[tuple[str, int, int], BookMeta] = {}
 
 
+class _TooBig(Exception):
+    """A package file far bigger than any real one (a ZIP bomb in the library or on the Kobo)."""
+
+
+def _read_small(zf: zipfile.ZipFile, name: str) -> bytes:
+    """One entry's bytes, refused above MAX_PACKAGE before anything is decompressed."""
+    if zf.getinfo(name).file_size > MAX_PACKAGE:  # zipfile never returns more than this size
+        raise _TooBig(name)
+    return zf.read(name)
+
+
 def peek_metadata(path: Path) -> Optional[BookMeta]:
-    """Title, authors and series from the .opf alone (None if unreadable).
+    """Title, authors and series from the .opf alone (None if unreadable or absurdly big).
     Fast enough for big libraries; cached until the file changes."""
     try:
         st = path.stat()
         key = (str(path), st.st_mtime_ns, st.st_size)
         if key not in _PEEK_CACHE:
             with zipfile.ZipFile(path) as zf:
-                container = etree.fromstring(zf.read("META-INF/container.xml"), xml_parser())
+                container = etree.fromstring(_read_small(zf, "META-INF/container.xml"), xml_parser())
                 rootfile = container.find(".//{*}rootfile")
-                root = etree.fromstring(numeric_entities(zf.read(rootfile.get("full-path"))), xml_parser())
+                raw = _read_small(zf, rootfile.get("full-path"))
+                root = etree.fromstring(numeric_entities(raw), xml_parser())
             _PEEK_CACHE[key] = _read_fields(root)
         return _PEEK_CACHE[key]
-    except (OSError, KeyError, AttributeError, TypeError, etree.XMLSyntaxError, *ZIP_ERRORS):
+    except (OSError, KeyError, AttributeError, TypeError, _TooBig, etree.XMLSyntaxError, *ZIP_ERRORS):
         return None
 
 

@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from re import _parser as sre_parse
-from typing import Optional
+from typing import Collection, Optional
 
 from sift.common.config import config_dir
 from sift.common.constants import V_BREAK, V_OBJECT
@@ -206,29 +206,44 @@ def load_rules(path: Optional[Path] = None) -> tuple[list[Rule], list[str]]:
 PARA_JUNK = " \t\u00a0" + V_BREAK + V_OBJECT
 
 
-def matches(rule: Rule, text: str) -> list[tuple[int, int, Optional[str]]]:
+def matches(rule: Rule, text: str, virtual: Collection[int] = ()) -> list[tuple[int, int, Optional[str]]]:
     """(start, end, replacement) for each change; remove_paragraph gives one (0, len, None) when
     the first match covers the whole paragraph. Zero-width characters are skipped while
-    matching, and a deletion takes one space along ("a [TL] b" -> "a b")."""
+    matching, and a deletion takes one space along ("a [TL] b" -> "a b").
+    virtual: offsets of <br>s and images (Paragraph.virtual); a change never includes one."""
     keep = [i for i, ch in enumerate(text) if not ZERO_WIDTH_RX.match(ch)]
-    view = "".join(text[i] for i in keep)  # the text without zero-width characters
     if rule.remove_paragraph:
-        core = view.strip(PARA_JUNK)
+        core = "".join(text[i] for i in keep).strip(PARA_JUNK)
         m = rule.rx.match(core)
         return [(0, len(text), None)] if core and m and m.end() == len(core) else []
     out = []
-    for m in rule.rx.finditer(view):
-        if m.start() == m.end():
-            continue
-        start, end = keep[m.start()], keep[m.end() - 1] + 1
-        replacement = m.expand(rule.replace) if rule.regex else rule.replace
-        if not replacement:
-            if end < len(text) and text[end] == " " and (start == 0 or text[start - 1] in " " + V_BREAK):
-                end += 1
-            elif start > 0 and text[start - 1] == " " and (end == len(text) or not text[end].isalnum()):
-                start -= 1
-        out.append((start, end, replacement))
+    for run in _runs(keep, virtual):  # each stretch between <br>s matched on its own, like a line
+        view = "".join(text[i] for i in run)  # without zero-width characters
+        for m in rule.rx.finditer(view):
+            if m.start() == m.end():
+                continue
+            start, end = run[m.start()], run[m.end() - 1] + 1
+            replacement = m.expand(rule.replace) if rule.regex else rule.replace
+            if not replacement:
+                if end < len(text) and text[end] == " " and (start == 0 or text[start - 1] in " " + V_BREAK):
+                    end += 1
+                elif start > 0 and text[start - 1] == " " and (end == len(text) or not text[end].isalnum()):
+                    start -= 1
+            out.append((start, end, replacement))
     return out
+
+
+def _runs(keep: list[int], virtual: Collection[int]) -> list[list[int]]:
+    """keep (offsets) cut at the virtual characters, which belong to no run."""
+    if not virtual:
+        return [keep]
+    runs: list[list[int]] = [[]]
+    for i in keep:
+        if i in virtual:
+            runs.append([])
+        else:
+            runs[-1].append(i)
+    return [r for r in runs if r]
 
 
 def try_rules(rules: list[Rule], text: str) -> tuple[str, list[tuple[int, int, Optional[str], str]]]:
@@ -262,11 +277,11 @@ def write_example() -> Path:
 
 
 def book_paragraphs(book):
-    """(where, text, is_title) for every paragraph of a loaded EpubBook."""
+    """(where, text, is_title, virtual offsets) for every paragraph of a loaded EpubBook."""
     for doc in book.docs:
         for p in doc.paragraphs:
             if p.role not in ("lang", "author"):
-                yield f"{doc.label} ¶{p.index + 1}", p.text, p.meta
+                yield f"{doc.label} ¶{p.index + 1}", p.text, p.meta, p.virtual
 
 
 @dataclass
@@ -280,13 +295,14 @@ class RuleReport:
 
 
 def report(rules: list[Rule], title: str, file_name: str, paragraphs, max_examples: int = 3) -> list[RuleReport]:
-    """Count each rule's matches in paragraphs, given as (where, text, is_title)."""
+    """Count each rule's matches in paragraphs, given as (where, text, is_title, virtual offsets):
+    the same matches the scan offers."""
     reports = [RuleReport(r, r.applies_to(title, file_name)) for r in rules]
-    for where, text, is_title in paragraphs:
+    for where, text, is_title, virtual in paragraphs:
         for rep in reports:
             if not rep.applies or (is_title and not rep.rule.titles) or (is_title and rep.rule.remove_paragraph):
                 continue
-            for start, end, new in matches(rep.rule, text):
+            for start, end, new in matches(rep.rule, text, virtual):
                 rep.count += 1
                 if len(rep.examples) < max_examples:
                     before = text[max(0, start - 30) : start].replace(V_BREAK, " ")

@@ -21,6 +21,12 @@ DIALOG_CSS = """
 """
 
 
+def kobo_label(kobo_name: str, d: Defaults) -> Text:
+    """'Copy to KOBOeReader as KEPUB and eject it': the copy's format follows your settings,
+    not the button picked for the saved file (session.kobo_wants_kepub)."""
+    return Text(f"Copy to {kobo_name}{' as KEPUB' if d.kobo_as_kepub else ''}{' and eject it' if d.eject else ''}")
+
+
 class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
     """Final step: output format, the optional page-structure repair, and sending to a Kobo."""
 
@@ -55,9 +61,7 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
                 yield Label(Text(self.markup), id="markup-detail")
             if self.kobo_name:
                 yield Checkbox(
-                    f"Copy to {self.kobo_name}{' and eject it' if self.defaults.eject else ''}",
-                    value=self.defaults.send_to_kobo,
-                    id="send-kobo",
+                    kobo_label(self.kobo_name, self.defaults), value=self.defaults.send_to_kobo, id="send-kobo"
                 )
             with Horizontal():
                 yield Button("EPUB", id="epub", variant="primary")

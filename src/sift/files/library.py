@@ -3,6 +3,7 @@ Originals move to old/; nothing is ever deleted or overwritten."""
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import shutil
@@ -171,6 +172,14 @@ def scratch(folder: Path, ext: str = ".tmp") -> Path:
     return candidate
 
 
+def same_file(a: Path, b: Path) -> bool:
+    """True if a and b are one file: 'Book.epub' and 'book.epub' are on macOS and Windows, not on Linux."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them doesn't exist
+        return False
+
+
 def unique_path(path: Path) -> Path:
     """path, or 'name (2).epub', 'name (3).epub'... if it already exists."""
     if not path.exists():
@@ -183,8 +192,11 @@ def unique_path(path: Path) -> Path:
 
 
 def final_name(src: Path, fmt: str) -> str:
-    """Name of the cleaned file: same name as the original, .kepub.epub for KEPUB."""
-    return fit(book_stem(src.name), ".kepub.epub" if fmt == "kepub" else ".epub")
+    """Name of the cleaned file: same name as the original, .kepub.epub for KEPUB.
+    Shortened (leaving ROOM) only when it doesn't fit: a .kepub.epub made from a 250-byte name."""
+    stem, suffix = book_stem(src.name), ".kepub.epub" if fmt == "kepub" else ".epub"
+    name = stem + suffix
+    return name if len(name.encode("utf-8", "surrogateescape")) <= NAME_MAX else fit(stem, suffix)
 
 
 def temp_output(src: Path) -> Path:
@@ -201,6 +213,8 @@ def swap_in(src: Path, cleaned: Path, fmt: str) -> tuple[Path, Path, Optional[Pa
     old.mkdir(exist_ok=True)
     archived = unique_path(old / src.name)
     final = src.parent / final_name(src, fmt)
+    if book_stem(final.name) != book_stem(src.name):  # shortened: a file there is another book, not a copy
+        final = unique_path(final)
     displaced = None
     shutil.move(str(src), str(archived))
     try:

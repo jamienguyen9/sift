@@ -10,6 +10,7 @@ import re
 import lxml.html
 from lxml import etree
 
+from sift.common.constants import MAX_DEPTH
 from sift.common.textutil import NOT_XML
 
 XHTML_NS = "http://www.w3.org/1999/xhtml"
@@ -31,7 +32,6 @@ SVG_NAMES = {
     ).split()
 }
 EPUB2_DOCTYPE = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
-MAX_DEPTH = 500  # real chapters nest a few dozen levels at most
 SENTINEL = "sift-prefixed-"  # stands in for "epub:" and friends while writing HTML
 CHARSET = re.compile(rb"""(?:encoding|charset)\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.I)
 
@@ -70,7 +70,7 @@ def parse_html(raw: bytes) -> etree._ElementTree:
     stack = [(src, root, XHTML_NS, 0)]
     while stack:  # a loop, not recursion
         old, new, ns, depth = stack.pop()
-        if depth > MAX_DEPTH:  # strict XML refuses this too; later steps would hit Python's limit
+        if depth > MAX_DEPTH:  # the same limit as XML chapters (book.parse_xml): later steps recurse
             raise ValueError(f"elements nested more than {MAX_DEPTH} deep")
         new.text = _clean(old.text)
         for child in old:

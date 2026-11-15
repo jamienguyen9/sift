@@ -21,6 +21,7 @@ from sift.common.constants import (
     BLOCK,
     BREAKS,
     CONT_NS,
+    CONTAINERS,
     CONTENT_TYPES,
     DC_NS,
     ENC_NS,
@@ -29,6 +30,7 @@ from sift.common.constants import (
     ITALIC,
     ITALIC_CLASS,
     ITALIC_TAGS,
+    MAX_DEPTH,
     MAX_UNCOMPRESSED,
     OBJECTS,
     OPF_NS,
@@ -195,6 +197,29 @@ def xml_parser() -> etree.XMLParser:
     return etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True, huge_tree=True)
 
 
+class TooDeep(etree.XMLSyntaxError):
+    """A document nested deeper than MAX_DEPTH: refused like broken XML, so every caller skips it."""
+
+    def __str__(self) -> str:
+        return self.msg  # no '(line 1)': the whole document is the problem
+
+
+_DEEPER_THAN_MAX = "boolean(" + "/*" * (MAX_DEPTH + 1) + ")"  # an element below MAX_DEPTH levels (fast, in C)
+
+
+def check_depth(root: etree._Element) -> None:
+    """Raise TooDeep for absurd nesting: tree walks recurse, and Python stops at about 1,000 levels."""
+    if root.xpath(_DEEPER_THAN_MAX):
+        raise TooDeep(f"elements nested more than {MAX_DEPTH} deep", 0, 1, 0)
+
+
+def parse_xml(raw: bytes) -> etree._Element:
+    """Parse a book file as XML: HTML entities made numeric, the safe parser, the depth limit."""
+    root = etree.fromstring(numeric_entities(raw), xml_parser())
+    check_depth(root)
+    return root
+
+
 class EpubBook:
     """Raw ZIP entries plus parsed spine documents."""
 
@@ -275,14 +300,16 @@ class EpubBook:
 
     def parse_content(self, href: str) -> tuple[etree._ElementTree, bool]:
         """A chapter's tree, and True if it had to be read as loose HTML.
-        Raises etree.XMLSyntaxError if it can't be read either way."""
+        Raises etree.XMLSyntaxError if it can't be read either way (TooDeep if nested absurdly deep)."""
         try:
-            return etree.fromstring(numeric_entities(self.data[href]), xml_parser()).getroottree(), False
+            root = etree.fromstring(numeric_entities(self.data[href]), xml_parser())
         except etree.XMLSyntaxError as e:
             try:
                 return parse_html(self.data[href]), True
             except ValueError:
                 raise e from None
+        check_depth(root)  # well-formed but too deep: the HTML reader would refuse it too
+        return root.getroottree(), False
 
     def _note_empty_files(self) -> None:
         """Files in the book with nothing in them: EPUBCheck calls these fatal, some readers refuse them."""
@@ -293,11 +320,14 @@ class EpubBook:
     def load(self, lang: str, tick: Callable[[], None] = lambda: None) -> None:
         """Parse every spine document (full read before any UI is shown)."""
         self._note_empty_files()
-        parser = xml_parser()
         as_html: list[str] = []
         for href in self.spine:
             try:
                 tree, html = self.parse_content(href)
+            except TooDeep as e:
+                self.errors.append(f"{href}: {e}; skipped")
+                tick()
+                continue
             except etree.XMLSyntaxError as e:
                 self.errors.append(f"{href}: not well-formed XML or HTML, skipped ({e})")
                 tick()
@@ -307,17 +337,21 @@ class EpubBook:
             doc = ContentDoc(href, posixpath.basename(href), tree, html=html)
             body = tree.xpath("//*[local-name()='body']")
             for el in body[0].iter() if body else []:
-                if local(el.tag) not in BLOCK or any(local(a.tag) in SKIP for a in el.iterancestors()):
+                name = local(el.tag)
+                if name not in BLOCK and name not in CONTAINERS:
                     continue
-                text, segs, virtual = collect(el, lang)
-                if local(el.tag) == "p" or text.strip(V_BREAK + V_OBJECT + " \t\r\u00a0"):
+                if any(local(a.tag) in SKIP for a in el.iterancestors()):
+                    continue
+                text, segs, virtual = collect(el, lang)  # a container's own blocks are virtual breaks here
+                if name == "p" or text.strip(V_BREAK + V_OBJECT + " \t\r\u00a0"):
                     doc.paragraphs.append(Paragraph(doc, len(doc.paragraphs), el, segs, text, virtual))
                     self.word_count += len(WORD_COUNT_RX.findall(text))
             self._add_meta(doc, tree.xpath("//*[local-name()='head']/*[local-name()='title']"), lang)
             self.docs.append(doc)
             tick()
         if not self.docs:
-            raise EpubError("None of the content documents could be parsed")
+            first = next((e for e in self.errors if "skipped" in e), "")  # say why, e.g. nested too deep
+            raise EpubError("None of the content documents could be parsed" + (f" ({first})" if first else ""))
         if as_html:
             names = ", ".join(as_html[:3]) + (f" and {len(as_html) - 3} more" if len(as_html) > 3 else "")
             self.errors.append(
@@ -338,7 +372,7 @@ class EpubBook:
                 if self.media_types.get(href) in CONTENT_TYPES:  # the EPUB 3 nav page may be loose HTML too
                     tree, html = self.parse_content(href)
                 else:
-                    tree = etree.fromstring(numeric_entities(self.data[href]), parser).getroottree()
+                    tree = parse_xml(self.data[href]).getroottree()
             except etree.XMLSyntaxError as e:
                 self.errors.append(f"{href}: not well-formed XML, table of contents not checked ({e})")
                 continue
@@ -427,7 +461,7 @@ class EpubBook:
         if self.media_types.get(href) in CONTENT_TYPES:
             tree, html = self.parse_content(href)
         else:
-            tree = etree.fromstring(numeric_entities(self.data[href]), xml_parser()).getroottree()
+            tree = parse_xml(self.data[href]).getroottree()
         doc = ContentDoc(href, posixpath.basename(href), tree, in_spine=href in self.spine, html=html)
         self.docs.append(doc)
         return doc

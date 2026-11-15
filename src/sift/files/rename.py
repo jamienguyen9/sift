@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from sift.epub.metadata import AUTHOR_SEP, BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import OLD_DIR, book_stem, fit, unique_path
+from sift.files.library import OLD_DIR, book_stem, fit, same_file, unique_path
 from sift.files.locks import folder_lock
 
 FIELDS = ("title", "author", "authors", "series", "index", "year")
@@ -91,8 +91,9 @@ def new_name(path: Path, pattern: str) -> Optional[str]:
 
 
 def _move(src: Path, dest: Path) -> Path:
-    """Rename src to dest, never over another file (a clash becomes 'name (2).epub')."""
-    if dest.name.casefold() != src.name.casefold():  # a change of case only is the same file
+    """Rename src to dest, never over another file (a clash becomes 'name (2).epub').
+    Only src itself may sit at dest: a change of case on macOS and Windows."""
+    if not same_file(src, dest):
         dest = unique_path(dest)
     shutil.move(str(src), str(dest))
     return dest

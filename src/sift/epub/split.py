@@ -14,12 +14,12 @@ from lxml import etree
 
 from sift.common.constants import CONTENT_TYPES
 from sift.common.textutil import DASHES, squash
-from sift.epub.book import EpubBook, xml_parser
+from sift.epub.book import EpubBook, parse_xml
 from sift.epub.metadata import DC, OPF, apply_metadata, read_metadata, with_changes
 from sift.epub.obfuscation import font_keys, rekey_fonts
 from sift.epub.prune import EPUB_TYPE, remove_documents, resolve, set_ncx_uid
 from sift.epub.writer import write_epub
-from sift.epub.xmlutil import local, numeric_entities
+from sift.epub.xmlutil import local
 from sift.files.library import book_stem, fit
 
 # "Chapter 12", "Ch. 12", "Episode 12", or a leading number: "12: Title", "12"
@@ -76,7 +76,7 @@ def _parse(book: EpubBook, href: str) -> Optional[etree._Element]:
     try:
         if book.media_types.get(href) in CONTENT_TYPES:
             return book.parse_content(href)[0].getroot()
-        return etree.fromstring(numeric_entities(book.data[href]), xml_parser())
+        return parse_xml(book.data[href])
     except (KeyError, etree.XMLSyntaxError):
         return None
 

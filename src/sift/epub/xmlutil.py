@@ -64,8 +64,9 @@ def has_nested_blocks(el: etree._Element) -> bool:
 
 
 def removable(el: etree._Element) -> bool:
-    """True if deleting el loses only its own text: no link targets, no nested paragraphs."""
-    return not has_id(el) and not has_nested_blocks(el)
+    """True if deleting el loses only its own text: no link targets, no nested paragraphs.
+    A page's <body> is never removable, even when it holds nothing but junk text."""
+    return local(el.tag) != "body" and not has_id(el) and not has_nested_blocks(el)
 
 
 def seg_get(el: etree._Element, attr: str) -> str:
