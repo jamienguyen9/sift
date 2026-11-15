@@ -148,7 +148,7 @@ sift book.epub --report-only   # print the grouped report, change nothing
 | `--auto` | No review screen: apply the default fixes (works with several files) |
 | `--format epub\|kepub` | Output format for `--auto` (default: your setting, else the book's own format) |
 | `--skip CHECK[:GROUP]` | With `--auto`: leave out these fixes, e.g. `--skip 'repeat:was was'` (repeatable) |
-| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo (as KEPUB if your settings say; your local files keep their format), then eject it as your settings say |
+| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo (as KEPUB if your settings say, or as `--format` says; your local files keep their format), then eject it as your settings say |
 | `--no-cache` / `--clear-cache` | Scan again / delete all saved scans |
 | `--test-rules` | Show what your rules would change in a book, change nothing (see Your rules) |
 | `--rules FILE` / `--no-rules` | Use another rules file / skip your rules for this run |
@@ -389,13 +389,16 @@ Plug in your Kobo and tap **Connect** on it. Then either:
 
 - press `k` in the library: choose **Send as KEPUB** (recommended) or **Send as EPUB**, with
   "Eject the Kobo when done" ticked by default; or
-- tick **Copy to (your Kobo) and eject it** in the final dialog after reviewing fixes. It appears
-  only when a Kobo is connected.
+- tick **Copy to (your Kobo) and eject it** in the final dialog after reviewing fixes (or in the
+  `b` dialog). It appears only when a Kobo is connected. With "Send as KEPUB" on in Settings (the
+  default) the box says **as KEPUB**, and the Kobo gets a KEPUB even if you saved an EPUB.
 
 Characters the Kobo's FAT storage can't hold (`: ? * " < > |`) are left out of the name on the
 device, so `Re:Zero.epub` arrives as `Re-Zero.epub`.
 If the book is already on the Kobo (same file name, any folder), that copy is replaced in place,
-so your reading position is kept. A copy under another file name but with the same title and authors
+so your reading position is kept. A file with the same name whose title, authors or series place
+say it is a different book ("Volume 1.epub" of another series) is left alone, and the new book
+gets a name of its own. A copy under another file name but with the same title and authors
 (and the same place in a series) is replaced too, unless you have started reading it or Sift can't tell:
 then both stay and Sift tells you. This is the one time Sift deletes a file you already had: an unread
 second copy of the book, on the Kobo only. Books without a real title or author are never matched, and

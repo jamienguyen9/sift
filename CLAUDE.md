@@ -133,7 +133,13 @@ New modules must be imported in `checkers/__init__.py`.
 ## Things that surprise people
 
 - `Paragraph.text` contains **virtual characters** (`\n` for `<br>` or nested blocks, `\ufffc` for
-  images). Edits that touch them are dropped in `scan.py`.
+  images). Edits that touch them are dropped in `scan.py`; `rules.matches` takes `para.virtual` and
+  matches each stretch between them on its own, so `--test-rules` counts what the scan offers.
+- Text written straight into `<body>`, `<section>` and other `CONTAINERS` is a paragraph too (its
+  blocks are virtual breaks). `xmlutil.removable` never lets a fix delete `<body>`.
+- Book XML is parsed with `book.parse_xml` / `parse_content`, which refuse nesting deeper than
+  `MAX_DEPTH` with `TooDeep` (an `XMLSyntaxError`): `collect` and the KEPUB converter recurse.
+  `peek_metadata` reads at most `MAX_PACKAGE` bytes per file: listing a folder must not blow up.
 - When two findings overlap, the checker with the higher `priority` wins (watermarks beat spelling).
 - Page titles and table-of-contents labels are **meta paragraphs**. Only checkers with
   `meta_ok = True` run on them, and `book.paragraphs()` skips them.
@@ -187,7 +193,10 @@ New modules must be imported in `checkers/__init__.py`.
   switches those to XHTML.
 - File names: temp files come from `library.scratch()` (short, random), derived names from
   `library.fit()` / `side_file()`, which keep them under 255 bytes. Never build a name as
-  `path.name + "..."` (a long CJK title overflows).
+  `path.name + "..."` (a long CJK title overflows). `final_name` only shortens a name that
+  doesn't fit, and a shortened one never displaces another file.
+- Moves and renames check `library.same_file`, never compare names case-insensitively: on Linux
+  `story.epub` and `Story.epub` are two books.
 - Every change to a library folder (swap in, split, rename, Kobo copy) runs inside
   `locks.folder_lock(folder)`: an OS file lock in ~/.cache/sift/locks, re-entrant per thread,
   so two Sift windows take turns. Check-then-move code (`unique_path`, and `swap_in`, which also
@@ -245,7 +254,8 @@ New modules must be imported in `checkers/__init__.py`.
   into `EpubError`. The scan cache is best effort: its errors never stop a scan.
 - `SpellBackend.create` reuses one backend per language for the whole run (batches, tests).
 - The review tree redraws only the toggled branch (`refresh_labels(node)`).
-- `kobo.send` replaces a copy with the same file name in place. A copy with another name but the same
+- `kobo.send` replaces a copy with the same file name in place, unless `different_books` says its
+  metadata disagrees (then the new book gets its own name). A copy with another name but the same
   title, real authors and series place (`same_book`) goes too, unless `reading_started` finds a position
   or notes, or can't tell: then it stays and `send` returns it as the third value. A source already on
   the Kobo is never touched. New books go in `kobo_folder`, named by `rename_pattern` if set.

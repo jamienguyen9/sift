@@ -156,6 +156,9 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
         return (s, ReviewResult((set(), "epub", False), set(), send_kobo=True))
 
     monkeypatch.setattr(FixerApp, "run", review)
+    from sift.files.settings import Defaults, save_defaults
+
+    save_defaults(Defaults(kobo_as_kepub=False))  # the copy keeps the saved file's format
     assert cli.main([str(src), "--no-spelling"]) == 0
     assert (root / "Story.epub").read_bytes() == (tmp_path / "Story.fixed.epub").read_bytes()  # no ".fixed"
     assert "to KOBOeReader" in capsys.readouterr().out

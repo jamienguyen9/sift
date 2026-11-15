@@ -9,20 +9,23 @@ from pathlib import Path
 import pytest
 
 from font_samples import make_font
-from samples import HEAD, TAIL, found, make_epub
-from sift import cli
+from samples import CH1, HEAD, TAIL, found, make_epub
+from sift import cli, session
 from sift.clean.apply import apply_fixes, remove_block
 from sift.clean.cache import load_scan, save_scan, scan_key
 from sift.clean.markup import repair_markup
-from sift.clean.rules import parse_rules
+from sift.clean.rules import EXAMPLE, book_paragraphs, parse_rules, report
 from sift.clean.scan import scan
 from sift.common.config import Config, read_words
+from sift.common.constants import MAX_PACKAGE
 from sift.common.errors import EpubError
 from sift.device.fonts import read_fonts
+from sift.device.kobo import KOBO_ENV, Kobo, send
 from sift.epub.book import EpubBook
-from sift.epub.metadata import peek_metadata
+from sift.epub.metadata import apply_metadata, peek_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
-from sift.files.library import list_books
+from sift.files.library import final_name, list_books, write_in_place
+from sift.files.rename import rename_book
 
 
 def load(path: Path) -> EpubBook:
@@ -241,3 +244,195 @@ async def test_review_labels_stay_right_after_partial_refresh(scanned):
             if node.data:
                 assert str(node.label) == str(app.screen.label(node.data))
             stack.extend(node.children)
+
+
+# Second correctness audit (AUDIT-CORRECTNESS.md, November 2026)
+
+
+def book_with(path: Path, title: str, authors: str = "", ch1: str = CH1) -> Path:
+    """A sample book with this title and these authors ('A & B')."""
+    raw = make_epub(path.with_name("src-" + path.name), ch1=ch1)
+    book = EpubBook(raw)
+    apply_metadata(book, with_changes(read_metadata(book), {"title": title, "authors": authors}))
+    write_epub(book, path)
+    raw.unlink()
+    return path
+
+
+@pytest.fixture()
+def kobo_device(tmp_path, monkeypatch):
+    root = tmp_path / "KOBOeReader"
+    (root / ".kobo").mkdir(parents=True)
+    monkeypatch.setenv(KOBO_ENV, str(root))
+    monkeypatch.setattr(session, "eject", lambda k: (True, "ejected"))
+    return Kobo(root, root.name)
+
+
+def test_kobo_keeps_a_different_book_with_the_same_file_name(tmp_path, kobo_device):  # BUG-001
+    theirs = kobo_device.root / "Series A" / "Volume 1.epub"
+    theirs.parent.mkdir()
+    book_with(theirs, "Dawn", "Alice")
+    before = theirs.read_bytes()
+    dest, replaced, kept = send(book_with(tmp_path / "Volume 1.epub", "Night", "Bob"), kobo_device, as_kepub=False)
+    assert theirs.read_bytes() == before and dest != theirs and not replaced and kept is None
+    assert peek_metadata(dest).title == "Night"
+
+
+def test_kobo_still_replaces_the_same_book_in_place(tmp_path, kobo_device):  # BUG-001 red herring
+    ours = book_with(kobo_device.root / "Story.epub", "Story | Light Novel World", "Alice")  # before cleaning
+    dest, replaced, _ = send(book_with(tmp_path / "Story.epub", "Story", "Alice"), kobo_device, as_kepub=False)
+    assert dest == ours and replaced and peek_metadata(ours).title == "Story"  # the reading position stays
+
+
+def test_kobo_conversion_on_the_device_keeps_a_different_book(tmp_path, kobo_device):  # BUG-001
+    stored = book_with(kobo_device.root / "Story.epub", "Story", "Alice")
+    other = book_with(kobo_device.root / "Story.kepub.epub", "Another", "Bob")
+    before = other.read_bytes()
+    dest, _, _ = send(stored, kobo_device, as_kepub=True)
+    assert other.read_bytes() == before and dest.name == "Story (2).kepub.epub"
+
+
+def test_case_only_rename_never_replaces_another_book(tmp_path):  # BUG-002
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    ours = book_with(lib / "story.epub", "Story")
+    theirs = book_with(lib / "Story.epub", "Another Book")
+    if (lib / "STORY.epub").exists():
+        pytest.skip("needs a case-sensitive file system")
+    new = rename_book(ours, "{title}")
+    assert new.name == "Story (2).epub" and peek_metadata(new).title == "Story"
+    assert peek_metadata(theirs).title == "Another Book"
+
+
+def test_case_only_rename_still_renames(tmp_path):  # BUG-002 red herring
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    new = rename_book(book_with(lib / "story.epub", "Story"), "{title}")
+    assert new.name == "Story.epub" and [p.name for p in lib.iterdir()] == ["Story.epub"]
+
+
+def test_listing_skips_a_package_file_bomb(tmp_path):  # SEC-001
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    bomb = lib / "bomb.epub"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("META-INF/container.xml", EpubBook(make_epub(tmp_path / "x.epub")).data["META-INF/container.xml"])
+        with zf.open("OEBPS/content.opf", "w") as fh:  # valid XML: only its size gives it away
+            fh.write(b'<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata ')
+            fh.write(b'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Bomb</dc:title></metadata>')
+            for _ in range(MAX_PACKAGE // (1 << 20) + 1):  # just over the limit; a real bomb is far bigger
+                fh.write(b" " * (1 << 20))
+            fh.write(b"</package>")
+    book_with(lib / "fine.epub", "Fine")
+    books = {b.path.name: b for b in list_books(lib)}
+    assert books["bomb.epub"].meta is None and books["fine.epub"].meta.title == "Fine"
+
+
+def test_absurdly_deep_chapter_is_skipped_not_fatal(tmp_path):  # BUG-003
+    deep = HEAD + "<p>" + "<span>" * 2000 + "Deep." + "</span>" * 2000 + "</p>" + TAIL
+    s = session.scan_book(make_epub(tmp_path / "deep.epub", ch1=deep), session.default_options())
+    assert [d.href for d in s.book.docs if d.in_spine] == ["OEBPS/Text/ch2.xhtml"]  # the other chapter is read
+    assert any("ch1.xhtml: elements nested more than 500 deep" in n for n in s.notes)
+
+
+def test_deep_but_real_nesting_is_still_read(tmp_path):  # BUG-003 red herring
+    nested = HEAD + "<div>" * 60 + "<p>It was was cold .</p>" + "</div>" * 60 + TAIL
+    book = load(make_epub(tmp_path / "nested.epub", ch1=nested))
+    assert found(scan(book, Config(lang="en", spelling=False)), "repeat")
+
+
+def test_auto_carries_on_after_an_unexpected_error(tmp_path, monkeypatch, capsys):  # BUG-004
+    bad, good = make_epub(tmp_path / "bad.epub"), make_epub(tmp_path / "good.epub")
+    real = session.scan_book
+
+    def scan_book(src, a, progress=session.no_progress):
+        if src.name == "bad.epub":
+            raise ValueError("odd book")
+        return real(src, a, progress)
+
+    monkeypatch.setattr(session, "scan_book", scan_book)
+    assert cli.main([str(bad), str(good), "--auto", "--no-spelling"]) == 1
+    assert (tmp_path / "good.fixed.epub").exists() and not (tmp_path / "bad.fixed.epub").exists()
+    assert "Error with bad.epub: unexpected error ValueError('odd book')" in capsys.readouterr().err
+
+
+def test_rule_after_a_line_break_is_offered_and_applied(tmp_path):  # BUG-005
+    page = HEAD + "<p>He nodded.<br/>[TL: a note] Then left.</p><p>Bye [TL: b]<br/>now.</p>" + TAIL
+    book = load(make_epub(tmp_path / "br.epub", ch1=page))
+    tl_note = rules(EXAMPLE)[:1]
+    issues = found(scan(book, Config(lang="en", spelling=False, rules=tl_note)), "user_rule")
+    assert [i.original for i in issues] == ["[TL: a note] ", " [TL: b]"]
+    assert report(tl_note, "T", "br.epub", book_paragraphs(book))[0].count == len(issues)  # --test-rules agrees
+    apply_fixes(issues, book)
+    write_epub(book, tmp_path / "out.epub")
+    text = chapter(tmp_path / "out.epub")
+    assert "<p>He nodded.<br/>Then left.</p>" in text and "<p>Bye<br/>now.</p>" in text
+
+
+def test_rule_never_reaches_across_a_line_break(tmp_path):  # BUG-005 red herring
+    fix = rules('[[rule]]\nfind = "Gu\\\\s+master"\nreplace = "Gu Master"\nregex = true')
+    book = load(make_epub(tmp_path / "gu.epub", ch1=HEAD + "<p>The Gu<br/>master. A Gu\n master.</p>" + TAIL))
+    issues = found(scan(book, Config(lang="en", spelling=False, rules=fix)), "user_rule")
+    assert [i.original for i in issues] == ["Gu\n master"]  # a newline in the source text is no <br>
+
+
+def test_text_written_straight_into_the_page_is_checked(tmp_path):  # BUG-006
+    page = HEAD.replace("<body>\n", "<body>") + (
+        "Visit www.novelfull.com for more. He said hello .<br/>Then<section>It was was cold .</section>" + TAIL
+    )
+    book = load(make_epub(tmp_path / "loose.epub", ch1=page))
+    issues = scan(book, Config(lang="en", spelling=False))
+    assert found(issues, "watermark") and found(issues, "space_before") and found(issues, "repeat")
+    applied, _ = apply_fixes([i for i in issues if i.default], book)
+    write_epub(book, tmp_path / "out.epub")
+    text = chapter(tmp_path / "out.epub")
+    assert "novelfull" not in text and "said hello.<br/>Then<section>It was cold.</section>" in text
+
+
+def test_a_page_of_nothing_but_junk_keeps_its_body(tmp_path):  # BUG-006 red herring
+    book = load(make_epub(tmp_path / "junk.epub", ch1=HEAD + "Read more at www.novelfull.com" + TAIL))
+    issues = scan(book, Config(lang="en", spelling=False))
+    assert not [i for i in issues if i.f.op == "remove_block"]  # a note at most: <body> is never deleted
+    apply_fixes([i for i in issues if i.default], book)
+    assert book.docs[0].tree.xpath("//*[local-name()='body']")
+
+
+def test_containers_holding_only_paragraphs_add_none(tmp_path):  # BUG-006 red herring
+    plain = load(make_epub(tmp_path / "a.epub", ch1=HEAD + "<p>One.</p><p>Two.</p>" + TAIL))
+    wrapped = load(make_epub(tmp_path / "b.epub", ch1=HEAD + "<section>\n<p>One.</p>\n<p>Two.</p>\n</section>" + TAIL))
+    assert [p.text for p in wrapped.docs[0].paragraphs] == [p.text for p in plain.docs[0].paragraphs]
+
+
+def test_long_names_keep_their_own_final_names(tmp_path):  # BUG-007
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    stem = "長" * 78  # 234 bytes: the two names differ only at the end
+    one, two = book_with(lib / f"{stem}一.epub", "One"), book_with(lib / f"{stem}二.epub", "Two")
+    for src in (one, two):
+        final, _, displaced, _ = write_in_place(src, "epub", lambda out, src=src: out.write_bytes(src.read_bytes()))
+        assert final == src and displaced is None
+    assert {p.name for p in lib.iterdir() if p.is_file()} == {one.name, two.name}
+
+
+def test_a_shortened_kepub_name_never_displaces_another_book(tmp_path):  # BUG-007
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    src = book_with(lib / ("長" * 82 + ".epub"), "Long")  # 251 bytes: '.kepub.epub' can't fit
+    taken = lib / final_name(src, "kepub")
+    book_with(taken, "Another Book")
+    final, _, displaced, _ = write_in_place(src, "kepub", lambda out: out.write_bytes(src.read_bytes()))
+    assert displaced is None and final != taken and peek_metadata(taken).title == "Another Book"
+
+
+def test_every_kobo_copy_follows_the_kepub_setting(tmp_path, kobo_device):  # BUG-008
+    from sift.files.settings import Defaults, save_defaults
+
+    src = make_epub(tmp_path / "Story.epub")
+    req = session.BatchRequest([src], "epub", False, True, False)
+    session.run_batch(req, session.default_options())
+    assert (kobo_device.root / "Story.kepub.epub").exists()  # default: send EPUBs as KEPUB
+    assert (tmp_path / "Story.epub").exists()  # the saved file keeps the format you picked
+    save_defaults(Defaults(kobo_as_kepub=False))
+    session.send_to_kobo(make_epub(tmp_path / "Other.epub"))
+    assert (kobo_device.root / "Other.epub").exists()
+    assert session.kobo_wants_kepub("epub") is False and session.kobo_wants_kepub("kepub") is True  # --format wins

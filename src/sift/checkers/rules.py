@@ -27,7 +27,7 @@ class UserRules(Checker):
         for rule in self.rules:
             if para.meta and not rule.titles:
                 continue
-            for start, end, replacement in matches(rule, para.text):
+            for start, end, replacement in matches(rule, para.text, para.virtual):
                 if rule.remove_paragraph:
                     if para.meta:
                         continue  # never remove a title; use a replace rule for those

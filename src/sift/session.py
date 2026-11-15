@@ -317,6 +317,12 @@ def write_in_library(src: Path, s: Scanned, choice: Choice) -> str:
     return message + (" " + send_to_kobo(final) if s.send_kobo else "")
 
 
+def kobo_wants_kepub(fmt: Optional[str] = None) -> bool:
+    """Send EPUBs to the Kobo as KEPUB? A format given for the run (--format) wins, else your setting.
+    The format picked for the saved file doesn't decide it: local files keep their format."""
+    return fmt == "kepub" if fmt else load_defaults().kobo_as_kepub
+
+
 def copy_to_kobo(path: Path, as_kepub: bool = False) -> tuple[bool, str]:
     """Copy a finished book to the connected Kobo. Returns (worked, what happened).
     The format was usually chosen already; as_kepub converts a book that wasn't cleaned."""
@@ -327,6 +333,8 @@ def copy_to_kobo(path: Path, as_kepub: bool = False) -> tuple[bool, str]:
         dest, replaced, kept = send(path, kobo, as_kepub=as_kepub)
     except (EpubError, OSError) as e:
         return False, f"Could not copy {shown_name(path)} to {kobo.name}: {e}."
+    except Exception as e:  # e.g. converting an odd book; the other books still go
+        return False, f"Could not copy {shown_name(path)} to {kobo.name}: unexpected error {e!r}."
     message = f"Copied {shown_name(dest)} to {kobo.name} as {fmt_of(dest).upper()}"
     message += " (replaced the older copy)." if replaced else "."
     if kept:
@@ -341,8 +349,9 @@ def eject_kobo() -> str:
 
 
 def send_to_kobo(path: Path) -> str:
-    """Copy one finished book to the connected Kobo and eject it. Returns what happened."""
-    worked, message = copy_to_kobo(path)
+    """Copy one finished book to the connected Kobo (as KEPUB if your settings say) and eject it.
+    Returns what happened."""
+    worked, message = copy_to_kobo(path, kobo_wants_kepub())
     note = eject_kobo() if worked else ""
     return f"{message} {note}" if note else message
 
@@ -386,14 +395,14 @@ def run_batch(req: BatchRequest, a: argparse.Namespace, progress: Progress = no_
             finals.append(final)
     if req.send_kobo and finals:
         lines.append("")
-        copied = False
+        copied, as_kepub = False, kobo_wants_kepub()
         for f in finals:
             try:
                 progress(f"Copying {shown_name(f)} to the Kobo", 0, 0)
             except Cancelled:
                 lines.append("Stopped before copying the rest to the Kobo; it was not ejected.")
                 break
-            worked, message = copy_to_kobo(f)
+            worked, message = copy_to_kobo(f, as_kepub)
             copied = copied or worked
             lines.append(message)
         else:

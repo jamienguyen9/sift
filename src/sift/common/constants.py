@@ -72,6 +72,11 @@ BREAKS = BLOCK | {
 }
 
 
+# Elements that hold blocks but are no paragraph themselves; text written straight into them
+# (<body>Text<br/>more</body>) is still checked, as one paragraph per element.
+CONTAINERS = BREAKS - BLOCK - {"br", "hr"}
+
+
 CONTENT_TYPES = {"application/xhtml+xml", "text/html"}
 
 
@@ -79,6 +84,12 @@ FONT_OBFUSCATION = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/p
 
 
 MAX_UNCOMPRESSED = 1_500_000_000  # zip-bomb guard
+
+
+MAX_PACKAGE = 32_000_000  # container.xml or .opf read on their own (listing books); real ones are KBs
+
+
+MAX_DEPTH = 500  # element nesting; real chapters use a few dozen levels, and tree walks are recursive
 
 
 V_BREAK, V_OBJECT = "\n", "\ufffc"  # virtual characters (never editable)

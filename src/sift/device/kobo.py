@@ -21,7 +21,7 @@ from lxml import etree
 
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
-from sift.epub.metadata import BookMeta, is_placeholder_author, peek_metadata
+from sift.epub.metadata import BookMeta, clean_title, is_placeholder_author, peek_metadata
 from sift.files.library import book_stem, fmt_of, fold, readable, scratch, unique_path
 from sift.files.locks import folder_lock
 from sift.files.rename import RenameError, format_stem, safe_name
@@ -110,10 +110,35 @@ def _device_files(kobo: Kobo) -> Iterator[Path]:
             yield Path(folder) / f
 
 
-def existing_copy(kobo: Kobo, name: str) -> Optional[Path]:
-    """An older copy of the book already on the Kobo (same file name, any folder)."""
+def existing_copy(kobo: Kobo, name: str, src: Optional[Path] = None) -> Optional[Path]:
+    """An older copy of the book already on the Kobo: same file name (any folder), unless its
+    metadata shows a different book than src ('Volume 1.epub' of another series)."""
     target = name.casefold()
-    return next((p for p in _device_files(kobo) if p.name.casefold() == target), None)
+    meta = peek_metadata(src) if src is not None else None
+    return next(
+        (p for p in _device_files(kobo) if p.name.casefold() == target and not different_books(meta, peek_metadata(p))),
+        None,
+    )
+
+
+def _facts(meta: BookMeta) -> tuple[str, tuple[str, ...], str, str]:
+    """(title, real authors, series, series number) to compare, '' or () where unknown."""
+    title = fold(clean_title(meta.title).strip())  # 'Story | Site' and its cleaned 'Story' are one book
+    authors = tuple(sorted(fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)))
+    series = fold(meta.series.strip())
+    try:
+        number = f"{float(meta.series_index):g}" if series else ""  # '1' and '1.0' are the same place
+    except ValueError:
+        number = meta.series_index.strip() if series else ""
+    return ("" if title in PLACEHOLDER_TITLES else title), authors, series, number
+
+
+def different_books(a: Optional[BookMeta], b: Optional[BookMeta]) -> bool:
+    """True if two files' metadata disagree on title, authors or series place. Details missing on
+    either side never count, so a same-named file without metadata is still taken as the same book."""
+    if a is None or b is None:
+        return False
+    return any(x and y and x != y for x, y in zip(_facts(a), _facts(b)))
 
 
 def _book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
@@ -145,7 +170,7 @@ def has_copy(kobo: Kobo, src: Path) -> bool:
     if on_device(kobo, src):
         return False
     names = (device_name(src, True), device_name(src, False))
-    return any(existing_copy(kobo, n) for n in names) or same_book(kobo, src) is not None
+    return any(existing_copy(kobo, n, src) for n in names) or same_book(kobo, src) is not None
 
 
 def reading_started(kobo: Kobo, path: Path) -> bool:
@@ -176,20 +201,22 @@ def clean_folder(text: str) -> str:
 
 
 def _new_path(kobo: Kobo, src: Path, name: str) -> Path:
-    """Where a book new to the Kobo goes: your folder, named by your rename pattern if you have one."""
+    """Where a book new to the Kobo goes: your folder, named by your rename pattern if you have one.
+    Never a file already there: that is another book (or deeper than existing_copy looks)."""
     folder = kobo.root.joinpath(*filter(None, clean_folder(load_defaults().kobo_folder).split("/")))
     pattern, meta = load_defaults().rename_pattern, peek_metadata(src)
     try:
         stem = safe_name(format_stem(pattern, meta)) if pattern and meta else ""
     except RenameError:
         stem = ""
-    return unique_path(folder / (stem + name[len(book_stem(name)) :])) if stem else folder / name
+    return unique_path(folder / (stem + name[len(book_stem(name)) :]) if stem else folder / name)
 
 
 def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Optional[Path]]:
     """Copy src to the Kobo (as KEPUB if asked). Returns (path on Kobo, replaced, older copy kept).
-    The same file name is replaced in place, which keeps your reading position. A copy under
-    another name goes too, unless you have started it. A source on the Kobo is never touched."""
+    The same file name is replaced in place (keeping your reading position) unless its metadata
+    shows another book. A copy under another name goes too, unless you have started it.
+    A source on the Kobo is never touched."""
     name = device_name(src, as_kepub)
     kepub = name.endswith(".kepub.epub")
     stored = on_device(kobo, src)
@@ -207,8 +234,12 @@ def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Opti
                     pass  # a broken chapter is copied as it is
             make_kepub(book, source)
         with folder_lock(kobo.root):  # another Sift window may be copying to this Kobo too
-            old = src.with_name(name) if stored else existing_copy(kobo, name)
-            old = old if old is None or old.exists() else None
+            if stored:  # converting a book on the Kobo: its other format sits next to it
+                old = src.with_name(name)
+                if not old.exists() or different_books(peek_metadata(src), peek_metadata(old)):
+                    old = None
+            else:
+                old = existing_copy(kobo, name, src)
             other = None if old or stored else same_book(kobo, src)
             if other and (fmt_of(other) == "kepub") == kepub:
                 dest = other  # the same entry, whatever its case: never delete it after writing it
@@ -217,7 +248,7 @@ def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Opti
                 if _book_key(peek_metadata(dest)) != _book_key(peek_metadata(other)):
                     dest = unique_path(dest)  # 'Story.kepub.epub' can be a different book
             else:
-                dest = old or (src.with_name(name) if stored else _new_path(kobo, src, name))
+                dest = old or (unique_path(src.with_name(name)) if stored else _new_path(kobo, src, name))
             dest.parent.mkdir(parents=True, exist_ok=True)
             part = scratch(dest.parent, ".part")
             try:

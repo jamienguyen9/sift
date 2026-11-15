@@ -266,12 +266,6 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
     return 0
 
 
-def kobo_wants_kepub(a: argparse.Namespace) -> bool:
-    """--auto --to-kobo: send as KEPUB? Your --format wins, then your settings."""
-    d = load_defaults()
-    return a.format == "kepub" or (not a.format and d.format != "epub" and d.kobo_as_kepub)
-
-
 def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub.
     Adds the book to finals (what --to-kobo copies)."""
@@ -309,11 +303,18 @@ def auto_many(a: argparse.Namespace) -> int:
         print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
         return 2
     finals: list[Path] = []
-    code = max(auto_one(Path(f), a, finals) for f in a.epub)
+    code = 0
+    for f in a.epub:
+        try:
+            result = auto_one(Path(f), a, finals)
+        except Exception as e:  # one odd book must not stop the rest; outputs are written whole or not at all
+            print(f"Error with {Path(f).name}: unexpected error {e!r}. The original was not changed.", file=sys.stderr)
+            result = 1
+        code = max(code, result)
     if a.to_kobo:
-        copied = False
+        copied, as_kepub = False, session.kobo_wants_kepub(a.format)
         for f in finals:
-            worked, message = session.copy_to_kobo(f, kobo_wants_kepub(a))
+            worked, message = session.copy_to_kobo(f, as_kepub)
             print(message, file=sys.stdout if worked else sys.stderr)
             copied = copied or worked
             code = code if worked else max(code, 1)

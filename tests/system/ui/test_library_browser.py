@@ -381,8 +381,12 @@ async def test_kobo_checkbox_only_promises_an_eject_when_it_will(tmp_path):
 
     from sift.files.settings import Defaults
 
-    for eject, label in ((True, "Copy to Kobo and eject it"), (False, "Copy to Kobo")):
-        screen = BatchScreen([tmp_path / "a.epub"], Defaults(eject=eject), "Kobo")
+    for eject, kepub, label in (
+        (True, False, "Copy to Kobo and eject it"),
+        (False, False, "Copy to Kobo"),
+        (True, True, "Copy to Kobo as KEPUB and eject it"),  # the copy's format follows your settings
+    ):
+        screen = BatchScreen([tmp_path / "a.epub"], Defaults(eject=eject, kobo_as_kepub=kepub), "Kobo")
 
         class Host(App):
             def on_mount(self):
