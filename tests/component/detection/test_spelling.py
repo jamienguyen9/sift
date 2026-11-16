@@ -121,3 +121,17 @@ def test_split_up_words_are_not_ocr_fixed(tmp_path):
     for part in ("eam", "orn"):  # still listed, but never ticked, and no half-fix to tick by hand
         assert not sp[part].default and sp[part].replacement is None, part
     assert sp["leamed"].default and sp["leamed"].replacement == "learned"  # red herring: a real misread stays ticked
+
+
+def test_dictionary_suggestion_only_worked_out_when_used(tmp_path, monkeypatch):
+    from samples import CH1, HEAD, TAIL, scan_chapter
+    from sift.clean import spell
+
+    asked = []
+    original = spell.SpellBackend.suggest
+    monkeypatch.setattr(spell.SpellBackend, "suggest", lambda self, w: asked.append(w) or original(self, w))
+    ch1 = CH1.replace(TAIL, "") + "<p>The sky turned bloodred over the recieve tower.</p>" + TAIL
+    assert ch1.startswith(HEAD)
+    _, issues = scan_chapter(tmp_path / "s.epub", ch1)
+    assert "bloodred" not in asked  # a compound of known words: no slow suggestion search for it
+    assert "recieve" in asked and found(issues, "spelling", key="recieve")[0].replacement == "receive"

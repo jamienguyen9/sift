@@ -38,6 +38,7 @@ grammar = [                                 # needs Java 17+ for a local Languag
 dev = [
     "pytest>=9.0.3",                        # CVE-2025-71176
     "pytest-asyncio>=1.0",
+    "pytest-xdist>=3.8",                    # pytest -n auto: the suite in a quarter of the time
     "ruff>=0.16",
     "pip-audit>=2.10",
 ]

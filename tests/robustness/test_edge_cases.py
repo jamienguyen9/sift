@@ -327,3 +327,62 @@ async def test_metadata_save_refuses_a_book_changed_meanwhile(tmp_path):
         app._save_metadata(path, book, with_changes(read_metadata(book), {"title": "New"}), stamp)
         await settle(pilot)  # saving runs as a background job
         assert any("changed on disk" in m for m in messages(app)) and not (lib / "old").exists()
+
+
+def one_paragraph_chapter(tmp_path, sentence: str, times: int):
+    """A book whose chapter is one <p> (scraped chapters joined with <br>, whole-book TXT conversions)."""
+    book = EpubBook(make_epub(tmp_path / "one.epub", ch1=HEAD + "<p>" + sentence * times + "</p>" + TAIL))
+    book.load("en")
+    return book
+
+
+def test_spelling_in_one_huge_paragraph(tmp_path):
+    from sift.checkers.spelling import Spelling
+    from sift.clean.spell import SpellBackend
+    from sift.common.config import Config
+
+    book = one_paragraph_chapter(tmp_path, "Zorbax walked into the room and looked at the old table. ", 5000)
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    start = time.perf_counter()
+    Spelling().prepare(book, cfg)
+    assert time.perf_counter() - start < 5  # was quadratic: 10 s here, minutes for a whole book in one <p>
+
+
+def test_rule_matching_all_through_one_huge_paragraph(tmp_path):
+    from sift.clean.rules import Rule
+    from sift.clean.scan import scan
+    from sift.common.config import Config
+
+    book = one_paragraph_chapter(tmp_path, "He walked into the quiet room and looked at the old table... ", 8000)
+    cfg = Config(lang="en", spelling=False)
+    cfg.rules = [Rule("room", "quiet room", "silent room")]
+    start = time.perf_counter()
+    issues = scan(book, cfg)
+    assert time.perf_counter() - start < 5  # every finding checked against every rule match: about 11 s
+    assert sum(i.checker.id == "user_rule" for i in issues) == sum(i.checker.id == "ellipsis" for i in issues) == 8000
+
+
+def test_zero_width_strips_among_many_removed_footers(tmp_path):
+    from sift.checkers import all_checkers
+    from sift.clean.apply import apply_fixes
+    from sift.clean.issues import Finding, Issue, Op
+
+    footer = "<p>Please visit example-novels.net to read the latest chapters for free.</p>"
+    body = "".join(f"<p>wo​rd {k}</p>" + (footer if k % 5 == 0 else "") for k in range(40000))
+    book = EpubBook(make_epub(tmp_path / "zw.epub", ch1=HEAD + body + TAIL))
+    book.load("en")
+    by_id = {c.id: c() for c in all_checkers()}
+    issues = []
+    for p in book.paragraphs():
+        footer_para = p.text.startswith("Please")
+        if not footer_para and "\u200b" not in p.text:
+            continue  # the chapter heading
+        op, checker = (Op.REMOVE_BLOCK, "boilerplate") if footer_para else (Op.STRIP_INVISIBLE, "zero_width")
+        issues.append(Issue(len(issues), by_id[checker], p, Finding(0, len(p.text), None, "g", op=op), p.text, True))
+    start = time.perf_counter()
+    applied, skipped = apply_fixes(issues)
+    assert time.perf_counter() - start < 5  # list.remove per strip was quadratic: about 13 s
+    assert len(applied) == len(issues) == 48000 and not skipped
+    text = "".join(next(d for d in book.docs if d.paragraphs).tree.getroot().itertext())
+    assert "​" not in text and "Please visit" not in text and "word 39999" in text

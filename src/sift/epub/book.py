@@ -261,6 +261,8 @@ class EpubBook:
         self.docs: list[ContentDoc] = []
         self.errors: list[str] = []
         self.word_count = 0
+        self._index: dict[str, ContentDoc] = {}  # docs by path (see _indexed)
+        self._index_for: Optional[list[ContentDoc]] = None
 
     def _check_drm(self) -> None:
         """Refuse DRM-encrypted books (font obfuscation is fine)."""
@@ -452,11 +454,20 @@ class EpubBook:
         for d in self.docs:
             yield from (p for p in d.paragraphs if not p.meta)
 
+    def _indexed(self) -> dict[str, ContentDoc]:
+        """docs by path, rebuilt when the list was replaced or grew: a scan per lookup was quadratic."""
+        if self._index_for is not self.docs or len(self._index) != len(self.docs):
+            self._index = {}
+            for d in self.docs:
+                self._index.setdefault(d.href, d)  # first one wins, as a search would
+            self._index_for = self.docs
+        return self._index
+
     def get_doc(self, href: str) -> ContentDoc:
         """The parsed document for href, parsing it now if no step has needed it yet."""
-        for d in self.docs:
-            if d.href == href:
-                return d
+        found = self._indexed().get(href)
+        if found is not None:
+            return found
         html = False
         if self.media_types.get(href) in CONTENT_TYPES:
             tree, html = self.parse_content(href)
@@ -464,6 +475,7 @@ class EpubBook:
             tree = parse_xml(self.data[href]).getroottree()
         doc = ContentDoc(href, posixpath.basename(href), tree, in_spine=href in self.spine, html=html)
         self.docs.append(doc)
+        self._index[href] = doc  # keeps the index in step without a rebuild
         return doc
 
     def opf_doc(self) -> ContentDoc:
@@ -509,7 +521,7 @@ class EpubBook:
 
     def writes_html(self, name: str) -> bool:
         """True if a changed file is written as plain HTML (read as HTML and declared text/html)."""
-        d = next((d for d in self.docs if d.href == name), None)
+        d = self._indexed().get(name)
         return d is not None and d.html and self.media_types.get(name) == "text/html"
 
     def use_xhtml(self) -> list[str]:

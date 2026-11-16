@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 
 import pytest
 
 from sift.common.filenames import book_stem, unique_path
+from sift.epub.book import EpubBook
+from sift.epub.metadata import apply_metadata, read_metadata, with_changes
+from sift.epub.writer import write_epub
 from sift.files.library import final_name, list_books, swap_in, temp_output
 from sift.files.settings import forget_library, get_library, set_library, settings_file
 
@@ -162,3 +167,43 @@ def test_fold_keeps_marks_other_scripts_need():
     assert fold("किताब") == "किताब"  # Hindi vowel signs stay
     assert fold("が") == "が"  # Japanese ga is not ka
     assert fold("Straße") == "strasse" and fold("Việt") == "viet"
+
+
+def test_book_metadata_is_remembered_between_runs(tmp_path, monkeypatch):
+    from samples import make_meta_epub
+    from sift.epub import metadata
+    from sift.files import library
+
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    a = make_meta_epub(lib / "a.epub")
+    make_meta_epub(lib / "b.epub", version=2)
+    first = {b.path.name: (b.title, b.authors, b.series) for b in list_books(lib)}
+    metadata._PEEK_CACHE.clear()  # a new run: only the saved listing is left
+    monkeypatch.setattr(library, "peek_metadata", lambda p: pytest.fail(f"opened {p.name} again"))
+    assert {b.path.name: (b.title, b.authors, b.series) for b in list_books(lib)} == first
+
+    book = EpubBook(a)  # a changed book is read again
+    apply_metadata(book, with_changes(read_metadata(book), {"title": "Renamed"}))
+    write_epub(book, tmp_path / "new.epub")
+    (tmp_path / "new.epub").replace(a)
+    monkeypatch.setattr(library, "peek_metadata", metadata.peek_metadata)
+    assert {b.path.name: b.title for b in list_books(lib)}["a.epub"] == "Renamed"
+
+
+def test_damaged_saved_listing_is_ignored(tmp_path):
+    from samples import make_meta_epub
+    from sift.files import library
+
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    make_meta_epub(lib / "a.epub")
+    title = list_books(lib)[0].title
+    saved = library._listing_file(lib)
+    for junk in (b"not gzip", gzip.compress(b'{"a.epub": [1, 2, {"title": 5}]}'), gzip.compress(b"[]")):
+        saved.write_bytes(junk)
+        assert list_books(lib)[0].title == title
+    st = (lib / "a.epub").stat()
+    wrong = {"a.epub": [st.st_mtime_ns, st.st_size, {"title": ["not", "text"]}]}
+    saved.write_bytes(gzip.compress(json.dumps(wrong).encode()))
+    assert list_books(lib)[0].title == title  # this very file version, but not text: read again

@@ -234,7 +234,7 @@ def test_a_read_only_config_folder_is_reported(tmp_path, monkeypatch):
 
 def test_no_em_dash_characters_in_code_or_docs():
     files = [*SRC.rglob("*.py"), *SRC.rglob("*.tcss"), *(ROOT / "tests").rglob("*.py")]
-    files += [ROOT / name for name in ("README.md", "CLAUDE.md")]
+    files += [ROOT / "README.md", *[p for p in [ROOT / "CLAUDE.md"] if p.exists()]]  # the Nix build has no CLAUDE.md
     found = [
         f"{f.relative_to(ROOT)}:{n}"
         for f in files

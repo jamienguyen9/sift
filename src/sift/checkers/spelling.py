@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from typing import Optional
+from functools import partial
+from typing import Callable, Optional
 
 from sift.checkers.base import SPELL, Checker, register
 from sift.checkers.wordlists import (
@@ -111,8 +112,9 @@ class Spelling(Checker):
         m = UK_RE_RX.match(lw)  # metre, metres, centred, meagre, sabre
         return bool(m and known(m.group(1) + "er" + (m.group(2) or "")))
 
-    def _derivable(self, lw: str, sug: Optional[str]) -> bool:
-        """Compound ('bloodred') or regular derivation ('spasming', 'unmoored') of known words."""
+    def _derivable(self, lw: str, suggestion: Callable[[], Optional[str]]) -> bool:
+        """Compound ('bloodred') or regular derivation ('spasming', 'unmoored') of known words.
+        suggestion gives the dictionary's correction; it is slow, so only asked when needed."""
         known = self.spell.known
         for suf in ("s", "es"):  # plural of the book's own vocabulary
             if lw.endswith(suf) and self.book_lower.get(lw[: -len(suf)], 0) >= 2:
@@ -129,8 +131,10 @@ class Spelling(Checker):
                 if stem.endswith("i"):
                     stems.add(stem[:-1] + "y")
                 for st in stems:
-                    # 'transfering': the suggestion shares the stem, so it's a typo
-                    if known(st) and not (sug and sug != st and sug.startswith(st) and len(sug) >= len(lw)):
+                    if not known(st):
+                        continue
+                    sug = suggestion()  # 'transfering': the suggestion shares the stem, so it's a typo
+                    if not (sug and sug != st and sug.startswith(st) and len(sug) >= len(lw)):
                         return True
         for i in range(3, len(lw) - 2):
             a, b = lw[:i], lw[i:]
@@ -230,6 +234,7 @@ class Spelling(Checker):
         for p in book.paragraphs():
             prev: Optional[re.Match] = None
             n = 0
+            short: Optional[bool] = None  # paragraph of 4 words or fewer; worked out once (one-<p> chapters)
             for m in WORD_RX.finditer(p.text):
                 n += 1
                 last, prev = prev, m
@@ -262,12 +267,10 @@ class Spelling(Checker):
                     st[4] += 1
                 nxt = p.text[c[2] : c[2] + 3].lstrip(" \u00a0")
                 around = LETTERS_RX.findall(p.text[max(0, s - 20) : c[2] + 20].lower())
-                if (
-                    nxt[:1] in ("!", "…", EM_DASH, "~")
-                    or nxt.startswith("..")
-                    or around.count(lw) >= 2
-                    or len(p.text.split()) <= 4
-                ):
+                sound = nxt[:1] in ("!", "…", EM_DASH, "~") or nxt.startswith("..") or around.count(lw) >= 2
+                if not sound and short is None:
+                    short = len(p.text.split()) <= 4
+                if sound or short:
                     st[5] += 1
                 if self._joins_neighbour(p.text, last, s, c[2]):
                     st[6] += 1
@@ -293,12 +296,12 @@ class Spelling(Checker):
                 continue
             if styled == tot:
                 continue  # always italic / other lang: foreign word, ship, title
-            dict_sug = self.spell.suggest(lw)
+            dict_sug = partial(self.spell.suggest, lw)  # cached per word; often not needed at all
             ocr_sug, swap = self._ocr_suggest(lw)
             if not ocr_sug and self._derivable(lw, dict_sug):
                 continue  # 'bloodred', 'datapad', 'spasming', 'unmoored'
             book_sug = self._book_suggest(lw, tot)
-            sug = ocr_sug or book_sug or dict_sug or self._split(lw)
+            sug = ocr_sug or book_sug or dict_sug() or self._split(lw)
             from_book = sug is not None and sug == book_sug
             if (
                 cfg.spell_freq_ignore

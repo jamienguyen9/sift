@@ -73,3 +73,17 @@ def test_book_language_underscore_keeps_english_checks(web):
     book, cfg, issues = web
     assert book.language == "en-US" and cfg.base_lang == "en"
     assert found(issues, "quote_space")  # an English-only area still runs
+
+
+def test_document_lookup_follows_removed_files_and_clones(tmp_path):
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    book.load("en")
+    first = book.spine[0]
+    doc = book.get_doc(first)
+    assert doc is book.docs[0] and book.get_doc(first) is doc  # the loaded tree, not a second parse
+    copy = book.clone()
+    assert copy.get_doc(first) is not doc and copy.get_doc(first) is copy.get_doc(first)
+    book.remove_entry(first)
+    with pytest.raises(KeyError):  # gone from the book: never handed back from an old index
+        book.get_doc(first)
+    assert not book.writes_html(first)
