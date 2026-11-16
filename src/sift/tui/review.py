@@ -14,10 +14,10 @@ from textual.widgets import Footer, Static, Tree
 from textual.widgets.tree import TreeNode
 
 from sift.checkers.spelling import ignore_form
-from sift.clean.issues import Issue, IssueGroup
+from sift.clean.issues import Issue, IssueGroup, Op
+from sift.common.filenames import shown_name, with_format
 from sift.device.kobo import find_kobo
 from sift.epub.metadata import BookMeta, read_metadata
-from sift.files.library import shown_name, with_format
 from sift.files.settings import load_defaults
 from sift.session import ReviewResult, Scanned, pending_markup
 from sift.tui.help import show_help
@@ -70,8 +70,8 @@ class ReviewScreen(Screen[ReviewResult]):
     BINDINGS = [
         Binding("e", "edit", "Edit fix", tooltip="type your own replacement for a group or one place"),
         Binding("i", "ignore", "Ignore word", tooltip="never flag this spelling again (names, made-up words)"),
-        Binding("a", "section(True)", "All", tooltip="tick everything in this section"),
-        Binding("n", "section(False)", "None", tooltip="untick everything in this section"),
+        Binding("a", "section(True)", "All", show=False, tooltip="tick everything in this section"),
+        Binding("n", "section(False)", "None", show=False, tooltip="untick everything in this section"),
         Binding("m", "edit_metadata", "Metadata", tooltip="title, authors, series, cover (saved when you apply)"),
         Binding("ctrl+a", "apply", "Apply", tooltip="choose EPUB or KEPUB and write the cleaned book"),
         Binding("question_mark", "help", "Help"),
@@ -87,7 +87,7 @@ class ReviewScreen(Screen[ReviewResult]):
         self.book, self.sections, self.markup = scanned.book, scanned.sections, scanned.markup
         all_issues = [i for gs in self.sections.values() for g in gs for i in g.issues]
         self.selected = {i.id for i in all_issues if i.default and i.fixable}
-        self.book_wide = {i.id for i in all_issues if i.f.op == "convert_quotes"}  # one line, many edits
+        self.book_wide = {i.id for i in all_issues if i.f.op == Op.CONVERT_QUOTES}  # one line, many edits
         self.start = set(self.selected)
         self.new_ignores: set[str] = set()
         self.meta_edit: Optional[BookMeta] = scanned.meta_edit
@@ -282,7 +282,7 @@ class ReviewScreen(Screen[ReviewResult]):
                     *[
                         RichGroup(Text(f"{i.para.doc.short} ¶{i.para.index + 1}", style="dim"), context(i))
                         for i in g.issues[:8]
-                        if i.f.op != "convert_quotes"  # one choice for the whole book, not a place in it
+                        if i.f.op != Op.CONVERT_QUOTES  # one choice for the whole book, not a place in it
                     ],
                 )
             )
@@ -323,7 +323,7 @@ class ReviewScreen(Screen[ReviewResult]):
     def action_edit(self) -> None:
         """e: type your own replacement text."""
         ref = self._cursor_ref()
-        targets = [i for i in self._target_issues(ref) if i.f.op == "replace"] if ref else []
+        targets = [i for i in self._target_issues(ref) if i.f.op == Op.REPLACE] if ref else []
         if not targets or (ref.group and ref.group.ignored):
             self.notify("Highlight a group or one place with a text fix to edit it.", severity="warning")
             return
@@ -384,7 +384,8 @@ class ReviewScreen(Screen[ReviewResult]):
             return
         kobo = find_kobo()
         markup = pending_markup(self.s, self.selected)  # what is left once these fixes are in
-        screen = FormatScreen(len(self.selected), markup, kobo.name if kobo else "", load_defaults())
+        defaults = getattr(self.app, "defaults", None) or load_defaults()  # the library's, if it has them
+        screen = FormatScreen(len(self.selected), markup, kobo.name if kobo else "", defaults)
         self.app.push_screen(screen, self._format_chosen)
 
     def _format_chosen(self, result: Optional[tuple[str, bool, bool]]) -> None:

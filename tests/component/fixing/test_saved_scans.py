@@ -21,7 +21,7 @@ def scanned_once(tmp_path, monkeypatch):
 def test_second_scan_comes_from_the_cache(tmp_path, monkeypatch, capsys):
     src, a, first = scanned_once(tmp_path, monkeypatch)
     second = cli.scan_book(src, a)
-    assert "Used the saved scan" in capsys.readouterr().out
+    assert "Used the saved scan" in capsys.readouterr().err  # notes go to stderr, the report to stdout
     assert [(i.checker.id, i.original, i.replacement, i.default) for i in second.issues] == [
         (i.checker.id, i.original, i.replacement, i.default) for i in first.issues
     ]

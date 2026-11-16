@@ -8,6 +8,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import Button as TextualButton
+from textual.widgets import Checkbox as TextualCheckbox
 from textual.widgets import Label
 
 try:
@@ -54,3 +55,12 @@ class Button(TextualButton):
     def watch_variant(self, old_variant: str, variant: str) -> None:
         super().watch_variant(old_variant, variant)
         self.set_class(variant == "default", "-plain")
+
+
+class Checkbox(TextualCheckbox):
+    """A checkbox that draws its X only when ticked: Textual's always draws one and only changes
+    its colour, so screen readers and monochrome screens read every box as ticked."""
+
+    @property
+    def BUTTON_INNER(self) -> str:  # read by ToggleButton._button on every render
+        return "X" if self.value else " "

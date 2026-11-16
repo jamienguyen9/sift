@@ -7,7 +7,7 @@ import unicodedata
 from typing import Optional
 
 from sift.checkers.base import INJECT, Checker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.textutil import CONFUSABLES, INVISIBLE_RX, SUSPICIOUS_RX, WORD_RX, script_of, stray_zero_width
 from sift.epub.book import Paragraph
 
@@ -49,7 +49,7 @@ class ZeroWidthSpam(Checker):
                 None,
                 "hidden zero-width characters (anti-copy fingerprint)",
                 f"{n} invisible characters in this paragraph; removing them changes nothing visible",
-                op="strip_invisible",
+                op=Op.STRIP_INVISIBLE,
                 default=True,
             )
 

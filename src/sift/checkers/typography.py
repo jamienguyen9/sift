@@ -9,7 +9,7 @@ from typing import Iterator, Optional
 
 from sift.checkers.base import TYPO, Checker, RegexChecker, register
 from sift.checkers.wordlists import TITLES
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.constants import SEPARATOR_RX, V_BREAK, V_OBJECT
 from sift.common.textutil import DASHES, EM_DASH, EN_DASH, before, in_url, span_back
 from sift.epub.book import Paragraph
@@ -367,7 +367,7 @@ class StraightQuotes(Checker):
                 f"This book uses straight quotes ({self.straight:,} of them). Tick this to change them all "
                 "to curly quotes and apostrophes. Quotes next to numbers and other unclear ones are listed "
                 "separately and stay as they are unless you tick them.",
-                op="convert_quotes",
+                op=Op.CONVERT_QUOTES,
                 default=False,
             )
         yield from self._findings(para, bulk=False)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Iterator, TypeVar
@@ -109,7 +110,15 @@ class SiftApp(App[R]):
     """Base for Sift's apps: the shared look (sift.tcss), and Sift's actions in Ctrl+P."""
 
     CSS_PATH = Path(__file__).with_name("sift.tcss")
+    BINDINGS = [
+        Binding("l", "messages", "Messages", show=False, tooltip="every message shown since Sift started"),
+    ]
     abandoned = False  # quit while a read-only job was stuck: the process must not wait for it
+    LEVELS = {"warning": "Warning: ", "error": "Error: "}  # in words, not just colour
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.history: list[str] = []  # every notification so far, for l
 
     def get_system_commands(self, screen: Screen) -> Iterator[SystemCommand]:
         yield from super().get_system_commands(screen)
@@ -134,5 +143,19 @@ class SiftApp(App[R]):
         await super().action_quit()
 
     def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:  # type: ignore[override]
-        """Messages quote book titles and file names, so "[...]" in them is never markup."""
+        """Messages quote book titles and file names, so "[...]" in them is never markup.
+        Each is also kept, so l can show it again after its toast is gone."""
+        level = self.LEVELS.get(kwargs.get("severity", "information"), "")
+        self.history.append(f"{datetime.now():%H:%M}  {level}{message}")
         super().notify(message, markup=False, **kwargs)
+
+    def action_messages(self) -> None:
+        """l: every message so far, newest last (toasts vanish after a few seconds)."""
+        from sift.tui.batch import ReportScreen  # here: batch.py's screens build on this module
+        from sift.tui.progress import WorkScreen
+
+        if any(isinstance(s, WorkScreen) for s in self.screen_stack):
+            return  # a job's screen closes itself when done, so nothing may cover it
+        if not isinstance(self.screen, ReportScreen):
+            title = f"Messages ({len(self.history)})" if self.history else "Messages"
+            self.push_screen(ReportScreen(title, self.history or ["No messages yet."]))

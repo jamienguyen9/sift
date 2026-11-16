@@ -10,13 +10,13 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Input, Label, Static
+from textual.widgets import Input, Label, Static
 
-from sift.files.library import book_stem, shown_name
+from sift.common.filenames import book_stem, shown_name
 from sift.files.rename import EXAMPLE, FIELDS, RenameError, check_pattern, new_name
 from sift.files.settings import Defaults
 from sift.tui.theme import style
-from sift.tui.widgets import Button
+from sift.tui.widgets import Button, Checkbox
 
 
 class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):

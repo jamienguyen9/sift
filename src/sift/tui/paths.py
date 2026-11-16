@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.widgets import Input, Label
 
-from sift.files.library import readable
+from sift.common.filenames import readable
 from sift.tui.screens import DIALOG_CSS
 
 

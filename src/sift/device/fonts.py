@@ -18,9 +18,9 @@ from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
 from fontTools.varLib import instancer
 
+from sift.common.filenames import scratch
 from sift.device.kobo import Kobo
 from sift.epub.book import ZIP_ERRORS
-from sift.files.library import scratch
 
 logging.getLogger("fontTools").setLevel(logging.CRITICAL)  # its warnings would draw over the UI
 

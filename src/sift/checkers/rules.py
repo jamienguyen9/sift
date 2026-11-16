@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sift.checkers.base import RULES, Checker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.clean.rules import matches
 from sift.epub.metadata import read_metadata
 from sift.epub.xmlutil import removable
@@ -31,7 +31,7 @@ class UserRules(Checker):
                 if rule.remove_paragraph:
                     if para.meta:
                         continue  # never remove a title; use a replace rule for those
-                    op = "remove_block" if removable(para.block) else "note"
+                    op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
                     msg = f"Your rule “{rule.name}” removes this paragraph"
                     yield Finding(start, end, None, rule.name, msg, op=op, default=rule.selected)
                 else:

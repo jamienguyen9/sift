@@ -6,7 +6,7 @@ import re
 from typing import Iterator
 
 from sift.checkers.base import INJECT, Checker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.textutil import EM_DASH, EN_DASH, detection_view, script_of
 from sift.epub.xmlutil import removable
 
@@ -106,7 +106,7 @@ class InjectedWatermark(Checker):
             key = site + (f".{dom}" if dom else "") + (" (disguised with lookalike characters)" if disguised else "")
             cuts.append((s, e))
             if not t[:s].strip() and not t[e:].strip():
-                op = "remove_block" if removable(para.block) else "note"
+                op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
                 yield Finding(
                     0, len(t), None, key, f"Paragraph is only injected text “{t.strip()}”", op=op, default=True
                 )

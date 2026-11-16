@@ -4,12 +4,12 @@ library browser. Other options edit metadata, split volumes, install fonts or te
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
 from typing import Optional
 
+from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress, TaskID
 
@@ -19,16 +19,44 @@ from sift.clean.issues import IssueGroup
 from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
 from sift.common.config import default_ignore_file
 from sift.common.errors import EpubError
+from sift.common.filenames import fmt_of, side_file, unique_path
 from sift.common.textutil import normalize_lang
 from sift.device.kobo import eject, find_kobo
 from sift.epub.book import EpubBook
 from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
 from sift.epub.split import DEFAULT_PATTERN, SplitError, plan_volumes, read_contents, volume_names, write_volumes
 from sift.epub.writer import output_path, write_epub
-from sift.files.library import fmt_of, side_file, unique_path
 from sift.files.locks import unregister
 from sift.files.settings import forget_library, get_library, load_defaults, set_library
-from sift.session import Scanned, apply_and_write, backup, send_to_kobo, summary, write_log
+from sift.session import (
+    Report,
+    Scanned,
+    ScanOptions,
+    apply_and_write,
+    backup,
+    send_to_kobo,
+    summary,
+    write_change_log,
+    write_log,
+)
+
+# The modes a run can be in. Each picks what Sift does, so two of them at once is a mistake.
+MODES = {
+    "auto": "--auto",
+    "report_only": "--report-only",
+    "meta": "--meta",
+    "set": "--set",
+    "chapters": "--chapters",
+    "split": "--split",
+    "test_rules": "--test-rules",
+    "fonts": "--fonts",
+    "kobo_fonts": "--kobo-fonts",
+    "themes": "--themes",
+    "clear_cache": "--clear-cache",
+    "forget_dir": "--forget-dir",
+    "dir": "--dir",
+}
+NO_BOOK = ("fonts", "kobo_fonts", "themes", "clear_cache", "forget_dir", "dir")  # these don't take book files
 
 
 def non_negative(text: str) -> int:
@@ -129,7 +157,7 @@ class RichProgress:
     """Shows a session Progress as Rich progress bars in the terminal."""
 
     def __init__(self) -> None:
-        self.bars = Progress()
+        self.bars = Progress(console=Console(stderr=True))  # stdout is for the report itself
         self.tasks: dict[str, TaskID] = {}
 
     def __enter__(self) -> "RichProgress":
@@ -158,12 +186,18 @@ def show_backup(bak: Optional[Path]) -> None:
         print(f"Kept the earlier output as {bak.name}.")
 
 
+def say(report: Report) -> None:
+    """Print a session Report: information to stdout, warnings and errors to stderr."""
+    print(report.text, file=sys.stdout if report.level == "information" else sys.stderr)
+
+
 def scan_book(src: Path, a: argparse.Namespace) -> Scanned:
-    """Scan with progress bars in the terminal, then print warnings and a summary."""
+    """Scan with progress bars in the terminal, then print warnings and a summary.
+    Progress and notes go to stderr, so `--report-only > report.txt` holds only the report."""
     with RichProgress() as progress:
-        s = session.scan_book(src, a, progress)
+        s = session.scan_book(src, ScanOptions.from_args(a), progress)
     for note in s.notes:
-        print(note)
+        print(note.text, file=sys.stderr)
     print(s.stats())
     return s
 
@@ -199,7 +233,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         if markup:  # what is left once the ticked fixes are in
             print(f"\n== Page structure (fixed only when chosen at the end) ==\n{markup}")
         return 0
-    app = FixerApp(src=src, args=a)
+    app = FixerApp(src=src, options=ScanOptions.from_args(a))
     result = app.run()
     leave_if_abandoned(app)
     if result is None or isinstance(result, str):
@@ -209,8 +243,8 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
     if r is None:
         print(f"{src.name}: nothing to fix.")
         return 0
-    for note in session.save_review(s, r, a):
-        print(note)
+    for note in session.save_review(s, r, ScanOptions.from_args(a)):
+        say(note)
     if r.choice is None:
         print("No changes made.")
         return 0
@@ -227,7 +261,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         print(warning, file=sys.stderr)
     print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
     if s.send_kobo:
-        print(send_to_kobo(out))
+        say(send_to_kobo(out))
     return 0
 
 
@@ -255,12 +289,9 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    try:
-        side_file(out, ".changes.json").write_text(
-            json.dumps({"metadata": changes}, ensure_ascii=False, indent=1), "utf-8"
-        )
-    except OSError as e:  # the book itself is written
-        print(f"warning: could not save the change log: {e}", file=sys.stderr)
+    warning = write_change_log(side_file(out, ".changes.json"), {"metadata": changes})
+    if warning:  # the book itself is written
+        print(warning, file=sys.stderr)
     print("\n".join(f"  {c}" for c in changes))
     print(f"Wrote {out}.")
     return 0
@@ -314,13 +345,13 @@ def auto_many(a: argparse.Namespace) -> int:
     if a.to_kobo:
         copied, as_kepub = False, session.kobo_wants_kepub(a.format)
         for f in finals:
-            worked, message = session.copy_to_kobo(f, as_kepub)
-            print(message, file=sys.stdout if worked else sys.stderr)
-            copied = copied or worked
-            code = code if worked else max(code, 1)
-        note = session.eject_kobo() if copied else ""  # once, even if the last copy failed
-        if note:
-            print(note)
+            report = session.copy_to_kobo(f, as_kepub)
+            say(report)
+            copied = copied or not report.failed
+            code = max(code, 1) if report.failed else code
+        note = session.eject_kobo() if copied else None  # once, even if the last copy failed
+        if note is not None:
+            say(note)
     return code
 
 
@@ -485,13 +516,15 @@ def run_library(a: argparse.Namespace) -> int:
     """Browse the library folder; cleaning, batches and everything else happen inside the app."""
     from sift.tui.library import LibraryApp  # imported here: the UI and font tools are slow to load
 
+    folder = get_library()
     if a.dir:
-        folder = Path(a.dir).expanduser()
-        if not folder.is_dir():
-            print(f"Not a folder: {folder}", file=sys.stderr)
+        if not Path(a.dir).expanduser().is_dir():
+            print(f"Not a folder: {Path(a.dir).expanduser()}", file=sys.stderr)
             return 2
-        set_library(folder)
-    app = LibraryApp(get_library(), args=a)
+        folder, problem = set_library(Path(a.dir))
+        if problem:
+            print(f"warning: {problem}", file=sys.stderr)  # it still opens; it just won't be remembered
+    app = LibraryApp(folder, options=ScanOptions.from_args(a))
     try:
         app.run()
     finally:
@@ -500,13 +533,29 @@ def run_library(a: argparse.Namespace) -> int:
     return 0
 
 
+def conflicts(a: argparse.Namespace) -> str:
+    """What is wrong with this mix of modes ('' if nothing): Sift does one thing per run."""
+    given = [flag for name, flag in MODES.items() if getattr(a, name) not in (None, False, [], "")]
+    if set(given) == {"--meta", "--set"}:
+        given = ["--set"]  # --set fills in the form's fields without opening it
+    if len(given) > 1:
+        return f"{' and '.join(given)} can't be combined: pick one."
+    if given and a.epub and any(getattr(a, n) not in (None, False, []) for n in NO_BOOK):
+        return f"{given[0]} doesn't take book files."
+    return ""
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """Run the tool. Returns the process exit code."""
     a = build_parser().parse_args(argv)
+    problem = conflicts(a)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     if a.forget_dir:
-        forget_library()
-        print("Forgot the saved library folder.")
-        return 0
+        failed = forget_library()
+        print(failed or "Forgot the saved library folder.", file=sys.stderr if failed else sys.stdout)
+        return 1 if failed else 0
     if a.clear_cache:
         print(f"Deleted {clear_cache()} saved scan(s).")
         return 0

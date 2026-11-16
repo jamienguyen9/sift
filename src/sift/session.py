@@ -1,37 +1,42 @@
-"""The steps every front end shares: scan a book, save review picks, apply and write, batch.
-Nothing here prints or draws: progress goes to a callback and messages are returned."""
+"""The steps every front end shares: scan, review picks, apply and write, metadata, split, Kobo, batch.
+Nothing here prints or draws: progress goes to a callback and results come back as Reports."""
 
 from __future__ import annotations
 
-import argparse
 import itertools
 import json
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Literal, Optional
 
 from sift.clean.apply import apply_fixes
 from sift.clean.cache import load_scan, save_choices, save_scan, scan_key
-from sift.clean.issues import Issue, IssueGroup
+from sift.clean.issues import Issue, IssueGroup, Op
 from sift.clean.markup import MarkupFix, markup_summary, repair_markup
 from sift.clean.rules import load_rules
 from sift.clean.scan import group_issues, scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config, default_ignore_file, legacy_ignore_file, read_words
 from sift.common.errors import EpubError
+from sift.common.filenames import fmt_of, shown_name, side_file, with_format
 from sift.common.textutil import normalize_lang
-from sift.device.kobo import eject, find_kobo, send
+from sift.device.kobo import Kobo, eject, find_kobo, send
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, MetadataError, apply_metadata
+from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
-from sift.files.library import OLD_DIR, file_stamp, fmt_of, shown_name, side_file, with_format, write_in_place
+from sift.files.library import OLD_DIR, file_stamp, replace_with_many, write_in_place
 from sift.files.rename import RenameError, rename_book
 from sift.files.settings import Defaults, load_defaults
 
+if TYPE_CHECKING:
+    import argparse
+
 Choice = tuple[set[int], str, bool]  # (selected issue ids, "epub" or "kepub", repair markup)
 Progress = Callable[[str, int, int], None]  # (what is happening, done, total)
+Level = Literal["information", "warning", "error"]  # the same words as Textual's notify severities
 CHECKING = "Checking (the first part takes a while on big books)"
 
 
@@ -41,6 +46,46 @@ class Cancelled(Exception):
 
 def no_progress(stage: str, done: int, total: int) -> None:
     """A Progress that shows nothing."""
+
+
+@dataclass(frozen=True)
+class Report:
+    """A message for the person and how serious it is: front ends choose colour or stream from level."""
+
+    text: str
+    level: Level = "information"
+
+    @property
+    def failed(self) -> bool:
+        return self.level == "error"
+
+
+@dataclass
+class ScanOptions:
+    """Scan options given for this run; None or False means "use your defaults".
+    Field names match the command-line options (see from_args)."""
+
+    lang: Optional[str] = None
+    no_spelling: bool = False
+    grammar: bool = False
+    lt_remote: Optional[str] = None
+    lt_public: bool = False
+    lt_spelling: bool = False
+    ignore_words: Optional[str] = None
+    spell_freq_ignore: Optional[int] = None
+    rules: Optional[str] = None
+    no_rules: bool = False
+    no_cache: bool = False
+
+    @classmethod
+    def from_args(cls, a: argparse.Namespace) -> ScanOptions:
+        """The scan options from parsed command-line arguments."""
+        return cls(**{f.name: getattr(a, f.name) for f in fields(cls)})
+
+    @property
+    def ignore_file(self) -> Path:
+        """Where new ignored words are saved."""
+        return Path(self.ignore_words) if self.ignore_words else default_ignore_file()
 
 
 @dataclass
@@ -53,7 +98,7 @@ class Scanned:
     sections: dict[str, list[IssueGroup]]
     markup: str
     cache_key: Optional[str] = None  # where this scan is saved (None = not saved)
-    notes: list[str] = field(default_factory=list)  # warnings and "used the saved scan"
+    notes: list[Report] = field(default_factory=list)  # warnings and "used the saved scan"
     meta_edit: Optional[BookMeta] = None  # metadata changes made in the review screen
     send_kobo: bool = False  # copy the result to a connected Kobo and eject it
     stamp: tuple[int, int] = (0, 0)  # the file's size and change time when it was read
@@ -87,7 +132,8 @@ class Outcome:
     skipped: list[str]
     markup_fixes: list[MarkupFix]
     meta_changes: list[str]
-    how: str
+    how: str  # 'epub writer', 'kepubify', 'built-in converter (kepubify failed: ...)'
+    problem: str = ""  # why the preferred converter wasn't used (empty when all went to plan)
 
 
 @dataclass
@@ -104,50 +150,30 @@ class BatchRequest:
 # Scanning
 
 
-def default_options() -> argparse.Namespace:
-    """Scan options as if none were given on the command line."""
-    return argparse.Namespace(
-        lang=None,
-        no_spelling=False,
-        grammar=False,
-        lt_remote=None,
-        lt_public=False,
-        lt_spelling=False,
-        ignore_words=None,
-        spell_freq_ignore=None,
-        rules=None,
-        no_rules=False,
-        no_cache=False,
-    )
-
-
-def ignore_file(a: argparse.Namespace) -> Path:
-    """Where new ignored words are saved."""
-    return Path(a.ignore_words) if a.ignore_words else default_ignore_file()
-
-
-def scan_book(src: Path, a: argparse.Namespace, progress: Progress = no_progress) -> Scanned:
+def scan_book(
+    src: Path, opts: ScanOptions, progress: Progress = no_progress, defaults: Optional[Defaults] = None
+) -> Scanned:
     """Load and scan a book. Raises EpubError for unusable files.
-    Options come from the command line, else your defaults; a saved scan is reused."""
-    d = load_defaults()
+    Options given for the run win, else your defaults; a saved scan is reused."""
+    d = defaults or load_defaults()
     stamp = file_stamp(src)
     book = EpubBook(src)
     cfg = Config(
-        lang=normalize_lang(a.lang or d.lang or "") or book.language or "en-US",
-        spelling=d.spelling and not a.no_spelling,
-        grammar=a.grammar or a.lt_public or bool(a.lt_remote),
-        lt_remote=a.lt_remote,
-        lt_public=a.lt_public,
-        lt_spelling=a.lt_spelling,
-        spell_freq_ignore=d.spell_freq_ignore if a.spell_freq_ignore is None else a.spell_freq_ignore,
-        ignore=read_words(default_ignore_file()) | read_words(legacy_ignore_file()) | read_words(ignore_file(a)),
+        lang=normalize_lang(opts.lang or d.lang or "") or book.language or "en-US",
+        spelling=d.spelling and not opts.no_spelling,
+        grammar=opts.grammar or opts.lt_public or bool(opts.lt_remote),
+        lt_remote=opts.lt_remote,
+        lt_public=opts.lt_public,
+        lt_spelling=opts.lt_spelling,
+        spell_freq_ignore=d.spell_freq_ignore if opts.spell_freq_ignore is None else opts.spell_freq_ignore,
+        ignore=read_words(default_ignore_file()) | read_words(legacy_ignore_file()) | read_words(opts.ignore_file),
     )
-    if not a.no_rules:
-        cfg.rules, problems = load_rules(Path(a.rules).expanduser() if a.rules else None)
+    if not opts.no_rules:
+        cfg.rules, problems = load_rules(Path(opts.rules).expanduser() if opts.rules else None)
         cfg.warnings.extend(problems)  # a broken rule is skipped and reported, never fatal
     progress("Loading dictionaries", 0, 1)
     cfg.spell = SpellBackend.create(cfg) if cfg.spelling else None
-    key = scan_key(src, cfg) if d.cache and not a.no_cache else None
+    key = scan_key(src, cfg) if d.cache and not opts.no_cache else None
     total, done = len(book.spine), 0
 
     def read_tick() -> None:
@@ -156,7 +182,7 @@ def scan_book(src: Path, a: argparse.Namespace, progress: Progress = no_progress
         progress(f"Reading {shown_name(src)}", done, total)
 
     book.load(cfg.base_lang, read_tick)
-    notes: list[str] = []
+    notes: list[Report] = []
     issues = load_scan(key, book, cfg) if key else None
     if issues is None:
         checked, n_docs = 0, len(book.docs)
@@ -171,12 +197,20 @@ def scan_book(src: Path, a: argparse.Namespace, progress: Progress = no_progress
         if key:
             save_scan(key, issues, cfg.warnings)
     else:
-        notes.append("Used the saved scan of this book (--no-cache to scan again).")
+        notes.append(Report("Used the saved scan of this book (--no-cache to scan again)."))
     progress("Checking page structure", 0, 1)
     fixes = repair_markup(book, apply=False)
-    notes = list(dict.fromkeys(f"warning: {w}" for w in cfg.warnings + book.errors)) + notes
+    warnings = [Report(f"warning: {w}", "warning") for w in dict.fromkeys(cfg.warnings + book.errors)]
     return Scanned(
-        book, cfg, issues, group_issues(issues), markup_summary(fixes), key, notes, stamp=stamp, markup_fixes=fixes
+        book,
+        cfg,
+        issues,
+        group_issues(issues),
+        markup_summary(fixes),
+        key,
+        warnings + notes,
+        stamp=stamp,
+        markup_fixes=fixes,
     )
 
 
@@ -198,8 +232,8 @@ def pending_markup(s: Scanned, chosen: set[int]) -> str:
     chosen fix removes don't count (2,334 footers with align="center" go anyway)."""
     if not s.markup_fixes:
         return s.markup
-    gone = {id(i.para.block) for i in s.issues if i.id in chosen and i.f.op == "remove_block"}
-    gone_docs = {i.para.doc.href for i in s.issues if i.id in chosen and i.f.op == "remove_doc"}
+    gone = {id(i.para.block) for i in s.issues if i.id in chosen and i.f.op == Op.REMOVE_BLOCK}
+    gone_docs = {i.para.doc.href for i in s.issues if i.id in chosen and i.f.op == Op.REMOVE_DOC}
 
     def left(f: MarkupFix) -> bool:
         if f.doc in gone_docs:
@@ -212,14 +246,14 @@ def pending_markup(s: Scanned, chosen: set[int]) -> str:
 # After the review
 
 
-def save_review(s: Scanned, r: ReviewResult, a: argparse.Namespace) -> list[str]:
-    """Remember the picks, save newly ignored words, keep metadata edits. Returns messages."""
+def save_review(s: Scanned, r: ReviewResult, opts: ScanOptions) -> list[Report]:
+    """Remember the picks, save newly ignored words, keep metadata edits."""
     if s.cache_key:
         save_choices(s.cache_key, s.issues, r.selected)  # reopening the book restores these picks
     s.meta_edit, s.send_kobo = r.meta_edit, r.send_kobo
     if not r.new_ignores:
         return []
-    path = ignore_file(a)
+    path = opts.ignore_file
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         old = path.read_bytes() if path.is_file() else b""
@@ -228,8 +262,8 @@ def save_review(s: Scanned, r: ReviewResult, a: argparse.Namespace) -> list[str]
                 ("\n" if old and not old.endswith(b"\n") else "") + "".join(f"{w}\n" for w in sorted(r.new_ignores))
             )
     except OSError as e:
-        return [f"warning: could not save ignore list: {e}"]
-    return [f"Added {len(r.new_ignores)} word(s) to {path}"]
+        return [Report(f"warning: could not save ignore list: {e}", "warning")]
+    return [Report(f"Added {len(r.new_ignores)} word(s) to {path}")]
 
 
 # Writing
@@ -241,8 +275,11 @@ def apply_and_write(s: Scanned, choice: Choice, out: Path) -> Outcome:
     applied, skipped = apply_fixes((i for i in s.issues if i.id in chosen_ids), s.book)
     markup_fixes = repair_markup(s.book, apply=True) if repair else []
     meta_changes = apply_metadata(s.book, s.meta_edit) if s.meta_edit else []
-    how = make_kepub(s.book, out) if fmt == "kepub" else (write_epub(s.book, out) or "epub writer")
-    return Outcome(applied, skipped, markup_fixes, meta_changes, how)
+    if fmt == "kepub":
+        made = make_kepub(s.book, out)
+        return Outcome(applied, skipped, markup_fixes, meta_changes, str(made), made.problem)
+    write_epub(s.book, out)
+    return Outcome(applied, skipped, markup_fixes, meta_changes, "epub writer")
 
 
 def backup(out: Path) -> Optional[Path]:
@@ -254,6 +291,15 @@ def backup(out: Path) -> Optional[Path]:
         bak, n = side_file(out, f".{n}.bak"), n + 1
     shutil.copy2(out, bak)
     return bak
+
+
+def write_change_log(path: Path, data: dict) -> Optional[str]:
+    """Save a change log as JSON. Returns a warning if that failed (the book itself is already written)."""
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
+    except OSError as e:
+        return f"warning: could not save the change log {path.name}: {e}"
+    return None
 
 
 def write_log(path: Path, outcome: Outcome) -> Optional[str]:
@@ -274,12 +320,7 @@ def write_log(path: Path, outcome: Outcome) -> Optional[str]:
     log += [
         {"doc": f.doc, "check": "markup", "group": f.kind, "op": "markup", "to": f.detail} for f in outcome.markup_fixes
     ]
-    data = {"applied": log, "skipped": outcome.skipped, "metadata": outcome.meta_changes}
-    try:
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
-    except OSError as e:  # the book itself is already written
-        return f"warning: could not save the change log {path.name}: {e}"
-    return None
+    return write_change_log(path, {"applied": log, "skipped": outcome.skipped, "metadata": outcome.meta_changes})
 
 
 def summary(outcome: Outcome) -> str:
@@ -290,70 +331,161 @@ def summary(outcome: Outcome) -> str:
     return f"Applied {len(outcome.applied)} fix(es){extra}"
 
 
-def write_in_library(src: Path, s: Scanned, choice: Choice) -> str:
-    """Write the cleaned book in place (original to old/), then rename and send if set up.
-    Returns a one-line message for the library."""
+def write_in_library(src: Path, s: Scanned, choice: Choice, defaults: Optional[Defaults] = None) -> Report:
+    """Write the cleaned book in place (original to old/), then rename and send if set up."""
+    d = defaults or load_defaults()
     if s.stamp != (0, 0) and file_stamp(src) != s.stamp:
-        return f"Not saved: {shown_name(src)} changed on disk while you reviewed it. Open it again to clean the new version."
+        return Report(
+            f"Not saved: {shown_name(src)} changed on disk while you reviewed it. Open it again to clean the new version.",
+            "error",
+        )
     try:
         final, archived, other, outcome = write_in_place(
             src, choice[1], lambda out: apply_and_write(s, choice, out), expect=s.stamp
         )
     except (EpubError, MetadataError, OSError) as e:
-        return f"Error cleaning {shown_name(src)}: {e}. The original was not changed."
+        return Report(f"Error cleaning {shown_name(src)}: {e}. The original was not changed.", "error")
+    level: Level = "information"
     warning = write_log(side_file(archived, ".changes.json"), outcome)
     message = f"{summary(outcome)} to {with_format(final)}. Original moved to {archived.parent.name}/."
-    if "(" in outcome.how:  # 'built-in converter (kepubify failed: ...)'
+    if outcome.problem:
         message += f" Made with the {outcome.how}."
+        level = "warning"
     if other is not None:
         message += f" The older {with_format(other)} was moved there too."
     if warning:
         message += f" ({warning})"
-    d = load_defaults()
+        level = "warning"
     if d.rename_after_clean and d.rename_pattern:
         notes: list[str] = []
         final = rename_final(final, d.rename_pattern, notes)
         message += "".join(f" {n.strip()[:1].upper()}{n.strip()[1:]}." for n in notes)  # keep the name's case
-    return message + (" " + send_to_kobo(final) if s.send_kobo else "")
+    if not s.send_kobo:
+        return Report(message, level)
+    sent = send_to_kobo(final, d)
+    return Report(f"{message} {sent.text}", "warning" if sent.level != "information" else level)
 
 
-def kobo_wants_kepub(fmt: Optional[str] = None) -> bool:
+# Metadata and volumes (library mode: the new file takes the old one's place)
+
+
+def save_metadata_in_library(path: Path, book: EpubBook, meta: BookMeta, stamp: tuple[int, int]) -> Report:
+    """Write the edited book in place; the previous version goes to old/ with a change log."""
+    if file_stamp(path) != stamp:
+        return Report(f"Not saved: {shown_name(path)} changed on disk meanwhile. Edit it again.", "error")
+    try:
+        changes = apply_metadata(book, meta)
+        if not changes:
+            return Report("No metadata changed.")
+        final, archived, _, _ = write_in_place(path, fmt_of(path), lambda out: write_epub(book, out), expect=stamp)
+    except (MetadataError, EpubError, OSError) as e:
+        return Report(f"Not saved: {e}", "error")
+    warning = write_change_log(side_file(archived, ".changes.json"), {"metadata": changes})
+    text = f"Saved {with_format(final)} ({len(changes)} change(s)). Previous version in {OLD_DIR}/."
+    return Report(f"{text} ({warning})", "warning") if warning else Report(text)
+
+
+def split_in_library(
+    path: Path, book: EpubBook, contents: Contents, volumes: list[Volume], pattern: str, stamp: tuple[int, int]
+) -> Report:
+    """Write the volumes next to the book, which moves to old/. On failure nothing changes."""
+    names = volume_names(path, len(volumes))
+    try:
+        finals, _, _ = replace_with_many(
+            path, names, lambda outs: write_volumes(book, contents, volumes, pattern, outs), expect=stamp
+        )
+    except (SplitError, MetadataError, EpubError, OSError) as e:
+        return Report(f"Split failed, nothing was changed: {e}", "error")
+    return Report(f"Made {len(finals)} volumes from {shown_name(path)}. Original moved to {OLD_DIR}/.")
+
+
+# Kobo
+
+
+def kobo_wants_kepub(fmt: Optional[str] = None, defaults: Optional[Defaults] = None) -> bool:
     """Send EPUBs to the Kobo as KEPUB? A format given for the run (--format) wins, else your setting.
     The format picked for the saved file doesn't decide it: local files keep their format."""
-    return fmt == "kepub" if fmt else load_defaults().kobo_as_kepub
+    return fmt == "kepub" if fmt else (defaults or load_defaults()).kobo_as_kepub
 
 
-def copy_to_kobo(path: Path, as_kepub: bool = False) -> tuple[bool, str]:
-    """Copy a finished book to the connected Kobo. Returns (worked, what happened).
+@dataclass(frozen=True)
+class Copied:
+    """One book copied to the Kobo."""
+
+    dest: Path  # where it is on the Kobo
+    replaced: bool  # an older copy of it was replaced
+    kept: Optional[Path] = None  # another copy that stays because you started reading it
+
+
+def _send_one(path: Path, kobo: Kobo, as_kepub: bool, d: Defaults) -> tuple[Optional[Copied], Report]:
+    """Copy one book to kobo. Returns (what was copied, or None if it failed; what happened)."""
+    try:
+        copied = Copied(*send(path, kobo, as_kepub=as_kepub, folder=d.kobo_folder, pattern=d.rename_pattern))
+    except (EpubError, OSError) as e:
+        return None, Report(f"Could not copy {shown_name(path)} to {kobo.name}: {e}.", "error")
+    except Exception as e:  # e.g. converting an odd book; the other books still go
+        return None, Report(f"Could not copy {shown_name(path)} to {kobo.name}: unexpected error {e!r}.", "error")
+    text = f"Copied {shown_name(copied.dest)} to {kobo.name} as {fmt_of(copied.dest).upper()}"
+    text += " (replaced the older copy)." if copied.replaced else "."
+    if copied.kept:
+        text += " " + _kept_note(copied.kept)
+    return copied, Report(text)
+
+
+def _kept_note(kept: Path) -> str:
+    return f"{with_format(kept)} stays on it too: you have started reading that copy."
+
+
+def copy_to_kobo(path: Path, as_kepub: bool = False, defaults: Optional[Defaults] = None) -> Report:
+    """Copy a finished book to the connected Kobo.
     The format was usually chosen already; as_kepub converts a book that wasn't cleaned."""
     kobo = find_kobo()
     if kobo is None:
-        return False, "No Kobo found, so nothing was copied to it."
-    try:
-        dest, replaced, kept = send(path, kobo, as_kepub=as_kepub)
-    except (EpubError, OSError) as e:
-        return False, f"Could not copy {shown_name(path)} to {kobo.name}: {e}."
-    except Exception as e:  # e.g. converting an odd book; the other books still go
-        return False, f"Could not copy {shown_name(path)} to {kobo.name}: unexpected error {e!r}."
-    message = f"Copied {shown_name(dest)} to {kobo.name} as {fmt_of(dest).upper()}"
-    message += " (replaced the older copy)." if replaced else "."
-    if kept:
-        message += f" {with_format(kept)} stays on it too: you have started reading that copy."
-    return True, message
+        return Report("No Kobo found, so nothing was copied to it.", "error")
+    return _send_one(path, kobo, as_kepub, defaults or load_defaults())[1]
 
 
-def eject_kobo() -> str:
-    """Eject the connected Kobo if your settings say to. Returns what happened, or ''."""
+def eject_kobo(defaults: Optional[Defaults] = None) -> Optional[Report]:
+    """Eject the connected Kobo if your settings say to. Returns what happened (None: nothing to do)."""
     kobo = find_kobo()
-    return eject(kobo)[1] if kobo is not None and load_defaults().eject else ""
+    if kobo is None or not (defaults or load_defaults()).eject:
+        return None
+    ok, note = eject(kobo)
+    return Report(note, "information" if ok else "warning")
 
 
-def send_to_kobo(path: Path) -> str:
-    """Copy one finished book to the connected Kobo (as KEPUB if your settings say) and eject it.
-    Returns what happened."""
-    worked, message = copy_to_kobo(path, kobo_wants_kepub())
-    note = eject_kobo() if worked else ""
-    return f"{message} {note}" if note else message
+def send_to_kobo(path: Path, defaults: Optional[Defaults] = None) -> Report:
+    """Copy one finished book to the connected Kobo (as KEPUB if your settings say) and eject it."""
+    d = defaults or load_defaults()
+    sent = copy_to_kobo(path, kobo_wants_kepub(defaults=d), d)
+    note = eject_kobo(d) if not sent.failed else None
+    if note is None:
+        return sent
+    return Report(f"{sent.text} {note.text}", note.level if note.level != "information" else sent.level)
+
+
+def send_books(paths: list[Path], kobo: Kobo, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
+    """Copy several books to kobo (one failing doesn't stop the rest), then eject it if asked."""
+    sent, notes, problems = [], [], []
+    for path in paths:
+        copied, report = _send_one(path, kobo, as_kepub, defaults)
+        if copied is None:
+            problems.append(report.text)
+            continue
+        sent.append(with_format(copied.dest) + (" (replaced)" if copied.replaced else ""))
+        if copied.kept:
+            notes.append(_kept_note(copied.kept))
+    text = f"Copied to {kobo.name}: {', '.join(sent)}." if sent else f"Nothing copied to {kobo.name}."
+    text += "".join(f" {n}" for n in notes)
+    level: Level = "information"
+    if problems:
+        text += " Failed: " + " ".join(problems)
+        level = "warning"
+    if eject_after:
+        ok, note = eject(kobo)
+        text += " " + note
+        level = level if ok else "warning"
+    return Report(text, level)
 
 
 def rename_final(path: Path, pattern: str, lines: list[str]) -> Path:
@@ -369,9 +501,14 @@ def rename_final(path: Path, pattern: str, lines: list[str]) -> Path:
     return new
 
 
-def run_batch(req: BatchRequest, a: argparse.Namespace, progress: Progress = no_progress) -> tuple[str, list[str]]:
+# Batches
+
+
+def run_batch(
+    req: BatchRequest, opts: ScanOptions, progress: Progress = no_progress, defaults: Optional[Defaults] = None
+) -> tuple[str, list[str]]:
     """Clean several books with their default fixes. Returns (summary, one line per book)."""
-    d = load_defaults()
+    d = defaults or load_defaults()
     lines: list[str] = []
     finals: list[Path] = []
     counts = {"cleaned": 0, "unchanged": 0, "failed": 0, "stopped": 0}
@@ -382,7 +519,7 @@ def run_batch(req: BatchRequest, a: argparse.Namespace, progress: Progress = no_
             counts["unchanged"] += 1
             continue
         try:
-            final = _batch_one(src, k, n, req, a, d, progress, lines, counts)
+            final = _batch_one(src, k, n, req, opts, d, progress, lines, counts)
         except Cancelled:  # raised only from progress calls, before anything is written
             lines.append(f"Stopped: {n - k + 1} book(s) left untouched.")
             counts["stopped"] = n - k + 1
@@ -395,20 +532,20 @@ def run_batch(req: BatchRequest, a: argparse.Namespace, progress: Progress = no_
             finals.append(final)
     if req.send_kobo and finals:
         lines.append("")
-        copied, as_kepub = False, kobo_wants_kepub()
+        copied, as_kepub = False, kobo_wants_kepub(defaults=d)
         for f in finals:
             try:
                 progress(f"Copying {shown_name(f)} to the Kobo", 0, 0)
             except Cancelled:
                 lines.append("Stopped before copying the rest to the Kobo; it was not ejected.")
                 break
-            worked, message = copy_to_kobo(f, as_kepub)
-            copied = copied or worked
-            lines.append(message)
+            report = copy_to_kobo(f, as_kepub, d)
+            copied = copied or not report.failed
+            lines.append(report.text)
         else:
-            note = eject_kobo() if copied else ""  # once, even if the last copy failed
-            if note:
-                lines.append(note)
+            note = eject_kobo(d) if copied else None  # once, even if the last copy failed
+            if note is not None:
+                lines.append(note.text)
     total = ", ".join(f"{n} {what}" for what, n in counts.items() if n)
     return f"Batch done: {total}.", lines
 
@@ -418,7 +555,7 @@ def _batch_one(
     k: int,
     n: int,
     req: BatchRequest,
-    a: argparse.Namespace,
+    opts: ScanOptions,
     d: Defaults,
     progress: Progress,
     lines: list[str],
@@ -429,7 +566,7 @@ def _batch_one(
         f"Book {k} of {n}: {shown_name(src)}\n{stage}", done, total
     )
     try:
-        s = scan_book(src, a, book_progress)
+        s = scan_book(src, opts, book_progress, d)
     except EpubError as e:
         lines.append(f"FAILED  {shown_name(src)}: could not open it ({e})")
         counts["failed"] += 1
@@ -447,12 +584,14 @@ def _batch_one(
             lines.append(f"FAILED  {shown_name(src)}: {e}. The original was not changed.")
             counts["failed"] += 1
             return None
-        write_log(side_file(archived, ".changes.json"), outcome)
+        warning = write_log(side_file(archived, ".changes.json"), outcome)
         lines.append(f"OK      {with_format(final)}: {summary(outcome)}")
-        if "(" in outcome.how:
+        if outcome.problem:
             lines.append(f"        made with the {outcome.how}")
         if other is not None:
             lines.append(f"        the older {with_format(other)} was moved to {OLD_DIR}/")
+        if warning:
+            lines.append(f"        {warning}")
         counts["cleaned"] += 1
     else:
         lines.append(f"-       {shown_name(src)}: nothing to fix")

@@ -93,7 +93,7 @@ them, or Ctrl+P to search every action by name.
 | Space | Mark or unmark a book; `a` marks every book shown (again: clears) |
 | `b` | Clean the marked books without reviewing them (see below) |
 | `m` | Edit the highlighted book's metadata |
-| `v` | Split the highlighted book into volumes |
+| `v` | Split the highlighted book into volumes (not shown in the footer) |
 | `k` | Copy the marked books (or the highlighted one) to your Kobo, then eject it |
 | `f` | Fonts: install font families on your Kobo, remove old ones |
 | `n` | Rename the marked books (or the highlighted one) from their metadata |
@@ -103,6 +103,7 @@ them, or Ctrl+P to search every action by name.
 | `s` | Settings: your defaults |
 | `c` / `r` | Change the folder / refresh the list (not shown in the footer) |
 | `?` | Help: what the screen is for and all its keys (every screen has one) |
+| `l` | Messages: every message shown since Sift started, in case a notice vanished before you read it (every screen) |
 | Ctrl+P | Command palette: every action and theme, searchable by name |
 | `q` | Quit |
 
@@ -142,6 +143,11 @@ sift --forget-dir             # forget the saved folder
 sift book.epub                 # writes book.fixed.epub next to the original
 sift book.epub --report-only   # print the grouped report, change nothing
 ```
+
+Each run does one thing: options that pick what Sift does (`--auto`, `--report-only`, `--meta`/`--set`,
+`--chapters`, `--split`, `--test-rules`, `--fonts`, `--dir`...) can't be combined, and Sift says so
+instead of guessing. The report goes to standard output; progress bars, notes and warnings go to
+standard error, so `sift book.epub --report-only > report.txt` holds just the report.
 
 | Option | What it does |
 | --- | --- |
@@ -461,7 +467,7 @@ like Charlie in Flowers for Algernon) gets one group for its words.
 | --- | --- |
 | arrows, Enter | Move, open a group |
 | `x` / space | Tick or untick the highlighted item (a whole group or check at once) |
-| `a` / `n` | Tick all / none in this section |
+| `a` / `n` | Tick all / none in this section (not shown in the footer) |
 | `e` | Type your own replacement |
 | `i` | Ignore a spelling word (saved for future books) |
 | `m` | Edit the book's metadata (saved with the fixes) |
@@ -493,8 +499,9 @@ apply_fixes()     apply.py    text edits, then zero-width stripping, then block 
 write_epub()      writer.py   or make_kepub() in kepub.py; writes a temp file, validates, renames
 ```
 
-`session.py` holds every step except the review as plain functions, so the command line, the
-library app and the tests run the same code.
+`session.py` holds every step except the review as plain functions (cleaning, metadata, splitting,
+sending to the Kobo, batches), so the command line, the library app and the tests run the same code.
+They return `Report`s (a message and its level) rather than printing.
 
 The key idea is the text map. HTML splits text across nodes (`<p>He said <em>no</em> twice.</p>`
 is `p.text`, `em.text` and `em.tail`); `book.py` joins them into one string per paragraph and

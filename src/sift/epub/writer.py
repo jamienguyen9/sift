@@ -11,9 +11,9 @@ from typing import Optional
 from lxml import etree
 
 from sift.common.errors import EpubError
+from sift.common.filenames import fit, scratch
 from sift.epub.book import EpubBook, xml_parser
 from sift.epub.xmlutil import numeric_entities
-from sift.files.library import fit, scratch
 
 
 def write_epub(book: EpubBook, out: Path) -> None:

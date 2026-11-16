@@ -43,7 +43,8 @@ uv export --locked --all-extras --no-emit-project --format requirements-txt | uv
 ```
 src/sift/
   cli.py              entry point: argument parsing, one-file mode, report/split/fonts/metadata commands
-  session.py          the UI-free steps both modes share: scan, save picks, apply + write, batch, log
+  session.py          the UI-free steps both modes share: scan, save picks, apply + write, metadata, split,
+                      Kobo, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
   epub/               the EPUB container
     book.py           EpubBook, ContentDoc, Paragraph, Segment (load + text/node map)
     htmlparse.py      loose-HTML chapters: parse into an XHTML tree, write back as XHTML or HTML
@@ -71,7 +72,8 @@ src/sift/
     kobo.py           find a connected Kobo, copy a book to it (as KEPUB), eject it
     fonts.py          font families for the Kobo: read/group, pick 4 styles, instance variable
                       fonts, Kobo fix (kern table from GPOS, KF names), install/list/remove on device
-  common/             config.py (Config, config folder, migration), constants.py, errors.py, textutil.py
+  common/             config.py (Config, config folder, migration), constants.py, errors.py, textutil.py,
+                      filenames.py (book_stem, fit, side_file, scratch, unique_path, shown_name: pure names)
   checkers/           one module per family; each checker is a class with @register
                       (checkers/rules.py turns your rules into findings)
   tui/                library.py (LibraryApp: book browser, runs the whole clean flow in-app),
@@ -144,11 +146,23 @@ New modules must be imported in `checkers/__init__.py`.
 - Page titles and table-of-contents labels are **meta paragraphs**. Only checkers with
   `meta_ok = True` run on them, and `book.paragraphs()` skips them.
 - Structural ops (`remove_block`, `merge_next`, `strip_invisible`) run after all text edits.
+- `Finding.op` is an `issues.Op` (a StrEnum, so saved scans still load). `scan()` turns an unknown op
+  into a checker warning, and `apply_fixes` skips an op it has no handler for: it never guesses a delete.
 - The spelling checker learns from the whole book in `prepare()` before checking anything.
 - Library mode is one app. Enter pushes `WorkScreen(scan_book)`, then `ReviewScreen`, then
   `WorkScreen(write_in_library)`; `b` runs `session.run_batch` the same way. Jobs report through a
   `Progress` callback `(stage, done, total)`, so session.py never imports Textual. A `WorkScreen`
   dismisses itself when its worker succeeds, never from inside the thread.
+- Every flow both front ends offer (clean, metadata, split, Kobo, batch) lives in `session.py`; screens
+  and `cli.py` only ask and show. Session functions return `Report`s: show `report.text` with
+  `severity=report.level`, never decide severity from the wording. They take `Defaults` as an argument
+  (the library passes its own copy; `None` reads settings.json), and `device/` never reads settings.
+- The CLI runs one mode per run (`cli.MODES`); two at once exit 2 before anything is read or written.
+  Progress bars and notes go to stderr, the report to stdout, so `--report-only > report.txt` diffs clean.
+- `SiftApp.notify` keeps every message in `app.history`; `l` shows them again (toasts vanish).
+- Footers must fit 80 columns: `sift.tcss` gives `Footer` no scrollbar (one row of scrollbar hid every
+  key), so a footer too wide is cut off at the right. Hide secondary keys with `show=False`.
+- Use `tui.widgets.Checkbox`, not Textual's: it draws its X only when ticked (Textual's only changes colour).
 - Every app subclasses `SiftApp` (tui/help.py), which loads `sift.tcss`. App CSS outranks a
   widget's `DEFAULT_CSS`, so screen-specific rules go in the screen's `DEFAULT_CSS` with a screen
   or id selector. Boxes use `classes="section"` with a `border_title`; dialogs use
@@ -191,11 +205,11 @@ New modules must be imported in `checkers/__init__.py`.
   `book.parse_content` / `get_doc`, never your own parse. `entry_bytes` writes a changed HTML
   chapter as HTML only if the manifest says `text/html`; `use_xhtml()` (KEPUB, page repair)
   switches those to XHTML.
-- File names: temp files come from `library.scratch()` (short, random), derived names from
-  `library.fit()` / `side_file()`, which keep them under 255 bytes. Never build a name as
+- File names: temp files come from `filenames.scratch()` (short, random), derived names from
+  `filenames.fit()` / `side_file()`, which keep them under 255 bytes. Never build a name as
   `path.name + "..."` (a long CJK title overflows). `final_name` only shortens a name that
   doesn't fit, and a shortened one never displaces another file.
-- Moves and renames check `library.same_file`, never compare names case-insensitively: on Linux
+- Moves and renames check `filenames.same_file`, never compare names case-insensitively: on Linux
   `story.epub` and `Story.epub` are two books.
 - Every change to a library folder (swap in, split, rename, Kobo copy) runs inside
   `locks.folder_lock(folder)`: an OS file lock in ~/.cache/sift/locks, re-entrant per thread,
@@ -258,7 +272,8 @@ New modules must be imported in `checkers/__init__.py`.
   metadata disagrees (then the new book gets its own name). A copy with another name but the same
   title, real authors and series place (`same_book`) goes too, unless `reading_started` finds a position
   or notes, or can't tell: then it stays and `send` returns it as the third value. A source already on
-  the Kobo is never touched. New books go in `kobo_folder`, named by `rename_pattern` if set.
+  the Kobo is never touched. New books go in the `folder` argument, named by `pattern` (session passes
+  `kobo_folder` and `rename_pattern` from your Defaults).
 - `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
   kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
   sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.

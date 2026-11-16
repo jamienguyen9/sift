@@ -131,11 +131,8 @@ def test_send_leaves_other_books_alone(device, tmp_path):
 
 
 def test_new_books_go_in_the_chosen_folder(device, tmp_path):
-    from sift.files.settings import Defaults, save_defaults
-
-    save_defaults(Defaults(kobo_folder="books/../.hidden/novels"))
     book = make_epub(tmp_path / "Story.fixed.epub", ch1=CH1)
-    dest, _, _ = send(book, device, as_kepub=False)
+    dest, _, _ = send(book, device, as_kepub=False, folder="books/../.hidden/novels")
     assert dest == device.root / "books" / "novels" / "Story.epub"  # no '..', no hidden folder, no '.fixed'
 
 
@@ -214,11 +211,8 @@ def test_when_in_doubt_the_older_copy_stays(device, tmp_path, state):
 
 
 def test_a_new_book_takes_your_rename_pattern(device, tmp_path):
-    from sift.files.settings import Defaults, save_defaults
-
-    save_defaults(Defaults(rename_pattern="{title}"))
     meta = kobo.peek_metadata(make_meta_epub(tmp_path / "x.epub"))
-    dest, _, _ = send(make_meta_epub(tmp_path / "x.epub"), device, as_kepub=False)
+    dest, _, _ = send(make_meta_epub(tmp_path / "x.epub"), device, as_kepub=False, pattern="{title}")
     assert dest.name == kobo.safe_name(meta.title) + ".epub"
 
 

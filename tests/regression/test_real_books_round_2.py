@@ -110,7 +110,7 @@ def test_arrows_keep_their_hyphens(pov):
     _, issues = pov
     dashes = found(issues, "dashes")
     assert not [i for i in dashes if "Profession" in i.para.text]
-    assert [i.replacement for i in dashes if "badly" in i.para.text] == ["—"]  # red herring
+    assert [i.replacement for i in dashes if "badly" in i.para.text] == ["\u2014"]  # red herring
 
 
 def test_l_for_i_before_an_apostrophe(pov):
@@ -218,13 +218,14 @@ def test_a_failed_kepubify_is_reported(tmp_path, monkeypatch):
     book = EpubBook(make_epub(tmp_path / "k.epub"))
     book.load("en")
     how = kepub.make_kepub(book, tmp_path / "k.kepub.epub")
-    assert how == "built-in converter (kepubify failed: broken)"
+    assert how == ("built-in converter", "kepubify failed: broken")
+    assert str(how) == "built-in converter (kepubify failed: broken)"  # how the change log names it
 
 
 def test_new_ignore_words_start_on_their_own_line(tmp_path):
-    from sift.session import ReviewResult, default_options, save_review
+    from sift.session import ReviewResult, ScanOptions, save_review
 
-    a = default_options()
+    a = ScanOptions()
     a.ignore_words = str(tmp_path / "ignore.txt")
     (tmp_path / "ignore.txt").write_text("zarquon")  # edited by hand, no line break at the end
     s = Scanned(None, None, [], {}, "")
