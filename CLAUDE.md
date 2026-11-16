@@ -22,6 +22,7 @@ changes: start at `Sift Home.md`, then `Architecture/The Pipeline.md` and `Archi
 ```bash
 uv sync --all-extras                     # set up from uv.lock (or pip install -e ".[dev,hunspell]", or nix develop)
 pytest                                   # all tests (~50 s); pytest tests/component/detection for one area
+pytest -n auto                           # the same in parallel (~12 s on 12 cores)
 pytest -m system                         # one test level (see tests/README.md)
 pytest -k watermark                      # tests matching a name
 ruff check . --fix && ruff format .      # lint + format (line length 120)
@@ -220,6 +221,8 @@ New modules must be imported in `checkers/__init__.py`.
   a book changed by another program meanwhile is never overwritten.
 - `settings.save_settings` returns a message instead of raising: a read-only config folder
   must not crash the app. Show the message where a save was asked for (Settings, theme).
+- `list_books` saves each book's metadata in ~/.cache/sift/library, checked against size and mtime:
+  opening every ZIP took about 4 ms per book on each start. Damaged saved rows are read again.
 - Libraries over `BIG_LIBRARY` books redraw the list after typing or resizing pauses: a full
   DataTable rebuild of 3000 rows takes about half a second.
 - Metadata edits only touch the fields in `BookMeta`. Everything else in the .opf (identifiers,

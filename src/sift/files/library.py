@@ -3,21 +3,28 @@ Originals move to old/; nothing is ever deleted or overwritten."""
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import json
+import os
 import re
+import secrets
 import shutil
 import unicodedata
-from dataclasses import dataclass
+import zlib
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from sift.common.filenames import NAME_MAX, book_stem, fit, readable, scratch, shown_name, unique_path
 from sift.epub.metadata import BookMeta, is_placeholder_author, peek_metadata, series_label
-from sift.files.locks import folder_lock
+from sift.files.locks import folder_lock, state_dir
 
 T = TypeVar("T")
 
 OLD_DIR = "old"
 SORTS = ["title", "author", "series", "modified", "file"]  # the order 'o' cycles through
+LISTINGS_KEPT = 30  # folders whose book metadata is remembered between runs
 
 
 @dataclass
@@ -52,6 +59,8 @@ def list_books(folder: Path) -> list[BookFile]:
     except OSError:
         archived = set()
     books = []
+    saved = _load_listing(folder)
+    rows: dict[str, list] = {}
     for p in folder.iterdir():
         if p.suffix.lower() != ".epub" or p.name.startswith("."):
             continue
@@ -61,9 +70,85 @@ def list_books(folder: Path) -> list[BookFile]:
             st = p.stat()
         except OSError:
             continue  # deleted or unreadable since the folder was listed
+        found, meta = _saved_meta(saved.get(p.name), st)
+        if not found:
+            meta = peek_metadata(p)
+        rows[p.name] = [st.st_mtime_ns, st.st_size, _meta_fields(meta)]
         cleaned = book_stem(p.name).casefold() in archived
-        books.append(BookFile(p, st.st_size, st.st_mtime, cleaned, peek_metadata(p)))
+        books.append(BookFile(p, st.st_size, st.st_mtime, cleaned, meta))
+    if rows != saved:
+        _save_listing(folder, rows)
     return sorted(books, key=lambda b: b.path.name.casefold())
+
+
+# Book metadata remembered between runs: opening every book's ZIP took about 4 ms per book on each start.
+_SAVED_FIELDS = [f.name for f in fields(BookMeta) if f.name != "new_cover"]
+
+
+def _listing_file(folder: Path) -> Path:
+    """~/.cache/sift/library/<hash of the folder>.json.gz"""
+    return state_dir("library") / f"{hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:32]}.json.gz"
+
+
+def _meta_fields(meta: Optional[BookMeta]) -> Optional[dict]:
+    return None if meta is None else {k: getattr(meta, k) for k in _SAVED_FIELDS}
+
+
+def _saved_meta(row: object, st: os.stat_result) -> tuple[bool, Optional[BookMeta]]:
+    """(True, metadata or None if unreadable) when row was saved for this very file version, else (False, None)."""
+    if not (isinstance(row, list) and len(row) == 3 and row[:2] == [st.st_mtime_ns, st.st_size]):
+        return False, None
+    data = row[2]
+    if data is None:
+        return True, None
+    defaults = BookMeta()
+    if not (isinstance(data, dict) and set(data) == set(_SAVED_FIELDS)) or any(
+        type(data[k]) is not type(getattr(defaults, k)) for k in _SAVED_FIELDS
+    ):
+        return False, None  # damaged or from another version: read the book again
+    if any(not all(isinstance(v, str) for v in data[k]) for k in _SAVED_FIELDS if isinstance(data[k], list)):
+        return False, None
+    return True, BookMeta(**data)
+
+
+def _load_listing(folder: Path) -> dict:
+    """The saved rows for folder: {file name: [mtime_ns, size, fields or None]} (empty if none or damaged)."""
+    try:
+        with gzip.open(_listing_file(folder), "rt", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, EOFError, zlib.error):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_listing(folder: Path, rows: dict) -> None:
+    """Save rows atomically and keep the newest LISTINGS_KEPT folders. Best effort: never stops a listing."""
+    try:
+        target = _listing_file(folder)
+    except OSError:
+        return
+    tmp = target.with_name(f".{target.name}-{secrets.token_hex(4)}.tmp")  # its own: two windows may save
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+            json.dump(rows, fh)  # ASCII escapes: undecodable file names survive the round trip
+        tmp.replace(target)
+        for old in sorted(target.parent.glob("*.json.gz"), key=_mtime, reverse=True)[LISTINGS_KEPT:]:
+            old.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0  # deleted meanwhile (another Sift window)
 
 
 def _number(text: str) -> float:

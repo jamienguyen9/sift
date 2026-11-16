@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import html.entities
 import itertools
 import re
@@ -15,7 +16,12 @@ NESTED_BLOCKS = BREAKS - {"br", "hr", "wbr"}
 
 def local(tag: object) -> str:
     """Local tag name, or '' for comments/processing instructions."""
-    return etree.QName(tag).localname if isinstance(tag, str) else ""
+    return _localname(tag) if isinstance(tag, str) else ""
+
+
+@functools.lru_cache(maxsize=4096)  # bounded: a hostile book can invent endless tag names
+def _localname(tag: str) -> str:
+    return etree.QName(tag).localname  # building a QName per call was a fifth of loading a book
 
 
 _ENT = re.compile(rb"&([A-Za-z][A-Za-z0-9]*);")

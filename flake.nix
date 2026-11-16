@@ -54,6 +54,7 @@
       devDeps = ps: [
         ps.pytest
         ps.pytest-asyncio
+        ps.pytest-xdist
       ];
 
       # Security fixes nixpkgs lacks yet; each switches itself off once nixpkgs catches up.
@@ -214,7 +215,11 @@
               ps: deps ps ++ hunspellDeps ps ++ grammarDeps ps ++ devDeps ps ++ [ ps.setuptools ]
             ))
             pkgs.ruff
-            pkgs.pip-audit # check Python dependencies for known CVEs
+            # Check Python dependencies for known CVEs. Wrapped: it runs `python -m pip`, and listed
+            # directly its whole dependency tree would land on PYTHONPATH (see shellHook).
+            (pkgs.writeShellScriptBin "pip-audit" ''
+              PYTHONPATH=${pkgs.python3Packages.pip}/${pkgs.python3.sitePackages} exec ${lib.getExe pkgs.pip-audit} "$@"
+            '')
             pkgs.epubcheck # validate output: epubcheck book.fixed.epub
             pkgs.jre_headless # for --grammar (LanguageTool)
             # Run the code in src/ directly, like an editable install.
@@ -222,7 +227,9 @@
           ]
           ++ runtimeTools pkgs;
           shellHook = ''
-            export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"
+            # src only: Nix's setup hooks list every store package here, which shadows a uv .venv's newer
+            # copies (platformdirs 4.11 imported, 4.14's pytest plugin registered: pytest won't start).
+            export PYTHONPATH="$PWD/src"
             echo "Sift dev shell: pytest, ruff check ., pip-audit, sift, epubcheck"
           '';
         };

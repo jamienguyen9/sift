@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import bisect
 import itertools
 from collections import defaultdict
-from typing import Callable
+from typing import Callable, Iterator
 
 from sift.checkers import all_checkers
 from sift.checkers.base import SECTION_ORDER, Checker
@@ -13,6 +14,22 @@ from sift.common.config import Config
 from sift.epub.book import EpubBook
 
 OPS = frozenset(Op)
+WINDOW = 64  # longer high-priority spans (whole-paragraph removals) are few and checked one by one
+
+
+class Spans:
+    """A paragraph's high-priority spans (priority, start, end, op), found by position: checking every
+    finding against all of them was quadratic in one-paragraph chapters."""
+
+    def __init__(self, spans: list[tuple[int, int, int, str]]) -> None:
+        self.short = sorted((x for x in spans if x[2] - x[1] <= WINDOW), key=lambda x: x[1])
+        self.starts = [x[1] for x in self.short]
+        self.long = [x for x in spans if x[2] - x[1] > WINDOW]
+
+    def near(self, start: int, end: int) -> Iterator[tuple[int, int, int, str]]:
+        """Every span that may overlap [start, end); a superset (callers test overlap themselves)."""
+        yield from self.short[bisect.bisect_left(self.starts, start - WINDOW) : bisect.bisect_left(self.starts, end)]
+        yield from self.long
 
 
 def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -> list[Issue]:
@@ -42,11 +59,12 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                         found.append((c, f))
                 except Exception as e:
                     cfg.warnings.append(f"{c.id}: error in {doc.href} ¶{para.index + 1}: {e!r}")
-            strong = [
+            spans = [
                 (c.priority, f.start, f.end, f.op)
                 for c, f in found
                 if c.priority and (f.op == Op.REPLACE and f.end > f.start or f.op == Op.REMOVE_BLOCK)
             ]
+            strong = Spans(spans) if spans else None  # most paragraphs have none
             tail_cuts = {
                 (f.start, f.end) for c, f in found if c.priority and f.op == Op.REPLACE and f.replacement == ""
             }
@@ -61,7 +79,7 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                         # stripping invisible characters and removing the paragraph only yield to removing
                         # it: a stronger fix inside ('l'm' -> 'I'm' in a repeated title) must not keep it
                         and (f.op not in (Op.STRIP_INVISIBLE, Op.REMOVE_BLOCK) or op == Op.REMOVE_BLOCK)
-                        for p, s, e, op in strong
+                        for p, s, e, op in strong.near(f.start, max(f.end, f.start + 1))
                     )
                 ):
                     continue  # e.g. a 'misspelling' inside a watermark

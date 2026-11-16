@@ -15,6 +15,7 @@ automatically by `conftest.py`. A test outside these folders stops the run with 
 
 ```bash
 pytest                                  # everything, under a minute
+pytest -n auto                          # everything in parallel (pytest-xdist), about 12 s
 pytest -m "not regression"              # one or more levels
 pytest tests/component/kobo             # one feature
 pytest -k watermark                     # tests matching a name

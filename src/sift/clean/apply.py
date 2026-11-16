@@ -217,8 +217,9 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
         if done:
             para.doc.dirty = True
             applied.extend(done)
-    for i in [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]:
-        structural.remove(i)
+    strips = [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]
+    structural = [i for i in structural if i.f.op != Op.STRIP_INVISIBLE]  # one pass: list.remove was quadratic
+    for i in strips:
         changed = False
         text = i.para.text
         stray = set(stray_zero_width(text))  # judged on the whole paragraph: 'was\ufeff<em>\u2014</em>' keeps it

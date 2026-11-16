@@ -88,3 +88,21 @@ def test_watermark_only_paragraph_is_removed_and_urls_prose_kept(ri):
     whole = next(i for i in wm if i.para.text == "Read more chapter on NovelFull")
     assert whole.f.op == "remove_block"
     assert not any("https://" in i.para.text or "novelist" in i.para.text for i in wm)
+
+
+def test_priority_overlap_lookup_finds_what_checking_every_span_finds():
+    import random
+
+    from sift.clean.scan import Spans
+
+    rng = random.Random(7)
+    spans = []
+    for _ in range(300):  # short and long spans, empty ones, whole-paragraph removals
+        s = rng.randrange(2000)
+        spans.append((rng.randrange(1, 50), s, s + rng.choice([0, 1, 5, 40, 64, 65, 300, 2000]), "replace"))
+    index = Spans(spans)
+    for _ in range(3000):
+        s = rng.randrange(2100)
+        e = max(s + rng.choice([0, 1, 3, 100]), s + 1)
+        hits = lambda found: {x for x in found if s <= x[2] and x[1] < e}  # noqa: E731 (scan's overlap test)
+        assert hits(index.near(s, e)) == hits(spans)
