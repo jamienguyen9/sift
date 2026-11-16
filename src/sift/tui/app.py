@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 from typing import Optional, Union
 
 from sift.common.config import Config
-from sift.files.library import shown_name
-from sift.session import Cancelled, ReviewResult, Scanned, scan_book
+from sift.common.filenames import shown_name
+from sift.session import Cancelled, ReviewResult, Scanned, ScanOptions, scan_book
 from sift.tui.help import SiftApp
 from sift.tui.progress import Failed, WorkScreen
 from sift.tui.review import IssueTree, ReviewScreen  # noqa: F401 (IssueTree used by tests)
@@ -29,13 +28,13 @@ class FixerApp(SiftApp[Result]):
         *,
         scanned: Optional[Scanned] = None,
         src: Optional[Path] = None,
-        args: Optional[argparse.Namespace] = None,
+        options: Optional[ScanOptions] = None,
     ) -> None:
         super().__init__()
         if scanned is None and book is not None:
             issues = [i for gs in sections.values() for g in gs for i in g.issues]
             scanned = Scanned(book, Config(), issues, sections, markup)
-        self.scanned, self.src, self.args = scanned, src, args
+        self.scanned, self.src, self.options = scanned, src, options or ScanOptions()
         self.review: Optional[ReviewScreen] = None
 
     def on_mount(self) -> None:
@@ -48,7 +47,7 @@ class FixerApp(SiftApp[Result]):
         self.push_screen(WorkScreen(f"Opening {shown_name(self.src)}", self._scan, can_stop=True), self._scanned)
 
     def _scan(self, progress) -> Scanned:
-        return scan_book(self.src, self.args, progress)
+        return scan_book(self.src, self.options, progress)
 
     def _scanned(self, result) -> None:
         if isinstance(result, Failed) and isinstance(result.error, Cancelled):
@@ -66,7 +65,7 @@ class FixerApp(SiftApp[Result]):
     def _review(self, s: Scanned) -> None:
         self.review = ReviewScreen(s)
         for note in s.notes:
-            self.notify(note, severity="warning" if note.startswith("warning") else "information", timeout=8)
+            self.notify(note.text, severity=note.level, timeout=8)
         self.push_screen(self.review, lambda r: self.exit((s, r)))
 
     # The review's state, for tests and callers

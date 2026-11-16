@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Input, Label, Select
+from textual.widgets import Input, Label, Select
 
 from sift.clean.cache import cache_dir, clear_cache
 from sift.common.textutil import normalize_lang
@@ -26,7 +26,7 @@ from sift.tui.theme import (
     themes_file,
     write_example,
 )
-from sift.tui.widgets import Button
+from sift.tui.widgets import Button, Checkbox
 
 # (field, checkbox label) in display order
 CHECKBOXES = [

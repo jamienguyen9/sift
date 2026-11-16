@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -15,38 +13,28 @@ from textual.timer import Timer
 from textual.widgets import DataTable, Footer, Input, Static
 
 from sift.common.errors import EpubError
-from sift.device.kobo import Kobo, eject, find_kobo, send
+from sift.common.filenames import fmt_of, shown_name, with_format
+from sift.device.kobo import Kobo, find_kobo
 from sift.epub.book import EpubBook
-from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
-from sift.epub.split import Contents, SplitError, read_contents, volume_names, write_volumes
-from sift.epub.writer import write_epub
-from sift.files.library import (
-    OLD_DIR,
-    SORTS,
-    BookFile,
-    fmt_of,
-    list_books,
-    matches,
-    replace_with_many,
-    shown_name,
-    side_file,
-    sort_books,
-    with_format,
-    write_in_place,
-)
+from sift.epub.metadata import BookMeta, read_metadata
+from sift.epub.split import Contents, read_contents
+from sift.files.library import OLD_DIR, SORTS, BookFile, file_stamp, list_books, matches, sort_books
 from sift.files.locks import HEARTBEAT, heartbeat, others, register, unregister
 from sift.files.rename import RenameError, rename_book
 from sift.files.settings import Defaults, get_setting, load_defaults, save_defaults, set_library, set_setting
 from sift.session import (
     BatchRequest,
     Cancelled,
+    Report,
     ReviewResult,
     Scanned,
-    default_options,
-    file_stamp,
+    ScanOptions,
     run_batch,
+    save_metadata_in_library,
     save_review,
     scan_book,
+    send_books,
+    split_in_library,
     write_in_library,
 )
 from sift.tui.batch import BatchScreen, ReportScreen
@@ -85,6 +73,12 @@ class BookTable(DataTable):
 
     BINDINGS = [Binding("enter", "select_cursor", "Clean", tooltip="review and clean the highlighted book")]
 
+    def check_action(self, action: str, parameters: tuple) -> Optional[bool]:
+        """Enter only cleans while the list is showing: under a dialog the footer must not offer it."""
+        if action == "select_cursor" and self.app.screen is not self.screen:
+            return False
+        return super().check_action(action, parameters)
+
 
 class SearchBox(Input):
     """Filter box under the list. Esc clears it, Enter goes back to the list."""
@@ -119,12 +113,12 @@ class LibraryApp(SiftApp[None]):
         Binding("a", "mark_all", "Mark all", show=False, tooltip="mark every book shown (again: clear)"),
         Binding("b", "batch", "Clean marked", tooltip="clean the marked books with the default fixes, no review"),
         Binding("m", "edit_metadata", "Metadata", tooltip="title, authors, series, cover..."),
-        Binding("v", "split", "Split", tooltip="split a huge book into volumes by chapter ranges"),
+        Binding("v", "split", "Split", show=False, tooltip="split a huge book into volumes by chapter ranges"),
         Binding("k", "send_kobo", "Kobo", tooltip="copy the marked (or highlighted) books to your Kobo"),
         Binding("n", "rename", "Rename", show=False, tooltip="rename files from their metadata"),
         Binding("f", "fonts", "Fonts", show=False, tooltip="install fonts on your Kobo"),
         Binding("u", "rules", "Rules", show=False, tooltip="your own find-and-replace fixes"),
-        Binding("slash", "search", "Search", key_display="/", tooltip="title, author, series or file name"),
+        Binding("slash", "search", "Search", key_display="/", show=False, tooltip="title, author, series or file name"),
         Binding("o", "sort", "Sort", show=False, tooltip="title, author, series, newest or file name"),
         Binding("s", "settings", "Settings", tooltip="your defaults, theme and saved scans"),
         Binding("c", "change_folder", "Folder", show=False, tooltip="choose another books folder"),
@@ -135,10 +129,10 @@ class LibraryApp(SiftApp[None]):
     HELP_TITLE = "Library: keys"
     HELP = GUIDE
 
-    def __init__(self, folder: Optional[Path], message: str = "", args: Optional[argparse.Namespace] = None) -> None:
+    def __init__(self, folder: Optional[Path], message: str = "", options: Optional[ScanOptions] = None) -> None:
         super().__init__()
         self.folder, self.message = folder, message
-        self.args = args or default_options()  # scan options from the command line
+        self.options = options or ScanOptions()  # scan options from the command line
         self.marked: set[Path] = set()
         self.defaults = load_defaults()
         self.books: list[BookFile] = []
@@ -278,7 +272,9 @@ class LibraryApp(SiftApp[None]):
             if self.folder is None:
                 self.exit(None)  # no folder at all: nothing to show
             return
-        self.folder = set_library(folder)
+        self.folder, problem = set_library(folder)
+        if problem:
+            self.notify(f"{problem}. Sift will ask for the folder again next time.", severity="warning", timeout=12)
         self.refresh_list()
         self.note_presence()
         self.query_one(BookTable).focus()
@@ -349,7 +345,9 @@ class LibraryApp(SiftApp[None]):
         if req is None:
             return
         job = WorkScreen(
-            f"Cleaning {len(req.paths)} book(s)", lambda progress: run_batch(req, self.args, progress), can_stop=True
+            f"Cleaning {len(req.paths)} book(s)",
+            lambda progress: run_batch(req, self.options, progress, self.defaults),
+            can_stop=True,
         )
         self.push_screen(job, self._batch_done)
 
@@ -373,7 +371,9 @@ class LibraryApp(SiftApp[None]):
             return
         pattern, auto = result
         self.defaults.rename_pattern, self.defaults.rename_after_clean = pattern, auto
-        save_defaults(self.defaults)
+        problem = save_defaults(self.defaults)
+        if problem:
+            self.notify(problem, severity="warning", timeout=12)
         done, failed = 0, []
         for p in paths:
             try:
@@ -416,7 +416,9 @@ class LibraryApp(SiftApp[None]):
             return
         path = Path(event.row_key.value)
         job = WorkScreen(
-            f"Opening {shown_name(path)}", lambda progress: scan_book(path, self.args, progress), can_stop=True
+            f"Opening {shown_name(path)}",
+            lambda progress: scan_book(path, self.options, progress, self.defaults),
+            can_stop=True,
         )
         self.push_screen(job, lambda result: self._scanned(path, result))
 
@@ -429,27 +431,29 @@ class LibraryApp(SiftApp[None]):
             return
         s: Scanned = result
         for note in s.notes:
-            self.notify(note, severity="warning" if note.startswith("warning") else "information", timeout=8)
+            self.notify(note.text, severity=note.level, timeout=8)
         if not s.issues and not s.markup:
             self.notify(f"{shown_name(path)}: nothing to fix.")
             return
         self.push_screen(ReviewScreen(s), lambda r: self._reviewed(path, s, r))
 
     def _reviewed(self, path: Path, s: Scanned, r: ReviewResult) -> None:
-        for note in save_review(s, r, self.args):
-            self.notify(note)
+        for note in save_review(s, r, self.options):
+            self.notify(note.text, severity=note.level)
         if r.choice is None:
             self.notify(f"{shown_name(path)}: no changes made.")
             return
-        job = WorkScreen(f"Saving {shown_name(path)}", lambda progress: write_in_library(path, s, r.choice))
-        self.push_screen(job, lambda result: self._written(path, result))
+        job = WorkScreen(
+            f"Saving {shown_name(path)}", lambda progress: write_in_library(path, s, r.choice, self.defaults)
+        )
+        self.push_screen(job, lambda result: self._saved(f"Error cleaning {shown_name(path)}", result))
 
-    def _written(self, path: Path, result) -> None:
+    def _saved(self, failed: str, result: Report | Failed) -> None:
+        """A save job finished: say what happened and show the folder as it is now."""
         if isinstance(result, Failed):
-            self.notify(f"Error cleaning {shown_name(path)}: {result.error!r}", severity="error", timeout=12)
+            self.notify(f"{failed}: {result.error!r}", severity="error", timeout=12)
         else:
-            error = result.startswith(("Error", "Not saved"))
-            self.notify(result, severity="error" if error else "information", timeout=12)
+            self.notify(result.text, severity=result.level, timeout=12)
         self.refresh_list()
 
     # Search and sort
@@ -478,9 +482,9 @@ class LibraryApp(SiftApp[None]):
     def action_sort(self) -> None:
         """o: next sort order (remembered)."""
         self.sort = SORTS[(SORTS.index(self.sort) + 1) % len(SORTS)]
-        set_setting("library_sort", self.sort)
+        problem = set_setting("library_sort", self.sort)
         self.show_books()
-        self.notify(f"Sorted by {self.sort}.")
+        self.notify(f"Sorted by {self.sort}." + (f" Not remembered: {problem}" if problem else ""))
 
     # Metadata
 
@@ -501,28 +505,13 @@ class LibraryApp(SiftApp[None]):
         )
 
     def _save_metadata(self, path: Path, book: EpubBook, meta: Optional[BookMeta], stamp: tuple[int, int]) -> None:
-        """Write the edited book in place; the previous version goes to old/."""
+        """Write the edited book in place (in the background: big books take a moment)."""
         if meta is None:
             return
-        if file_stamp(path) != stamp:
-            self.notify(f"Not saved: {shown_name(path)} changed on disk meanwhile. Edit it again.", severity="error")
-            return
-        try:
-            changes = apply_metadata(book, meta)
-            if not changes:
-                self.notify("No metadata changed.")
-                return
-            final, archived, _, _ = write_in_place(path, fmt_of(path), lambda out: write_epub(book, out), expect=stamp)
-        except (MetadataError, EpubError, OSError) as e:
-            self.notify(f"Not saved: {e}", severity="error")
-            return
-        log = side_file(archived, ".changes.json")
-        try:
-            log.write_text(json.dumps({"metadata": changes}, ensure_ascii=False, indent=1), "utf-8")
-        except OSError:
-            pass  # the book is saved; only the change log is missing
-        self.notify(f"Saved {with_format(final)} ({len(changes)} change(s)). Previous version in {OLD_DIR}/.")
-        self.refresh_list()
+        job = WorkScreen(
+            f"Saving {shown_name(path)}", lambda progress: save_metadata_in_library(path, book, meta, stamp)
+        )
+        self.push_screen(job, lambda result: self._saved(f"Not saved: {shown_name(path)}", result))
 
     # Split into volumes
 
@@ -560,18 +549,11 @@ class LibraryApp(SiftApp[None]):
         self, path: Path, book: EpubBook, contents: Contents, plan: SplitPlan, stamp: tuple[int, int]
     ) -> None:
         """Runs in a background thread so the screen stays responsive."""
-        names = volume_names(path, len(plan.volumes))
         try:
-            finals, archived, _ = replace_with_many(
-                path, names, lambda outs: write_volumes(book, contents, plan.volumes, plan.pattern, outs), expect=stamp
-            )
-            message = f"Made {len(finals)} volumes from {shown_name(path)}. Original moved to {OLD_DIR}/."
-            severity = "information"
-        except (SplitError, MetadataError, EpubError, OSError) as e:
-            message, severity = f"Split failed, nothing was changed: {e}", "error"
+            report = split_in_library(path, book, contents, plan.volumes, plan.pattern, stamp)
         except Exception as e:  # a bug must not leave the library stuck on "still working"
-            message, severity = f"Split failed, nothing was changed: {e!r}", "error"
-        self.call_from_thread(self._job_done, message, severity)
+            report = Report(f"Split failed, nothing was changed: {e!r}", "error")
+        self.call_from_thread(self._job_done, report)
 
     # Send to Kobo
 
@@ -599,31 +581,15 @@ class LibraryApp(SiftApp[None]):
 
     def _send_job(self, paths: list[Path], kobo: Kobo, choice: SendChoice) -> None:
         """Runs in a background thread (converting a big book to KEPUB takes a while)."""
-        sent, notes, problems = [], [], []
-        for path in paths:
-            try:
-                dest, replaced, kept = send(path, kobo, choice.as_kepub)
-                sent.append(with_format(dest) + (" (replaced)" if replaced else ""))
-                if kept:
-                    notes.append(f"{with_format(kept)} stays on it too: you have started reading that copy.")
-            except (EpubError, OSError) as e:
-                problems.append(f"{shown_name(path)}: {e}")
-            except Exception as e:  # one odd book must not stop the others or the app
-                problems.append(f"{shown_name(path)}: {e!r}")
-        message = f"Copied to {kobo.name}: {', '.join(sent)}." if sent else f"Nothing copied to {kobo.name}."
-        message += "".join(f" {n}" for n in notes)
-        if problems:
-            message += " Failed: " + "; ".join(problems)
-        severity = "warning" if problems else "information"
-        if choice.eject:
-            ok, note = eject(kobo)
-            message += " " + note
-            severity = severity if ok else "warning"
-        self.call_from_thread(self._job_done, message, severity)
+        try:
+            report = send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults)
+        except Exception as e:  # a bug must not leave the library stuck on "still working"
+            report = Report(f"Copying to {kobo.name} stopped: {e!r}", "error")
+        self.call_from_thread(self._job_done, report)
 
-    def _job_done(self, message: str, severity: str) -> None:
+    def _job_done(self, report: Report) -> None:
         self.busy = False
-        self.notify(message, severity=severity, timeout=10)
+        self.notify(report.text, severity=report.level, timeout=10)
         self.refresh_list()
 
     # Folder and quit

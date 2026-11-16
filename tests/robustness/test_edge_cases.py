@@ -10,7 +10,7 @@ from sift.epub.book import EpubBook
 from sift.epub.metadata import apply_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
 from sift.files import library
-from sift.session import BatchRequest, default_options, run_batch
+from sift.session import BatchRequest, ScanOptions, run_batch
 from sift.tui.library import BookTable, LibraryApp
 from sift.tui.progress import WorkScreen
 from sift.tui.review import ReviewScreen
@@ -123,7 +123,7 @@ def test_a_stopped_batch_leaves_the_rest_untouched(tmp_path):
             raise session.Cancelled
 
     req = BatchRequest(books, "epub", False, False, False)
-    message, lines = run_batch(req, default_options(), progress)
+    message, lines = run_batch(req, ScanOptions(), progress)
     assert "1 cleaned" in message and "2 stopped" in message
     assert lines[-1] == "Stopped: 2 book(s) left untouched."
     assert books[0].read_bytes() != before[0]  # finished before the stop: kept
@@ -136,7 +136,7 @@ def test_batch_with_both_formats_of_one_book(tmp_path):
     epub = make_epub(lib / "Story.epub", ch1=CH1)
     kepub = make_epub(lib / "Story.kepub.epub", ch1=CH1)
     req = BatchRequest([epub, kepub], "kepub", False, False, False)
-    message, lines = run_batch(req, default_options())
+    message, lines = run_batch(req, ScanOptions())
     assert "1 cleaned, 1 unchanged" in message and "make way for an earlier book" in lines[-1]
     assert sorted(p.name for p in (lib / "old").iterdir() if p.suffix == ".epub") == ["Story.epub", "Story.kepub.epub"]
     assert not (lib / "old" / "Story.kepub (2).epub").exists()  # the fresh copy was not cleaned again
@@ -263,7 +263,7 @@ def test_one_odd_book_does_not_stop_a_batch(tmp_path, monkeypatch):
         return real(s, choice, out)
 
     monkeypatch.setattr(session, "apply_and_write", odd)
-    message, lines = run_batch(BatchRequest(books, "epub", False, False, False), default_options())
+    message, lines = run_batch(BatchRequest(books, "epub", False, False, False), ScanOptions())
     assert "2 cleaned, 1 failed" in message and any("unexpected error" in line for line in lines)
 
 
@@ -325,5 +325,5 @@ async def test_metadata_save_refuses_a_book_changed_meanwhile(tmp_path):
 
         os.utime(path, ns=(stamp[1] + 10**9, stamp[1] + 10**9))
         app._save_metadata(path, book, with_changes(read_metadata(book), {"title": "New"}), stamp)
-        await pilot.pause()
+        await settle(pilot)  # saving runs as a background job
         assert any("changed on disk" in m for m in messages(app)) and not (lib / "old").exists()

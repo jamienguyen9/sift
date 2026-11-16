@@ -24,7 +24,7 @@ def fake_review(monkeypatch, fmt, **extra):
     """Replace the one-book app: scan for real, then 'pick' the default fixes and fmt (None = quit)."""
 
     def run(self):
-        s = session.scan_book(self.src, self.args)
+        s = session.scan_book(self.src, self.options)
         for key, value in extra.items():
             setattr(s, key, value)
         if fmt is None:
@@ -64,7 +64,7 @@ def test_single_file_mode_still_writes_fixed_copy(tmp_path, monkeypatch):
 
 async def test_single_file_app_scans_then_reviews(tmp_path):
     book = make_epub(tmp_path / "Story.epub", ch1=CH1)
-    app = FixerApp(src=book, args=session.default_options())
+    app = FixerApp(src=book, options=session.ScanOptions())
     async with app.run_test(size=(120, 36)) as pilot:
         await settle(pilot)
         assert isinstance(app.screen, ReviewScreen)
@@ -114,7 +114,7 @@ def test_review_metadata_is_saved_with_fixes(tmp_path, monkeypatch):
     src = make_epub(tmp_path / "Story.epub", ch1=CH1)
 
     def review(self):
-        s = session.scan_book(self.src, self.args)
+        s = session.scan_book(self.src, self.options)
         meta = with_changes(read_metadata(s.book), {"title": "Renamed"})
         return (s, ReviewResult((set(), "epub", False), set(), meta_edit=meta))  # only metadata
 
@@ -152,7 +152,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(session, "eject", lambda k: (True, "KOBOeReader ejected. You can unplug it."))
 
     def review(self):
-        s = session.scan_book(self.src, self.args)
+        s = session.scan_book(self.src, self.options)
         return (s, ReviewResult((set(), "epub", False), set(), send_kobo=True))
 
     monkeypatch.setattr(FixerApp, "run", review)
@@ -164,7 +164,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
     assert "to KOBOeReader" in capsys.readouterr().out
     (root / ".kobo").rmdir()  # unplugged: the book is still written, with a note
     assert cli.main([str(src), "--no-spelling"]) == 0
-    assert "No Kobo found" in capsys.readouterr().out
+    assert "No Kobo found" in capsys.readouterr().err  # nothing was copied: an error
 
 
 # Unattended cleaning, batches and renaming
@@ -196,8 +196,9 @@ def test_output_options_and_formats(tmp_path, capsys):
 
 
 def test_long_names_stay_under_the_file_system_limit(tmp_path):
+    from sift.common.filenames import fit
     from sift.epub.split import volume_names
-    from sift.files.library import final_name, fit
+    from sift.files.library import final_name
 
     stem = "斗破苍穹" * 30  # 360 bytes
     for name in (

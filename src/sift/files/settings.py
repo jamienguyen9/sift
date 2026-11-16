@@ -51,20 +51,20 @@ def get_library() -> Optional[Path]:
     return None
 
 
-def set_library(folder: Path) -> Path:
-    """Remember folder as the library. Returns the absolute path saved."""
+def set_library(folder: Path) -> tuple[Path, Optional[str]]:
+    """Remember folder as the library. Returns (the absolute path, a message if it couldn't be saved)."""
     folder = folder.expanduser().resolve()
     data = load_settings()
     data["library"] = str(folder)
-    save_settings(data)
-    return folder
+    return folder, save_settings(data)
 
 
-def forget_library() -> None:
-    """Clear the saved library folder."""
+def forget_library() -> Optional[str]:
+    """Clear the saved library folder. Returns a message if that couldn't be saved."""
     data = load_settings()
     if data.pop("library", None) is not None:
-        save_settings(data)
+        return save_settings(data)
+    return None
 
 
 def get_setting(key: str, default: str = "") -> str:
@@ -73,11 +73,11 @@ def get_setting(key: str, default: str = "") -> str:
     return value if isinstance(value, str) else default
 
 
-def set_setting(key: str, value: str) -> None:
-    """Save a text setting."""
+def set_setting(key: str, value: str) -> Optional[str]:
+    """Save a text setting. Returns a message if it couldn't be saved."""
     data = load_settings()
     data[key] = value
-    save_settings(data)
+    return save_settings(data)
 
 
 @dataclass

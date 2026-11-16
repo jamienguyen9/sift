@@ -11,7 +11,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, DataTable, Footer, Label, Static
+from textual.widgets import DataTable, Footer, Label, Static
 
 from sift.device.fonts import (
     SLOTS,
@@ -28,6 +28,7 @@ from sift.device.kobo import Kobo, eject, find_kobo
 from sift.files.settings import Defaults, save_defaults
 from sift.tui.paths import PathScreen
 from sift.tui.screens import ConfirmScreen
+from sift.tui.widgets import Checkbox
 
 STYLE_LETTERS = {"Regular": "R", "Italic": "I", "Bold": "B", "BoldItalic": "BI"}
 

@@ -60,10 +60,10 @@ def test_a_failed_copy_is_an_error_and_the_kobo_is_still_ejected(tmp_path, monke
     monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
     real = session.send
 
-    def flaky(path, kobo, as_kepub=True):
+    def flaky(path, kobo, as_kepub=True, **where):
         if path.name.startswith("b"):
             raise OSError("no space left")
-        return real(path, kobo, as_kepub)
+        return real(path, kobo, as_kepub, **where)
 
     monkeypatch.setattr(session, "send", flaky)
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)

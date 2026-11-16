@@ -10,13 +10,13 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Label, Static
+from textual.widgets import Label, Static
 
-from sift.files.library import with_format
+from sift.common.filenames import with_format
 from sift.files.settings import Defaults
 from sift.session import BatchRequest
 from sift.tui.screens import DIALOG_CSS, kobo_label
-from sift.tui.widgets import Button
+from sift.tui.widgets import Button, Checkbox
 
 
 class BatchScreen(ModalScreen[Optional[BatchRequest]]):

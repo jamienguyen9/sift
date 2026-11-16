@@ -6,7 +6,7 @@ import re
 from collections import Counter, defaultdict
 
 from sift.checkers.base import INJECT, Checker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.textutil import squash
 from sift.epub.xmlutil import local, removable
 
@@ -93,7 +93,7 @@ class SiteBoilerplate(Checker):
 
     def _whole(self, para, key, msg, default=True):
         """Finding that removes the whole paragraph."""
-        op = "remove_block" if removable(para.block) else "note"
+        op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
         return Finding(0, len(para.text), None, key, msg, op=op, default=default)
 
     def check(self, para):
@@ -171,4 +171,4 @@ class AdPage(Checker):
             return
         if next(p for p in para.doc.paragraphs if not p.meta) is para:
             msg = f"{para.doc.label} only advertises an app or site; removing it also removes it from the contents"
-            yield Finding(0, len(para.text), None, "advertises an app or site, nothing else", msg, op="remove_doc")
+            yield Finding(0, len(para.text), None, "advertises an app or site, nothing else", msg, op=Op.REMOVE_DOC)

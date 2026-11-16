@@ -11,13 +11,13 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Label
+from textual.widgets import Label
 
+from sift.common.filenames import fmt_of, shown_name
 from sift.device.kobo import Kobo, has_copy
-from sift.files.library import fmt_of, shown_name
 from sift.files.settings import Defaults
 from sift.tui.screens import DIALOG_CSS
-from sift.tui.widgets import Button
+from sift.tui.widgets import Button, Checkbox
 
 
 @dataclass

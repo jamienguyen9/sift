@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from sift.files.library import book_stem, final_name, list_books, swap_in, temp_output, unique_path
+from sift.common.filenames import book_stem, unique_path
+from sift.files.library import final_name, list_books, swap_in, temp_output
 from sift.files.settings import forget_library, get_library, set_library, settings_file
 
 
@@ -20,9 +21,9 @@ def test_settings_remember_and_forget(tmp_path):
     assert get_library() is None
     lib = tmp_path / "Books"
     lib.mkdir()
-    assert set_library(lib) == lib.resolve()
+    assert set_library(lib) == (lib.resolve(), None)  # (saved folder, no problem)
     assert get_library() == lib.resolve()
-    forget_library()
+    assert forget_library() is None
     assert get_library() is None
 
 

@@ -75,7 +75,7 @@ def test_native_kepub(scanned, tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda _: None)
     out = output_path(tmp_path / "book.epub", None, "kepub")
     assert out.name == "book.fixed.kepub.epub"
-    assert make_kepub(book, out) == "built-in converter"
+    assert make_kepub(book, out).tool == "built-in converter"
     with zipfile.ZipFile(out) as zf:
         root = etree.fromstring(zf.read("OEBPS/Text/ch1.xhtml"))
     ns = {"x": "http://www.w3.org/1999/xhtml"}
@@ -125,7 +125,7 @@ def test_kepubify_output_gets_normal_permissions(tmp_path, monkeypatch):
     book = EpubBook(make_epub(tmp_path / "b.epub"))
     book.load("en")
     out = tmp_path / "b.kepub.epub"
-    assert make_kepub(book, out) == "kepubify"
+    assert make_kepub(book, out).tool == "kepubify"
     plain = tmp_path / "plain"
     plain.write_bytes(b"")
     assert out.stat().st_mode & 0o777 == plain.stat().st_mode & 0o777

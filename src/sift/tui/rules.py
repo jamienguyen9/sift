@@ -15,9 +15,9 @@ from textual.widgets import Footer, Input, Static, TextArea
 
 from sift.clean.rules import EXAMPLE, Rule, book_paragraphs, parse_rules, report, rules_file, try_rules
 from sift.common.errors import EpubError
+from sift.common.filenames import scratch, shown_name
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata
-from sift.files.library import scratch, shown_name
 from sift.tui.paths import home_short
 from sift.tui.theme import style
 

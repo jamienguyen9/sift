@@ -72,7 +72,7 @@ async def test_library_bad_book_is_left_alone(tmp_path):
 
 def test_dir_option_opens_library(tmp_path, monkeypatch):
     opened = []
-    monkeypatch.setattr(LibraryApp, "run", lambda self: opened.append((self.folder, self.args.no_spelling)))
+    monkeypatch.setattr(LibraryApp, "run", lambda self: opened.append((self.folder, self.options.no_spelling)))
     assert cli.main(["--dir", str(tmp_path), "--no-spelling"]) == 0
     assert opened == [(tmp_path.resolve(), True)] and get_library() == tmp_path.resolve()
 
@@ -92,7 +92,7 @@ def test_batch_from_library(tmp_path):
     save_defaults(Defaults(rename_pattern="{title}[ by {author}]"))
     req = BatchRequest([good, bad], "epub", True, False, True)
     seen = []
-    message, lines = session.run_batch(req, session.default_options(), lambda *p: seen.append(p))
+    message, lines = session.run_batch(req, session.ScanOptions(), lambda *p: seen.append(p))
     assert message == "Batch done: 1 cleaned, 1 failed."
     assert lines[0].startswith("OK      Story \u00b7 EPUB") and lines[1].endswith("renamed to T")  # no author: left out
     assert lines[2].startswith("FAILED  Broken:")
@@ -107,7 +107,7 @@ def test_batch_reports_the_older_copy_it_moved(tmp_path):
     story = make_epub(lib / "Story.epub", ch1=CH1)
     (lib / "Story.kepub.epub").write_bytes(b"older kepub")
     req = BatchRequest([story], "kepub", False, False, False)
-    _, lines = session.run_batch(req, session.default_options())
+    _, lines = session.run_batch(req, session.ScanOptions())
     assert any("the older Story \u00b7 KEPUB was moved to old/" in line for line in lines), lines
     assert (lib / "old" / "Story.kepub.epub").read_bytes() == b"older kepub"
 

@@ -8,16 +8,16 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from lxml import etree
 
 from sift.common.constants import BLOCK, SKIP
+from sift.common.filenames import scratch
 from sift.epub.book import EpubBook
 from sift.epub.metadata import point_at_cover_image
 from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
-from sift.files.library import scratch
 
 COVER_NAME = re.compile(r"(?:^|[^a-z])(?:cover|title)(?:page)?(?:[^a-z]|$)")
 SENT = re.compile(r"[^.!?…]*(?:[.!?…]+['\"”’)\]]*\s*|$)")
@@ -100,7 +100,17 @@ def starts_with_cover(book: EpubBook) -> bool:
     return COVER_NAME.search(name) is not None  # whole words: 'Discovery.xhtml' is a chapter
 
 
-def make_kepub(book: EpubBook, out: Path) -> str:
+class Converted(NamedTuple):
+    """Which converter made a KEPUB, and why kepubify wasn't used if it failed."""
+
+    tool: str  # "kepubify" or "built-in converter"
+    problem: str = ""  # kepubify is installed but failed (empty: all went to plan)
+
+    def __str__(self) -> str:
+        return f"{self.tool} ({self.problem})" if self.problem else self.tool
+
+
+def make_kepub(book: EpubBook, out: Path) -> Converted:
     """Write a KEPUB to out. Returns which converter was used (and why kepubify wasn't)."""
     book.use_xhtml()  # Kobo's KEPUB engine reads XHTML only
     point_at_cover_image(book)
@@ -124,7 +134,7 @@ def make_kepub(book: EpubBook, out: Path) -> str:
                         part.replace(out)
                     finally:
                         part.unlink(missing_ok=True)
-                    return "kepubify"
+                    return Converted("kepubify")
                 why = f"kepubify failed: {(r.stderr or r.stdout).strip()[:200]}"
             except (OSError, subprocess.TimeoutExpired) as e:
                 why = f"kepubify could not run: {e}"
@@ -133,4 +143,4 @@ def make_kepub(book: EpubBook, out: Path) -> str:
             kepubify_tree(d.tree)
             d.dirty = True
     write_epub(book, out)
-    return f"built-in converter ({why})" if why else "built-in converter"
+    return Converted("built-in converter", why)

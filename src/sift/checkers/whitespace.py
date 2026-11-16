@@ -6,7 +6,7 @@ import re
 from typing import Optional
 
 from sift.checkers.base import WS, Checker, RegexChecker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.constants import OBJECTS, SPECIAL_CLASS, V_BREAK
 from sift.common.textutil import ZERO_WIDTH_RX, span_back
 from sift.epub.book import Paragraph
@@ -170,7 +170,7 @@ class EmptyParagraph(Checker):
                 None,
                 "empty paragraph that is a link target (kept)",
                 "Has an id that a link or the TOC may point to; not removable.",
-                op="note",
+                op=Op.NOTE,
             )
             return
         cls = para.block.get("class") or ""
@@ -181,5 +181,10 @@ class EmptyParagraph(Checker):
         else:
             kind = "empty <p>"
         yield Finding(
-            0, len(para.text), None, kind, "Remove empty paragraph (may be a deliberate blank line!)", op="remove_block"
+            0,
+            len(para.text),
+            None,
+            kind,
+            "Remove empty paragraph (may be a deliberate blank line!)",
+            op=Op.REMOVE_BLOCK,
         )

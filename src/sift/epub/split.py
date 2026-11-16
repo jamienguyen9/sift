@@ -13,6 +13,7 @@ from typing import Optional
 from lxml import etree
 
 from sift.common.constants import CONTENT_TYPES
+from sift.common.filenames import book_stem, fit
 from sift.common.textutil import DASHES, squash
 from sift.epub.book import EpubBook, parse_xml
 from sift.epub.metadata import DC, OPF, apply_metadata, read_metadata, with_changes
@@ -20,7 +21,6 @@ from sift.epub.obfuscation import font_keys, rekey_fonts
 from sift.epub.prune import EPUB_TYPE, remove_documents, resolve, set_ncx_uid
 from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
-from sift.files.library import book_stem, fit
 
 # "Chapter 12", "Ch. 12", "Episode 12", or a leading number: "12: Title", "12"
 CHAPTER_RX = re.compile(r"(?i)\b(?:chapter|chap|ch|episode|ep)\.?\s*(\d+)")

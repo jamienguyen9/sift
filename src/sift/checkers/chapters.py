@@ -9,7 +9,7 @@ import re
 from typing import Optional
 
 from sift.checkers.base import TITLES, Checker, register
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.textutil import DASHES, EM_DASH, EN_DASH, span_back, squash
 from sift.epub.book import Paragraph
 from sift.epub.metadata import clean_title, is_placeholder_author
@@ -106,7 +106,7 @@ class PlaceholderAuthor(Checker):
     def check(self, para):
         if para.role == "author" and is_placeholder_author(para.text):
             text = para.text.strip()
-            yield Finding(0, len(para.text), None, text, f"author “{text}” is not a real name", op="remove_meta")
+            yield Finding(0, len(para.text), None, text, f"author “{text}” is not a real name", op=Op.REMOVE_META)
 
 
 @register
@@ -149,7 +149,7 @@ class RepeatedHeading(Checker):
             return
         key = heading_key(para.text)
         if key == heading_key(first.text) and (key[0] is not None or key[1]):
-            op = "remove_block" if removable(para.block) else "note"
+            op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
             msg = f"{para.doc.label}: “{squash(para.text)}” repeats the title “{squash(first.text)}”"
             yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op)
 
@@ -238,7 +238,7 @@ class DuplicateChapter(Checker):
         original = self.copies.get(para.doc.href)
         if original and _first_body(para):
             msg = f"{para.doc.label} has the same text as {original}; removing it also removes it from the contents"
-            yield Finding(0, len(para.text), None, "duplicate chapter", msg, op="remove_doc")
+            yield Finding(0, len(para.text), None, "duplicate chapter", msg, op=Op.REMOVE_DOC)
 
 
 @register
@@ -262,4 +262,4 @@ class MissingChapters(Checker):
     def check(self, para):
         gap = self.gaps.get(para.doc.href)
         if gap and _first_body(para):
-            yield Finding(0, 0, None, "gap in chapter numbers", gap + ". Check the source or re-download.", op="note")
+            yield Finding(0, 0, None, "gap in chapter numbers", gap + ". Check the source or re-download.", op=Op.NOTE)

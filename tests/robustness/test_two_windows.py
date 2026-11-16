@@ -147,9 +147,9 @@ def test_cleaning_from_two_processes_at_once(tmp_path):
         make_epub(lib / name, ch1=CH1)
     code = f"""
         from pathlib import Path
-        from sift.session import BatchRequest, default_options, run_batch
+        from sift.session import BatchRequest, ScanOptions, run_batch
         lib = Path({str(lib)!r})
-        print(run_batch(BatchRequest([lib / n for n in NAMES], "epub", False, False, False), default_options())[0])
+        print(run_batch(BatchRequest([lib / n for n in NAMES], "epub", False, False, False), ScanOptions())[0])
     """
     procs = [other_process(code.replace("NAMES", repr(n))) for n in (["A.epub", "B.epub"], ["C.epub", "D.epub"])]
     outs = [p.communicate(timeout=120)[0] for p in procs]

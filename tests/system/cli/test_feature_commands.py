@@ -61,8 +61,8 @@ def test_cli_rules(tmp_path, capsys):
     assert "TL notes: 2 match(es)" in out.out and "[removed: Please support the translator on our site!]" in out.out
     assert "Not this book: not for this book" in out.out and "not a valid regular expression" in out.err
     assert cli.main([str(src), "--report-only", "--no-spelling", "--rules", str(rules_path)]) == 0
-    report = capsys.readouterr().out
-    assert "== Your rules ==" in report and "rule 5" in report  # the broken rule is a warning, not a crash
+    out = capsys.readouterr()
+    assert "== Your rules ==" in out.out and "rule 5" in out.err  # the broken rule is a warning, not a crash
     assert cli.main([str(src), "--report-only", "--no-spelling", "--rules", str(rules_path), "--no-rules"]) == 0
     assert "== Your rules ==" not in capsys.readouterr().out
     assert cli.main([str(src), "--test-rules"]) == 0  # no rules file yet

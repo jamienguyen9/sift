@@ -9,8 +9,9 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+from sift.common.filenames import book_stem, fit, same_file, unique_path
 from sift.epub.metadata import AUTHOR_SEP, BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import OLD_DIR, book_stem, fit, same_file, unique_path
+from sift.files.library import OLD_DIR
 from sift.files.locks import folder_lock
 
 FIELDS = ("title", "author", "authors", "series", "index", "year")

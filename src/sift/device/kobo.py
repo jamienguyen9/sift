@@ -19,13 +19,13 @@ from urllib.parse import quote
 
 from lxml import etree
 
+from sift.common.filenames import book_stem, fmt_of, readable, scratch, unique_path
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import book_stem, fmt_of, fold, readable, scratch, unique_path
+from sift.files.library import fold
 from sift.files.locks import folder_lock
 from sift.files.rename import RenameError, format_stem, safe_name
-from sift.files.settings import load_defaults
 
 KOBO_ENV = "SIFT_KOBO"  # set to a folder to treat it as a Kobo (testing, unusual setups)
 REMOVABLE_FS = {"vfat", "exfat", "msdos", "fuseblk", "fuse.exfat"}
@@ -200,23 +200,24 @@ def clean_folder(text: str) -> str:
     return "/".join(p for p in parts if p)
 
 
-def _new_path(kobo: Kobo, src: Path, name: str) -> Path:
-    """Where a book new to the Kobo goes: your folder, named by your rename pattern if you have one.
+def _new_path(kobo: Kobo, src: Path, name: str, folder: str, pattern: str) -> Path:
+    """Where a book new to the Kobo goes: folder ('' = the top), named by pattern if one is given.
     Never a file already there: that is another book (or deeper than existing_copy looks)."""
-    folder = kobo.root.joinpath(*filter(None, clean_folder(load_defaults().kobo_folder).split("/")))
-    pattern, meta = load_defaults().rename_pattern, peek_metadata(src)
+    where = kobo.root.joinpath(*filter(None, clean_folder(folder).split("/")))
+    meta = peek_metadata(src)
     try:
         stem = safe_name(format_stem(pattern, meta)) if pattern and meta else ""
     except RenameError:
         stem = ""
-    return unique_path(folder / (stem + name[len(book_stem(name)) :]) if stem else folder / name)
+    return unique_path(where / (stem + name[len(book_stem(name)) :]) if stem else where / name)
 
 
-def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Optional[Path]]:
+def send(
+    src: Path, kobo: Kobo, as_kepub: bool = True, folder: str = "", pattern: str = ""
+) -> tuple[Path, bool, Optional[Path]]:
     """Copy src to the Kobo (as KEPUB if asked). Returns (path on Kobo, replaced, older copy kept).
-    The same file name is replaced in place (keeping your reading position) unless its metadata
-    shows another book. A copy under another name goes too, unless you have started it.
-    A source on the Kobo is never touched."""
+    The same file name is replaced in place (keeping your reading position) unless its metadata shows
+    another book; a copy under another name goes too, unless started. New books go in folder, named by pattern."""
     name = device_name(src, as_kepub)
     kepub = name.endswith(".kepub.epub")
     stored = on_device(kobo, src)
@@ -248,7 +249,9 @@ def send(src: Path, kobo: Kobo, as_kepub: bool = True) -> tuple[Path, bool, Opti
                 if _book_key(peek_metadata(dest)) != _book_key(peek_metadata(other)):
                     dest = unique_path(dest)  # 'Story.kepub.epub' can be a different book
             else:
-                dest = old or (unique_path(src.with_name(name)) if stored else _new_path(kobo, src, name))
+                dest = old or (
+                    unique_path(src.with_name(name)) if stored else _new_path(kobo, src, name, folder, pattern)
+                )
             dest.parent.mkdir(parents=True, exist_ok=True)
             part = scratch(dest.parent, ".part")
             try:

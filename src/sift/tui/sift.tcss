@@ -13,6 +13,9 @@
   &:focus { scrollbar-color: $primary 50%; }
 }
 
+/* One row: a scrollbar there would hide every key, so a footer too wide is cut off instead */
+Footer { scrollbar-size: 0 0; }
+
 Screen { background: $background; }
 ModalScreen { background: black 30%; }
 
@@ -28,7 +31,7 @@ AppHeader {
 /* A titled box; its border brightens when something inside has focus */
 .section {
   border: round $accent 40%;
-  border-title-color: $text-accent 50%;
+  border-title-color: $text-muted;  /* readable (4.5:1) unfocused; focus makes it bold foreground */
   border-title-align: right;
   border-subtitle-color: $text-muted;
   border-subtitle-align: left;

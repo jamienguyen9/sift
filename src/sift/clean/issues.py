@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
 from sift.common.constants import V_BREAK
@@ -11,6 +12,19 @@ from sift.epub.book import EpubBook, Paragraph
 
 if TYPE_CHECKING:
     from sift.checkers.base import Checker
+
+
+class Op(StrEnum):
+    """What applying a Finding does. A StrEnum, so saved scans and "replace" == Op.REPLACE still work."""
+
+    REPLACE = "replace"  # change text[start:end] to the replacement (None: report only)
+    MERGE_NEXT = "merge_next"  # join the paragraph with the next one
+    REMOVE_BLOCK = "remove_block"  # delete the paragraph's block (only if xmlutil.removable allows it)
+    STRIP_INVISIBLE = "strip_invisible"  # drop stray zero-width characters from the paragraph
+    REMOVE_META = "remove_meta"  # delete a metadata element (package title, author...)
+    REMOVE_DOC = "remove_doc"  # remove a whole chapter file (needs the book)
+    CONVERT_QUOTES = "convert_quotes"  # book-wide: curl every straight quote (needs the book)
+    NOTE = "note"  # information only, never applied
 
 
 class Finding(NamedTuple):
@@ -21,12 +35,13 @@ class Finding(NamedTuple):
     replacement: Optional[str]  # None => report only (for op 'replace')
     group: str
     message: str = ""
-    op: str = "replace"  # replace | merge_next | remove_block | strip_invisible | remove_meta | remove_doc |
-    # convert_quotes (book-wide) | note
+    op: str = Op.REPLACE  # an Op value; scan() rejects anything else
     default: Optional[bool] = None
 
 
-STRUCTURAL = {"merge_next", "remove_block", "strip_invisible", "remove_meta", "remove_doc", "convert_quotes"}
+STRUCTURAL = frozenset(
+    {Op.MERGE_NEXT, Op.REMOVE_BLOCK, Op.STRIP_INVISIBLE, Op.REMOVE_META, Op.REMOVE_DOC, Op.CONVERT_QUOTES}
+)
 
 
 @dataclass
@@ -51,10 +66,10 @@ class Issue:
         t, s, e = self.para.text, self.f.start, self.f.end
         if not t.strip():
             return "(empty paragraph)"
-        if self.f.op == "merge_next":
+        if self.f.op == Op.MERGE_NEXT:
             rest = self.para.doc.paragraphs[self.para.index + 1].text[:width]
             return f"…{t[-width:]} [joins the next paragraph] {rest}…".replace(V_BREAK, " ")
-        fix = self.replacement if self.f.op == "replace" else None
+        fix = self.replacement if self.f.op == Op.REPLACE else None
         change = self.original if fix is None else f"{self.original} → {fix}"
         text = ("…" if s > width else "") + t[max(0, s - width) : s] + f"[{change}]" + t[e : e + width]
         return (text + ("…" if e + width < len(t) else "")).replace(V_BREAK, " ")
@@ -64,7 +79,7 @@ class Issue:
         """True if applying this issue would change the book."""
         if self.f.op in STRUCTURAL:
             return True
-        return self.f.op == "replace" and self.replacement is not None
+        return self.f.op == Op.REPLACE and self.replacement is not None
 
 
 @dataclass
@@ -85,7 +100,7 @@ class IssueGroup:
 
     def _compute_stats(self, book: EpubBook) -> str:
         """Build the summary text for stats()."""
-        if all(i.f.op == "convert_quotes" for i in self.issues):
+        if all(i.f.op == Op.CONVERT_QUOTES for i in self.issues):
             return "the whole book"  # one choice, not one place (it sits on the first paragraph)
         per = Counter(i.para.doc.short for i in self.issues)
         n, total = len(self.issues), max(sum(d.in_spine for d in book.docs), 1)

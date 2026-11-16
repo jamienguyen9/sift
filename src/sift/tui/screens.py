@@ -9,10 +9,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Checkbox, Input, Label
+from textual.widgets import Input, Label
 
 from sift.files.settings import Defaults
-from sift.tui.widgets import Button
+from sift.tui.widgets import Button, Checkbox
 
 DIALOG_CSS = """
 #dialog { width: 72; height: auto; }

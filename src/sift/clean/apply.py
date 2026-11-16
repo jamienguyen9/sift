@@ -7,7 +7,7 @@ from typing import Iterable, Optional
 
 from lxml import etree
 
-from sift.clean.issues import Issue
+from sift.clean.issues import Issue, Op
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
@@ -183,7 +183,7 @@ def _curl_inside(edit: Issue, quote, text: str) -> Issue:
     """Curl a quote inside another fix ('"Damnation.â€™' -> '“Damnation.’') when that fix keeps
     the text before it as it was; else leave the fix alone."""
     rep, s = edit.f.replacement, edit.f.start
-    if edit.custom is not None or edit.f.op != "replace" or rep is None or quote.end - quote.start != 1:
+    if edit.custom is not None or edit.f.op != Op.REPLACE or rep is None or quote.end - quote.start != 1:
         return edit
     o = quote.start - s
     if rep[:o] != text[s : quote.start] or rep[o : o + 1] != text[quote.start]:
@@ -202,12 +202,12 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
     for i in issues:
         if not i.fixable:
             continue
-        if i.f.op == "replace":
+        if i.f.op == Op.REPLACE:
             by_para.setdefault(id(i.para), (i.para, []))[1].append(i)
         else:
             structural.append(i)
-    quotes = [i for i in structural if i.f.op == "convert_quotes"]
-    structural = [i for i in structural if i.f.op != "convert_quotes"]
+    quotes = [i for i in structural if i.f.op == Op.CONVERT_QUOTES]
+    structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
     if quotes and book is None:
         skipped.append("quotes not converted (no book given)")
     elif quotes:
@@ -217,7 +217,7 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
         if done:
             para.doc.dirty = True
             applied.extend(done)
-    for i in [i for i in structural if i.f.op == "strip_invisible"]:
+    for i in [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]:
         structural.remove(i)
         changed = False
         text = i.para.text
@@ -237,12 +237,20 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
             applied.append(i)
     if book is not None:
         _sync_labels(applied, book)
-    docs = [i for i in structural if i.f.op == "remove_doc"]
-    structural = [i for i in structural if i.f.op != "remove_doc"]
+    docs = [i for i in structural if i.f.op == Op.REMOVE_DOC]
+    structural = [i for i in structural if i.f.op != Op.REMOVE_DOC]
     order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
-    actions = {"merge_next": lambda i: merge_next(i.para), "remove_meta": lambda i: remove_meta(i.para.block)}
+    actions = {
+        Op.MERGE_NEXT: lambda i: merge_next(i.para),
+        Op.REMOVE_META: lambda i: remove_meta(i.para.block),
+        Op.REMOVE_BLOCK: lambda i: remove_block(i.para.block),
+    }
     for i in sorted(structural, key=lambda i: (order[i.para.doc.href], i.para.index), reverse=True):
-        ok = actions.get(i.f.op, lambda i: remove_block(i.para.block))(i)
+        action = actions.get(i.f.op)
+        if action is None:  # never guess: an op without a handler changes nothing
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: no way to apply {i.f.op!r}")
+            continue
+        ok = action(i)
         if ok:
             i.para.doc.dirty = True
             applied.append(i)

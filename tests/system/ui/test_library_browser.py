@@ -244,7 +244,7 @@ async def test_send_to_kobo_from_library(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     monkeypatch.setenv(KOBO_ENV, str(root))
     ejected = []
-    monkeypatch.setattr("sift.tui.library.eject", lambda k: ejected.append(k) or (True, "KOBOeReader ejected."))
+    monkeypatch.setattr("sift.session.eject", lambda k: ejected.append(k) or (True, "KOBOeReader ejected."))
     app = LibraryApp(lib)
     async with app.run_test(size=(150, 30)) as pilot:
         await pilot.pause()
@@ -320,7 +320,7 @@ async def test_send_marked_books_to_kobo(tmp_path, monkeypatch):
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
     ejected = []
-    monkeypatch.setattr("sift.tui.library.eject", lambda k: ejected.append(k) or (True, "ejected"))
+    monkeypatch.setattr("sift.session.eject", lambda k: ejected.append(k) or (True, "ejected"))
     app = LibraryApp(lib)
     async with app.run_test(size=(150, 30)) as pilot:
         await pilot.pause()
@@ -356,9 +356,9 @@ async def test_a_kept_copy_is_a_note_not_a_failure(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    monkeypatch.setattr("sift.tui.library.eject", lambda k: (True, "ejected."))
+    monkeypatch.setattr("sift.session.eject", lambda k: (True, "ejected."))
     monkeypatch.setattr(
-        "sift.tui.library.send", lambda p, k, as_kepub: (root / "New.kepub.epub", False, root / "Old.epub")
+        "sift.session.send", lambda p, k, as_kepub, **where: (root / "New.kepub.epub", False, root / "Old.epub")
     )
     app = LibraryApp(lib)
     shown = []

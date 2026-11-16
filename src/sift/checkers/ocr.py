@@ -8,7 +8,7 @@ from collections import Counter
 
 from sift.checkers.base import OCR, Checker, RegexChecker, register
 from sift.checkers.hidden_text import zero_width_spam
-from sift.clean.issues import Finding
+from sift.clean.issues import Finding, Op
 from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url
 from sift.epub.xmlutil import local, special_context
 
@@ -314,6 +314,6 @@ class BrokenParagraph(Checker):
             None,
             "next paragraph is the end of the sentence" if tail else "next paragraph continues the sentence",
             f"Merge with next: “{n[:40]}…”",
-            op="merge_next",
+            op=Op.MERGE_NEXT,
             default=tail,
         )

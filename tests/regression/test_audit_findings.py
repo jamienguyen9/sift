@@ -330,9 +330,9 @@ def test_listing_skips_a_package_file_bomb(tmp_path):  # SEC-001
 
 def test_absurdly_deep_chapter_is_skipped_not_fatal(tmp_path):  # BUG-003
     deep = HEAD + "<p>" + "<span>" * 2000 + "Deep." + "</span>" * 2000 + "</p>" + TAIL
-    s = session.scan_book(make_epub(tmp_path / "deep.epub", ch1=deep), session.default_options())
+    s = session.scan_book(make_epub(tmp_path / "deep.epub", ch1=deep), session.ScanOptions())
     assert [d.href for d in s.book.docs if d.in_spine] == ["OEBPS/Text/ch2.xhtml"]  # the other chapter is read
-    assert any("ch1.xhtml: elements nested more than 500 deep" in n for n in s.notes)
+    assert any("ch1.xhtml: elements nested more than 500 deep" in n.text for n in s.notes)
 
 
 def test_deep_but_real_nesting_is_still_read(tmp_path):  # BUG-003 red herring
@@ -429,7 +429,7 @@ def test_every_kobo_copy_follows_the_kepub_setting(tmp_path, kobo_device):  # BU
 
     src = make_epub(tmp_path / "Story.epub")
     req = session.BatchRequest([src], "epub", False, True, False)
-    session.run_batch(req, session.default_options())
+    session.run_batch(req, session.ScanOptions())
     assert (kobo_device.root / "Story.kepub.epub").exists()  # default: send EPUBs as KEPUB
     assert (tmp_path / "Story.epub").exists()  # the saved file keeps the format you picked
     save_defaults(Defaults(kobo_as_kepub=False))
