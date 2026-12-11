@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import threading
 
 from samples import CH1, HEAD, TAIL, make_epub, make_meta_epub
 from sift import session
@@ -14,7 +14,8 @@ from sift.session import BatchRequest, ScanOptions, run_batch
 from sift.tui.library import BookTable, LibraryApp
 from sift.tui.progress import WorkScreen
 from sift.tui.review import ReviewScreen
-from uihelp import messages, settle
+from timing import assert_no_slower, timed
+from uihelp import messages, settle, until
 
 ODD = "[Translated] Title [/bold]"  # a closing tag with no opening one used to crash the list
 
@@ -44,28 +45,33 @@ async def test_brackets_in_titles_and_file_names_are_plain_text(tmp_path):
         assert app.is_running
 
 
-def slow(monkeypatch, module, name, seconds=1.0):
-    real = getattr(module, name)
+def hold(monkeypatch, module, name) -> tuple[threading.Event, threading.Event]:
+    """Make module.name wait until the test releases it, so the test's keys always land mid-job.
+    Returns (started, release). The wait is capped, so a forgotten release can't hang the suite."""
+    real, started, release = getattr(module, name), threading.Event(), threading.Event()
 
     def wait_then_run(*args, **kwargs):
-        time.sleep(seconds)
+        started.set()
+        release.wait(30)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(module, name, wait_then_run)
+    return started, release
 
 
 async def test_esc_stops_opening_a_book(tmp_path, monkeypatch):
     lib = tmp_path / "Books"
     lib.mkdir()
     original = make_epub(lib / "Story.epub", ch1=CH1).read_bytes()
-    slow(monkeypatch, session, "scan")
+    started, release = hold(monkeypatch, session, "scan")
     app = LibraryApp(lib)
     async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause(0.2)
+        await until(pilot, started.is_set)
         assert isinstance(app.screen, WorkScreen)
         await pilot.press("escape")
+        release.set()
         await settle(pilot)
         assert app.screen is app.screen_stack[0]
         assert any("Stopped opening Story" in m for m in messages(app))
@@ -76,7 +82,7 @@ async def test_quit_waits_for_a_save(tmp_path, monkeypatch):
     lib = tmp_path / "Books"
     lib.mkdir()
     make_epub(lib / "Story.epub", ch1=CH1)
-    slow(monkeypatch, library, "swap_in")
+    started, release = hold(monkeypatch, library, "swap_in")
     app = LibraryApp(lib)
     async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
@@ -85,12 +91,13 @@ async def test_quit_waits_for_a_save(tmp_path, monkeypatch):
         await pilot.press("ctrl+a")
         await pilot.pause()
         await pilot.click("#epub")
-        await pilot.pause(0.2)
+        await until(pilot, started.is_set)
         assert isinstance(app.screen, WorkScreen)
         await pilot.press("ctrl+q", "escape")  # neither may cut the save short
         await pilot.pause()
         assert app.is_running and isinstance(app.screen, WorkScreen)
         assert any("Sift can quit once this job is done" in m for m in messages(app))
+        release.set()
         await settle(pilot)
         assert app.screen is app.screen_stack[0]
     assert (lib / "old" / "Story.epub").exists() and (lib / "Story.epub").exists()
@@ -100,13 +107,14 @@ async def test_quit_while_opening_stops_the_scan_then_quits(tmp_path, monkeypatc
     lib = tmp_path / "Books"
     lib.mkdir()
     make_epub(lib / "Story.epub", ch1=CH1)
-    slow(monkeypatch, session, "scan")
+    started, release = hold(monkeypatch, session, "scan")
     app = LibraryApp(lib)
     async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause(0.2)
+        await until(pilot, started.is_set)
         await pilot.press("ctrl+q")
+        release.set()
         await app.workers.wait_for_complete()
         await pilot.pause()
         assert not app.is_running
@@ -212,14 +220,17 @@ def test_many_fixes_in_one_huge_paragraph(tmp_path):
     from sift.clean.scan import scan
     from sift.common.config import Config
 
-    path = make_epub(tmp_path / "big.epub", ch1=HEAD + "<p>" + "a the the b, " * 20000 + "</p>" + TAIL)
-    book = EpubBook(path)
-    book.load("en")
-    issues = [i for i in scan(book, Config(lang="en", spelling=False)) if i.checker.id == "repeat"]
-    start = time.perf_counter()
-    applied, skipped = apply_fixes(issues, book)
+    def repeats(name, body):
+        book = EpubBook(make_epub(tmp_path / name, ch1=HEAD + body + TAIL))
+        book.load("en")
+        return book, [i for i in scan(book, Config(lang="en", spelling=False)) if i.checker.id == "repeat"]
+
+    split_book, split_issues = repeats("split.epub", ("<p>" + "a the the b, " * 10 + "</p>") * 2000)
+    book, issues = repeats("big.epub", "<p>" + "a the the b, " * 20000 + "</p>")
+    usual, _ = timed(lambda: apply_fixes(split_issues, split_book))
+    odd, (applied, skipped) = timed(lambda: apply_fixes(issues, book))
     assert len(applied) == 20000 and not skipped
-    assert time.perf_counter() - start < 5  # was quadratic: about a minute
+    assert_no_slower(odd, usual)  # was quadratic: about a minute
     block = next(p.block for d in book.docs for p in d.paragraphs if p.text.startswith("a "))
     assert "the the" not in "".join(block.itertext()) and "a the b" in "".join(block.itertext())
 
@@ -228,18 +239,21 @@ async def test_second_ctrl_q_leaves_a_stuck_scan(tmp_path, monkeypatch):
     lib = tmp_path / "Books"
     lib.mkdir()
     make_epub(lib / "Story.epub", ch1=CH1)
-    slow(monkeypatch, session, "scan", seconds=2)  # stands in for a rule that never finishes
+    started, release = hold(monkeypatch, session, "scan")  # stands in for a rule that never finishes
     app = LibraryApp(lib)
-    async with app.run_test(size=(120, 36)) as pilot:
-        await pilot.pause()
-        await pilot.press("enter")
-        await pilot.pause(0.2)
-        await pilot.press("ctrl+q")
-        await pilot.pause()
-        assert app.is_running and any("Ctrl+Q again" in m for m in messages(app))
-        await pilot.press("ctrl+q")
-        await pilot.pause()
-        assert not app.is_running and app.abandoned  # cli.leave_if_abandoned then ends the process
+    try:
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            await pilot.press("enter")
+            await until(pilot, started.is_set)
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            assert app.is_running and any("Ctrl+Q again" in m for m in messages(app))
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            assert not app.is_running and app.abandoned  # cli.leave_if_abandoned then ends the process
+    finally:
+        release.set()  # let the stuck thread end with the test
 
 
 def test_control_characters_in_a_typed_fix_are_dropped(scanned, tmp_path):
@@ -329,9 +343,14 @@ async def test_metadata_save_refuses_a_book_changed_meanwhile(tmp_path):
         assert any("changed on disk" in m for m in messages(app)) and not (lib / "old").exists()
 
 
-def one_paragraph_chapter(tmp_path, sentence: str, times: int):
-    """A book whose chapter is one <p> (scraped chapters joined with <br>, whole-book TXT conversions)."""
-    book = EpubBook(make_epub(tmp_path / "one.epub", ch1=HEAD + "<p>" + sentence * times + "</p>" + TAIL))
+def one_paragraph_chapter(tmp_path, sentence: str, times: int, per_paragraph: int = 0):
+    """A book whose chapter is one <p> (scraped chapters joined with <br>, whole-book TXT conversions),
+    or with per_paragraph, the same text in ordinary paragraphs to compare it with."""
+    if per_paragraph:
+        body = ("<p>" + sentence * per_paragraph + "</p>") * (times // per_paragraph)
+    else:
+        body = "<p>" + sentence * times + "</p>"
+    book = EpubBook(make_epub(tmp_path / f"one{per_paragraph}.epub", ch1=HEAD + body + TAIL))
     book.load("en")
     return book
 
@@ -341,12 +360,14 @@ def test_spelling_in_one_huge_paragraph(tmp_path):
     from sift.clean.spell import SpellBackend
     from sift.common.config import Config
 
-    book = one_paragraph_chapter(tmp_path, "Zorbax walked into the room and looked at the old table. ", 5000)
+    sentence = "Zorbax walked into the room and looked at the old table. "
+    book = one_paragraph_chapter(tmp_path, sentence, 5000)
+    split = one_paragraph_chapter(tmp_path, sentence, 5000, per_paragraph=5)
     cfg = Config(lang="en")
     cfg.spell = SpellBackend.create(cfg)
-    start = time.perf_counter()
-    Spelling().prepare(book, cfg)
-    assert time.perf_counter() - start < 5  # was quadratic: 10 s here, minutes for a whole book in one <p>
+    usual, _ = timed(lambda: Spelling().prepare(split, cfg))
+    odd, _ = timed(lambda: Spelling().prepare(book, cfg))
+    assert_no_slower(odd, usual)  # was quadratic: 10 s here, minutes for a whole book in one <p>
 
 
 def test_rule_matching_all_through_one_huge_paragraph(tmp_path):
@@ -354,12 +375,14 @@ def test_rule_matching_all_through_one_huge_paragraph(tmp_path):
     from sift.clean.scan import scan
     from sift.common.config import Config
 
-    book = one_paragraph_chapter(tmp_path, "He walked into the quiet room and looked at the old table... ", 8000)
+    sentence = "He walked into the quiet room and looked at the old table... "
+    book = one_paragraph_chapter(tmp_path, sentence, 8000)
+    split = one_paragraph_chapter(tmp_path, sentence, 8000, per_paragraph=5)
     cfg = Config(lang="en", spelling=False)
     cfg.rules = [Rule("room", "quiet room", "silent room")]
-    start = time.perf_counter()
-    issues = scan(book, cfg)
-    assert time.perf_counter() - start < 5  # every finding checked against every rule match: about 11 s
+    usual, _ = timed(lambda: scan(split, cfg))
+    odd, issues = timed(lambda: scan(book, cfg))
+    assert_no_slower(odd, usual)  # every finding checked against every rule match: about 11 s
     assert sum(i.checker.id == "user_rule" for i in issues) == sum(i.checker.id == "ellipsis" for i in issues) == 8000
 
 
@@ -369,20 +392,28 @@ def test_zero_width_strips_among_many_removed_footers(tmp_path):
     from sift.clean.issues import Finding, Issue, Op
 
     footer = "<p>Please visit example-novels.net to read the latest chapters for free.</p>"
-    body = "".join(f"<p>wo​rd {k}</p>" + (footer if k % 5 == 0 else "") for k in range(40000))
-    book = EpubBook(make_epub(tmp_path / "zw.epub", ch1=HEAD + body + TAIL))
-    book.load("en")
     by_id = {c.id: c() for c in all_checkers()}
-    issues = []
-    for p in book.paragraphs():
-        footer_para = p.text.startswith("Please")
-        if not footer_para and "\u200b" not in p.text:
-            continue  # the chapter heading
-        op, checker = (Op.REMOVE_BLOCK, "boilerplate") if footer_para else (Op.STRIP_INVISIBLE, "zero_width")
-        issues.append(Issue(len(issues), by_id[checker], p, Finding(0, len(p.text), None, "g", op=op), p.text, True))
-    start = time.perf_counter()
-    applied, skipped = apply_fixes(issues)
-    assert time.perf_counter() - start < 5  # list.remove per strip was quadratic: about 13 s
+
+    def strips(n):
+        body = "".join(f"<p>wo\u200brd {k}</p>" + (footer if k % 5 == 0 else "") for k in range(n))
+        book = EpubBook(make_epub(tmp_path / f"zw{n}.epub", ch1=HEAD + body + TAIL))
+        book.load("en")
+        issues = []
+        for p in book.paragraphs():
+            footer_para = p.text.startswith("Please")
+            if not footer_para and "\u200b" not in p.text:
+                continue  # the chapter heading
+            op, checker = (Op.REMOVE_BLOCK, "boilerplate") if footer_para else (Op.STRIP_INVISIBLE, "zero_width")
+            issues.append(
+                Issue(len(issues), by_id[checker], p, Finding(0, len(p.text), None, "g", op=op), p.text, True)
+            )
+        return book, issues
+
+    small, small_issues = strips(5000)
+    book, issues = strips(40000)
+    eighth, _ = timed(lambda: apply_fixes(small_issues))
+    odd, (applied, skipped) = timed(lambda: apply_fixes(issues))
+    assert_no_slower(odd, 8 * eighth, times=3)  # list.remove per strip was quadratic: 64 times, about 13 s
     assert len(applied) == len(issues) == 48000 and not skipped
     text = "".join(next(d for d in book.docs if d.paragraphs).tree.getroot().itertext())
-    assert "​" not in text and "Please visit" not in text and "word 39999" in text
+    assert "\u200b" not in text and "Please visit" not in text and "word 39999" in text

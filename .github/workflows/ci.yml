@@ -25,7 +25,7 @@ jobs:
       - run: uv sync --locked --all-extras --python ${{ matrix.python }}
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest
+      - run: uv run pytest -n auto --cov=sift --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=88
 
   audit:
     runs-on: ubuntu-latest

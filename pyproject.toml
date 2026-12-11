@@ -39,6 +39,8 @@ dev = [
     "pytest>=9.0.3",                        # CVE-2025-71176
     "pytest-asyncio>=1.0",
     "pytest-xdist>=3.8",                    # pytest -n auto: the suite in a quarter of the time
+    "pytest-cov>=7.0",                      # CI fails below a coverage floor
+    "pytest-randomly>=4.0",                 # a new order every run: tests can't lean on each other
     "ruff>=0.16",
     "pip-audit>=2.10",
 ]
@@ -56,6 +58,7 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["tests/support"]              # from samples import ..., from uihelp import ...
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = "-p no:cacheprovider --strict-markers"
 markers = [
     "component: one part of Sift on its own, no command line or screens",
@@ -63,6 +66,7 @@ markers = [
     "robustness: odd input, interrupted jobs, two windows at once",
     "security: untrusted books must not reach local files or exhaust memory",
     "regression: bugs found on real books and in audits, kept fixed",
+    "needs_kepubify: runs the real kepubify (skipped where it isn't installed; others use the built-in converter)",
 ]
 
 [tool.ruff]

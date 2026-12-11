@@ -55,6 +55,8 @@
         ps.pytest
         ps.pytest-asyncio
         ps.pytest-xdist
+        ps.pytest-cov
+        ps.pytest-randomly
       ];
 
       # Security fixes nixpkgs lacks yet; each switches itself off once nixpkgs catches up.
@@ -161,7 +163,8 @@
             deps ps ++ lib.optionals withHunspell (hunspellDeps ps) ++ lib.optionals withGrammar (grammarDeps ps);
 
           # The full test suite runs during the build (about 2 minutes).
-          nativeCheckInputs = devDeps ps ++ [ ps.pytestCheckHook ];
+          # kepubify too, so the tests marked needs_kepubify run against the real tool here.
+          nativeCheckInputs = devDeps ps ++ [ ps.pytestCheckHook ] ++ runtimeTools pkgs;
           preCheck = ''
             # Tests write settings and saved scans; give them a writable home.
             export HOME=$(mktemp -d)

@@ -19,6 +19,14 @@ async def settle(pilot, limit: float = 60) -> None:
         assert time.monotonic() - start < limit, "a job never finished"
 
 
+async def until(pilot, condition, limit: float = 30) -> None:
+    """Let the app run until condition() is true (a held job has started, say)."""
+    start = time.monotonic()
+    while not condition():
+        await pilot.pause(0.01)
+        assert time.monotonic() - start < limit, "it never happened"
+
+
 def messages(app) -> list[str]:
     """The notifications shown so far."""
     return [n.message for n in app._notifications]
