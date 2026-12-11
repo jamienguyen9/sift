@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0F0F1F"/>
+  <g id="icon">
+    <g id="book">
+      <rect id="pages" x="138" y="82" width="248" height="320" rx="17" fill="#A684E8"/>
+      <rect id="cover" x="126" y="70" width="248" height="320" rx="17" fill="#2D2B55"/>
+      <rect id="spine" x="126" y="70" width="35" height="320" rx="17" fill="#1E1E3F"/>
+      <rect x="143" y="70" width="18" height="320" fill="#1E1E3F"/>
+    </g>
+    <path id="letter" d="M136 112 L172 76 H340 L376 112 V166 H316 V136 H196 V206 H340 L376 242 V360 L340 396 H196 V556 L166 532 L136 556 V372 L172 336 H316 V266 H172 L136 230 Z" fill="#C45AFF" transform="translate(267.5 243.3) scale(0.663) translate(-256 -256)"/>
+  </g>
+</svg>

@@ -23,6 +23,7 @@
       src = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
+          ./assets
           ./pyproject.toml
           ./README.md
           ./src
@@ -170,6 +171,17 @@
             export HOME=$(mktemp -d)
           '';
           pythonImportsCheck = [ "sift" ] ++ lib.optionals withGrammar [ "language_tool_python" ];
+
+          # Launcher entry and icon, named sift-epub like the overlay (nixpkgs' grep tool is sift).
+          # Exec gets the full path, so the launcher never starts that other sift.
+          postInstall = ''
+            install -Dm644 assets/sift.svg $out/share/icons/hicolor/scalable/apps/sift-epub.svg
+            for size in 16 32 48 192 512; do
+              install -Dm644 assets/sift-$size.png $out/share/icons/hicolor/''${size}x''${size}/apps/sift-epub.png
+            done
+            install -Dm644 assets/sift-epub.desktop $out/share/applications/sift-epub.desktop
+            substituteInPlace $out/share/applications/sift-epub.desktop --replace-fail "Exec=sift" "Exec=$out/bin/sift"
+          '';
 
           makeWrapperArgs =
             let
