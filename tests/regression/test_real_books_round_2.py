@@ -67,13 +67,60 @@ def test_panda_novel_lead_ins_go_with_the_site(pov):
     assert text_of(book, "her mouth") == "It reached her mouth."
     assert text_of(book, "incoming attack") == "The incoming attack. Channeling my mana, I struck."
     kept = ["".join(p.block.itertext()) for p in book.paragraphs() if p.block.getparent() is not None]
-    assert not [t for t in kept if "panda" in t or "Read More" in t]
+    assert not [t for t in kept if ("panda" in t and "panda novel for" not in t) or "Read More" in t]
 
 
 def test_prose_and_real_urls_are_not_watermarks(pov):
     _, issues = pov
-    for needle in ("Table of Contents URL", "come to novels", "find in novels", "Comments?"):
+    for needle in ("come to novels", "find in novels", "Comments?", "search bar", "panda novel for", "word hung"):
         assert not [i for i in issues if needle in i.para.text and i.checker.id in ("watermark", "boilerplate")]
+    assert not [i for i in found(issues, "watermark") if "://" in i.para.text]  # never half a URL
+
+
+def test_source_and_community_links_go_whole(pov):
+    book, issues = pov
+    bp = {i.f.group: i for i in found(issues, "boilerplate")}
+    source = bp["link to the site the book was saved from"]
+    assert source.default and source.f.op == "remove_block" and "Table of Contents URL" in source.para.text
+    bare = bp["paragraph that is only a web address"]
+    assert not bare.default  # red herring: a modern story can print an address on its own line
+    assert bp["community or donation link (Discord, Patreon…)"].default
+    apply_fixes(ticked(issues), book)
+    kept = ["".join(p.block.itertext()) for p in book.paragraphs() if p.block.getparent() is not None]
+    assert not [t for t in kept if "Table of Contents" in t or "XkXX" in t]
+    assert any("hero-guild.example.com/board" in t for t in kept)
+
+
+def test_titled_site_names_and_punctuation_ads(pov):
+    book, issues = pov
+    apply_fixes(ticked(issues), book)
+    assert text_of(book, "Kevin answered") == "Since he said that, Kevin answered."
+    assert text_of(book, "suddenly asked") == "Snapping his head around, Kevin suddenly asked."
+    assert text_of(book, "Wait") == "Wait…?"  # red herring: a real question mark after an ellipsis
+    assert text_of(book, "enormous orc") == "It was an enormous orc. His presence drew every eye."
+
+
+def test_site_link_in_a_block_that_cannot_go_loses_its_text(tmp_path):
+    ch = HEAD + '<div id="info"><b>Table of Contents URL: </b>https://site.example.com/novel/x</div><p>Kept.</p>' + TAIL
+    book, issues = scan_chapter(tmp_path / "s.epub", ch)
+    link = found(issues, "boilerplate", key="link to the site")
+    assert len(link) == 1 and link[0].default and link[0].f.op == "replace"
+    apply_fixes(ticked(issues), book)
+    root = next(d for d in book.docs if d.href.endswith("ch1.xhtml")).tree.getroot()
+    assert "site.example" not in "".join(root.itertext()) and root.find(".//{*}div[@id='info']") is not None
+
+
+def test_watermark_in_a_block_that_cannot_go_is_still_cut(tmp_path):
+    ch = (
+        HEAD + '<div id="article"><h1>Chapter 546</h1>\n<subtxt> fгeewёbnoѵel_cσm</subtxt><p> "Ugh."\n</p></div>' + TAIL
+    )
+    book, issues = scan_chapter(tmp_path / "a.epub", ch)
+    wm = found(issues, "watermark")
+    assert len(wm) == 1 and wm[0].default and wm[0].f.op == "replace"
+    apply_fixes(ticked(issues), book)
+    doc = next(d for d in book.docs if d.href.endswith("ch1.xhtml"))
+    text = "".join(doc.tree.getroot().itertext())
+    assert "cσm" not in text and "Ugh." in text and doc.tree.getroot().find(".//{*}div[@id='article']") is not None
 
 
 def test_quote_space_after_leading_whitespace_is_one_fix(pov):

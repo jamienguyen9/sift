@@ -10,20 +10,47 @@ from sift.clean.issues import Finding, Op
 from sift.common.textutil import squash
 from sift.epub.xmlutil import local, removable
 
+# (pattern, group key, lowercase word it always contains: a cheap test before the regex runs)
 SITE_JUNK = [
     (
         re.compile(r"if you find any errors\s*\(\s*broken links.*?as soon as possible\.?", re.I | re.S),
         "site footer: “If you find any errors … report chapter …”",
+        "broken links",
     ),
     (
         re.compile(r"find authori[sz]ed novels in webnovel.*?(?:for visiting|webnovel\.com)\s*[.。]?", re.I | re.S),
         "site ad: “Find authorized novels in Webnovel …”",
+        "webnovel",
     ),
     (
         re.compile(r"please (?:go to|visit) \S+\s+to read the latest chapters?(?: for free)?\.?", re.I),
         "site ad: “visit … to read the latest chapters”",
+        "latest chapter",
+    ),
+    (  # 'update faster perks? google search pan.da no.vel, remember to remove punctuation'
+        re.compile(
+            r"(?:update\s+faster(?:\s+perks)?\s*[?!.,]*\s*)?(?:google\s+)?search\s+[\w.\s-]{1,30}?,?\s*"
+            r"remember\s+to\s+remove\s+(?:the\s+)?punctuation\s*[.!]?\s*",
+            re.I,
+        ),
+        "site ad: “search … remember to remove punctuation”",
+        "punctuation",
     ),
 ]
+
+
+# WebToEpub's information page: 'Table of Contents URL: https://…'. A bare address is only listed.
+SOURCE_LINK_RX = re.compile(
+    r"(?i)^\W*(?:(?P<label>table\s+of\s+contents\s+url|source(?:\s+url)?|original\s+url|chapter\s+url)\s*[:：]\s*)?"
+    r"(?:https?://|www\.)\S+$"
+)
+
+
+# 'Discord link : /XkXXbahPHf', 'Patreon: patreon.com/x': a label and one link, nothing else.
+PROMO_LINK_RX = re.compile(
+    r"(?i)^\W*(?:join\s+(?:us\s+on\s+|our\s+|my\s+|the\s+)?)?(?:discord|patreon|ko-?fi|paypal)"
+    r"(?:\s+(?:link|server|invite|page))?\s*[:：]\s*\S+$"
+)
 
 
 NAV_JUNK_RX = re.compile(
@@ -92,9 +119,14 @@ class SiteBoilerplate(Checker):
         )
 
     def _whole(self, para, key, msg, default=True):
-        """Finding that removes the whole paragraph."""
-        op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
-        return Finding(0, len(para.text), None, key, msg, op=op, default=default)
+        """Finding that removes the whole paragraph, or its text when the block must stay (an id)."""
+        if removable(para.block):
+            return Finding(0, len(para.text), None, key, msg, op=Op.REMOVE_BLOCK, default=default)
+        t = para.text
+        s, e = len(t) - len(t.lstrip()), len(t.rstrip())
+        if para.touches_virtual(s, e):  # text around nested blocks: only a person can untangle it
+            return Finding(0, len(t), None, key, msg, op=Op.NOTE, default=default)
+        return Finding(s, e, "", key, msg, default=default)
 
     def check(self, para):
         if para.meta:
@@ -102,14 +134,29 @@ class SiteBoilerplate(Checker):
         t = para.squashed
         if not t:
             return
-        for rx, key in SITE_JUNK:
-            m = rx.search(para.text)
-            if m:
-                if len(_squash(para.text[: m.start()] + para.text[m.end() :])) == 0:
+        text = para.text
+        low = text.lower()
+        for rx, key, hint in SITE_JUNK:
+            hits = list(rx.finditer(text)) if hint in low else None
+            if hits:
+                if not _squash(rx.sub("", text)):
                     yield self._whole(para, key, "Remove this site footer/ad")
-                else:
-                    yield Finding(m.start(), m.end(), "", key, "Remove this site footer/ad")
+                    return
+                for m in hits:
+                    s, e = m.start(), m.end()
+                    if not text[e:].strip():  # at paragraph end: drop the space before it
+                        s = len(text[:s].rstrip(" \u00a0\t"))
+                    yield Finding(s, e, "", key, "Remove this site footer/ad")
                 return
+        m = SOURCE_LINK_RX.match(t)
+        if m:
+            labelled = bool(m.group("label"))
+            key = "link to the site the book was saved from" if labelled else "paragraph that is only a web address"
+            yield self._whole(para, key, f"“{t}”", default=labelled)
+            return
+        if PROMO_LINK_RX.match(t):
+            yield self._whole(para, "community or donation link (Discord, Patreon…)", f"“{t}”")
+            return
         if NAV_JUNK_RX.match(t):
             yield self._whole(para, f"site button text: “{t}”", "Leftover website button/label")
             return

@@ -53,6 +53,9 @@ KNOWN_SITE_RX = re.compile(
 )
 
 
+TITLED_RX = re.compile(r"[A-Z][a-z]+(?:\s[A-Z][a-z]+)+")
+
+
 _EXOTIC_PREFILTER = re.compile("[԰-᳿Ⰰ-ⷿꀀ-꯿]")
 
 
@@ -76,6 +79,8 @@ class InjectedWatermark(Checker):
         for m in WATERMARK_RX.finditer(view):
             s = idx[m.start()] if idx else m.start()
             e = idx[m.end()] if idx else m.end()
+            while para.virtual and e > s and t[e - 1].isspace() and para.touches_virtual(s, e):
+                e -= 1  # trailing space ran into a block break: scan.py would drop the whole cut
             site = re.sub(r"[\W_]", "", m.group("site")).lower()
             disguised = re.sub(r"\s", "", t[s:e]) != re.sub(r"\s", "", view[m.start() : m.end()])
             lead = bool(re.search(r"[a-z]", m.group("lead") or "", re.I))
@@ -83,13 +88,15 @@ class InjectedWatermark(Checker):
             if not lead and re.search(r"://|www\.", t[token_start:e], re.I):
                 continue  # part of a real URL: 'https://novelfull.com/...'
             compact = re.fullmatch(r"[^\W\d_]+", m.group("site")) is not None
+            # 'Panda Novel' in a sentence; in a title every word is capitalised anyway
+            titled = not para.meta and TITLED_RX.fullmatch(m.group("site")) is not None
             if site in WORDS and not m.group("dom"):
                 continue
             if not KNOWN_SITE_RX.fullmatch(site):
                 if not ((lead and not m.group("weak")) or m.group("dom")):
                     continue  # unknown '…novel…' word: only after 'Read more at' / with .com ('come to novels')
-            elif not (m.group("dom") or disguised or ((compact or lead) and site not in GENERIC)):
-                continue  # plain prose: 'a web novel', 'light novel readers'
+            elif not (m.group("dom") or disguised or ((compact or lead or titled) and site not in GENERIC)):
+                continue  # plain prose: 'a web novel', 'light novel readers', 'a panda novel'
             j, k = s - 1, e  # '( NovelFull )', '[ Updated by NovelFull.Com ]'
             while j >= 0 and t[j] in " \u00a0\t":
                 j -= 1
@@ -102,15 +109,16 @@ class InjectedWatermark(Checker):
             if not t[e:].strip():  # at paragraph end: drop the space before it
                 while s > 0 and t[s - 1] in " \u00a0\t":
                     s -= 1
+                if s >= 2 and t[s - 2 : s] == ".?" and (s == 2 or t[s - 3] != "."):  # 'asked.? Panda Novel'
+                    s -= 1  # a stray '?' glued on with it; 'Wait...?' keeps its question mark
             dom = re.sub(r"[\W_]", "", m.group("dom") or "").lower().replace("0", "o")
             key = site + (f".{dom}" if dom else "") + (" (disguised with lookalike characters)" if disguised else "")
             cuts.append((s, e))
-            if not t[:s].strip() and not t[e:].strip():
-                op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
+            if not t[:s].strip() and not t[e:].strip() and removable(para.block):
                 yield Finding(
-                    0, len(t), None, key, f"Paragraph is only injected text “{t.strip()}”", op=op, default=True
+                    0, len(t), None, key, f"Paragraph is only injected text “{t.strip()}”", op=Op.REMOVE_BLOCK
                 )
-            else:
+            else:  # a block that can't go (an id, nested paragraphs) still loses the text
                 yield Finding(s, e, "", key, f"Remove injected text “{t[s:e].strip()}”")
         yield from self._exotic(t, cuts)
 
