@@ -155,6 +155,48 @@ def make_web_epub(path: Path) -> Path:
     return path
 
 
+def make_toc_epub(path: Path, bodies: list[str], labels: list[str] | None = None) -> Path:
+    """A WebToEpub-style book: one chapter file per body, a toc.ncx labelled 'Chapter N' (or labels)."""
+    labels = labels or [f"Chapter {k}" for k in range(1, len(bodies) + 1)]
+    items = "".join(
+        f'<item id="c{k}" href="Text/c{k}.xhtml" media-type="application/xhtml+xml"/>' for k in range(len(bodies))
+    )
+    refs = "".join(f'<itemref idref="c{k}"/>' for k in range(len(bodies)))
+    opf = OPF.split("<manifest>")[0] + (
+        f'<manifest>{items}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>'
+        f'<spine toc="ncx">{refs}</spine></package>'
+    )
+    points = "".join(
+        f'<navPoint id="n{k}" playOrder="{k + 1}"><navLabel><text>{t}</text></navLabel>'
+        f'<content src="Text/c{k}.xhtml"/></navPoint>'
+        for k, t in enumerate(labels)
+    )
+    ncx = NCX.split("<navMap>")[0] + f"<navMap>{points}</navMap></ncx>"
+    with zipfile.ZipFile(path, "w") as zf:
+        zi = zipfile.ZipInfo("mimetype")
+        zf.writestr(zi, "application/epub+zip")
+        zf.writestr("META-INF/container.xml", CONTAINER, zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/content.opf", opf, zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/toc.ncx", ncx.encode(), zipfile.ZIP_DEFLATED)
+        for k, body in enumerate(bodies):
+            zf.writestr(f"OEBPS/Text/c{k}.xhtml", (HEAD + body + TAIL).encode(), zipfile.ZIP_DEFLATED)
+    return path
+
+
+# From The Academy's Undercover Professor (WebToEpub): a bare 'Chapter N' heading, the real title in bold
+# on the line under it. Red herrings: a story line starting with the number, a titled heading, a wrong number.
+TITLE_LINES = [
+    "<h1>Chapter 1</h1><p><b>C1:</b> <b>To the Capital of the Empire (1)</b></p><p>Most parents dream.</p>",
+    "<h1>Chapter 2</h1><p><strong>Chapter 2 \u2013 Side Story 1: The End (1)</strong></p><p>It began.</p>",
+    "<h1>Chapter 3</h1><p>3: the count was wrong, she said.</p><p>He nodded.</p>",
+    "<h1>Chapter 4: Dawn</h1><p><b>Chapter 4: Dawn again</b></p><p>Light.</p>",
+    "<h1>Chapter 5</h1><p><b>C6: Wrong number</b></p><p>Rain.</p>",
+    "<h1>Chapter 6</h1><p><strong>Chapter 6 Esmeralda (2</strong>)</p><p>She smiled.</p>",
+    "<h1>Chapter 7</h1><p><b>Chapter 7: The Apostles (2)</b><b><br/>\n</b></p><p>A new order.</p>",
+    '<h1>Chapter 8</h1><p><b>C8: The Map</b><img src="map.png" alt="map"/></p><p>North.</p>',
+]
+
+
 # From a real scraped novel (Reverend Insanity): zero-width fingerprints, site footers,
 # translator credits, phrase watermarks, onomatopoeia, UK spelling.
 ZW = "\u200c"

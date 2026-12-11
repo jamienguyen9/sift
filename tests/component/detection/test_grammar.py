@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from samples import para_with
+from samples import make_epub, para_with
 from sift.checkers.grammar import Grammar
+from sift.common.config import Config
+from sift.epub.book import EpubBook
 
 
 def test_grammar_mapping_rejects_drifted_offsets(scanned):
@@ -24,3 +26,29 @@ def test_grammar_mapping_rejects_drifted_offsets(scanned):
     g._map(M(0, 2, "He"), para.text, [0], [para], cfg)
     g._map(M(0, 2, "Zz"), para.text, [0], [para], cfg)  # drifted: rejected
     assert len(g.results[id(para)]) == 1
+
+
+def test_only_safe_grammar_rules_are_ticked_and_comma_style_is_hidden(tmp_path):
+    text = "He casted the spell. Yes Yes. He didn't had time. Your bluffing won't work, and she left."
+    book = EpubBook(make_epub(tmp_path / "g.epub", ch1=f"<html><body><p>{text}</p></body></html>"))
+    book.load("en")
+    para = book.docs[0].paragraphs[0]
+    g = Grammar()
+    g.results = defaultdict(list)
+
+    class M:
+        def __init__(self, word, rule, rep, category="GRAMMAR"):
+            self.offset, self.error_length, self.matched_text = text.index(word), len(word), word
+            self.rule_id, self.category, self.message, self.replacements = rule, category, "msg", [rep]
+
+    for m in (
+        M("casted", "CASTED", "cast"),
+        M("had", "DID_BASEFORM", "have"),
+        M("Yes Yes", "OK_OK_COMMA", "Yes, Yes"),  # style: hidden
+        M("work,", "COMMA_COMPOUND_SENTENCE", "work"),  # hidden
+        M("Your", "YOUR", "You're"),  # wrong here: listed, never ticked
+        M("casted", "CASTED", "cast the"),  # a safe rule, but not one word for one: unticked
+    ):
+        g._map(m, text, [0], [para], Config(lang="en"))
+    got = [(f.replacement, f.default) for f in g.results[id(para)]]
+    assert got == [("cast", True), ("have", True), ("You're", False), ("cast the", False)]

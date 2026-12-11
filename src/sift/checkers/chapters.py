@@ -10,6 +10,7 @@ from typing import Optional
 
 from sift.checkers.base import TITLES, Checker, register
 from sift.clean.issues import Finding, Op
+from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.textutil import DASHES, EM_DASH, EN_DASH, span_back, squash
 from sift.epub.book import Paragraph
 from sift.epub.metadata import clean_title, is_placeholder_author
@@ -152,6 +153,62 @@ class RepeatedHeading(Checker):
             op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
             msg = f"{para.doc.label}: “{squash(para.text)}” repeats the title “{squash(first.text)}”"
             yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op)
+
+
+# 'Chapter 12' with nothing else: WebToEpub's heading, the real title on the line below it
+BARE_RX = re.compile(r"(?i)^\s*(?:chapter|chap|ch\.?|episode|ep\.?)\s*(\d+)\s*[.:]?\s*$")
+# That line: 'C12: Dawn', 'Chapter 12 - Side Story 1: Dawn', '12: Dawn' (a bare number needs a separator)
+TITLE_LINE_RX = re.compile(
+    r"(?i)^(?:(?:chapter|chap|ch|c|episode|ep)\.?\s*(\d+)\s*(?:[" + DASHES + r":.]\s*|\s+)"
+    r"|(\d+)\s*[" + DASHES + r":.]\s*)(?=\S)"
+)
+
+
+def _all_bold(para: Paragraph) -> bool:
+    """True if every word of the paragraph sits inside <b> or <strong> ('(2' bold, ')' not, is fine)."""
+    bold = False
+    for seg in para.segments:
+        if seg.attr is None or not re.search(r"\w", para.text[seg.start : seg.end]):
+            continue
+        el = seg.el if seg.attr == "text" else seg.el.getparent()
+        while el is not None and el is not para.block and local(el.tag) not in ("b", "strong"):
+            el = el.getparent()
+        if el is None or el is para.block:
+            return False
+        bold = True
+    return bold
+
+
+@register
+class TitleLine(Checker):
+    """'Chapter 12' as the heading and 'C12: Dawn' in bold under it: the heading becomes
+    'Chapter 12: Dawn', so the Kobo's contents show real titles. The line under it goes."""
+
+    id, section, title = "title_line", TITLES, "Chapter title under a bare heading"
+
+    def check(self, para):
+        if not _is_heading(para) or len(para.block) or para.virtual:
+            return
+        bare = BARE_RX.match(para.text)
+        paras = para.doc.paragraphs
+        if bare is None or para.index + 1 >= len(paras):
+            return
+        line = paras[para.index + 1]
+        tag = local(line.block.tag)
+        if line.meta or line.block is not para.block.getnext() or tag not in HEADINGS | {"p"}:
+            return
+        if V_OBJECT in line.text or V_BREAK in line.text.strip():
+            return  # an image would go with the line; a <br> at its end ('Title<br/>') is fine
+        text = squash(line.text)
+        m = TITLE_LINE_RX.match(text)
+        if not m or len(text) > 150 or (m.group(1) or m.group(2)) != bare.group(1) or not removable(line.block):
+            return
+        if tag == "p" and not _all_bold(line):
+            return  # a story paragraph that starts with the number ('12: the count was wrong')
+        heading = squash(para.text).rstrip(" .:")
+        title = text if text.casefold().startswith(heading.casefold()) else f"{heading}: {text[m.end() :]}"
+        msg = f"{para.doc.label}: “{heading}” becomes “{title}”; the line under it goes"
+        yield Finding(0, len(para.text), title, "title moved into a bare “Chapter N” heading", msg, op=Op.RETITLE)
 
 
 PLAIN_DASH = str.maketrans(EN_DASH + EM_DASH, "--")

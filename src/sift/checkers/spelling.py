@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from functools import partial
 from typing import Callable, Optional
 
-from sift.checkers.base import SPELL, Checker, register
+from sift.checkers.base import SPELL, Checker, RegexChecker, register
 from sift.checkers.wordlists import (
     BRITISH_SWAPS,
     BRITISH_WORDS,
@@ -374,3 +374,100 @@ class Spelling(Checker):
             if word.lower() in on_purpose:
                 key = self.on_purpose_key
             yield Finding(s, e, r, key or word.lower(), msg, default=default)
+
+
+NAME_RX = re.compile(r"(?<![^\W\d_])[A-Z][a-z]+(?![^\W\d_])")  # 'Rudger', also in "Rudger's"
+
+
+def names_by_gap(names: dict[str, int]) -> dict[tuple[int, str], list[str]]:
+    """Each name with one letter taken out, keyed (position, rest); also (-1, rest) for an inside letter."""
+    gaps: dict[tuple[int, str], list[str]] = defaultdict(list)
+    for name in names:
+        for i in range(len(name)):
+            rest = name[:i] + name[i + 1 :]
+            gaps[(i, rest)].append(name)
+            if 0 < i < len(name) - 1:
+                gaps[(-1, rest)].append(name)
+    return gaps
+
+
+def one_letter_apart(rare: str, names: dict[str, int], gaps: dict[tuple[int, str], list[str]]) -> set[str]:
+    """Names one changed, extra, missing or swapped letter away from rare. A letter added or lost at
+    either end doesn't count: 'Leo' and 'Leona', 'Ann' and 'Anna' are usually two people."""
+    near = set(gaps.get((-1, rare), ()))  # one letter missing inside: 'Hans' / 'Hanis'
+    for i in range(len(rare)):
+        rest = rare[:i] + rare[i + 1 :]
+        near.update(gaps.get((i, rest), ()))  # one letter changed: 'Ludger' / 'Rudger'
+        if 0 < i < len(rare) - 1:
+            near.add(rest)  # one letter extra inside
+        if i < len(rare) - 1:
+            near.add(rare[:i] + rare[i + 1] + rare[i] + rare[i + 2 :])  # two letters swapped
+    return {n for n in near if n in names and n != rare}
+
+
+@register
+class NameVariants(RegexChecker):
+    """A name spelled two ways: 'Ludger' twice in a book that says 'Rudger' 18,000 times. Listed with
+    both counts, never ticked: two people can have names a letter apart, and that is the reader's call."""
+
+    id, section, title, languages = "name_variant", SPELL, "Name spelled two ways", {"en"}
+    default_selected = False
+    priority = 5  # one entry here, not a second one under 'Possible misspelling'
+    MIN_COMMON, MAX_RARE, RATIO = 20, 30, 20  # the usual name, the odd one, and how much more usual
+
+    def prepare(self, book, cfg):
+        self.pairs: dict[str, str] = {}
+        self.rx = None
+        text = "\n".join(p.text for p in book.paragraphs())
+        counts = Counter(NAME_RX.findall(text))
+        common = {w: n for w, n in counts.items() if n >= self.MIN_COMMON}
+        if not common:
+            return
+        spell = cfg.spell if cfg.spelling else None
+        gaps = names_by_gap(common)
+        for rare, n in counts.items():
+            if n > self.MAX_RARE or len(rare) < 4 or rare in common or (spell and spell.known(rare.lower())):
+                continue  # a dictionary word ('Rose' beside 'Rosa') is a word, not a slip
+            near = [c for c in one_letter_apart(rare, common, gaps) if counts[c] >= self.RATIO * n]
+            if near:
+                self.pairs[rare] = max(near, key=counts.__getitem__)
+        if self.pairs:
+            self._drop_unlikely(book, text, counts)
+        self.counts = counts
+        if self.pairs:
+            self.rx = re.compile(
+                r"(?<![^\W\d_])(?:" + "|".join(sorted(self.pairs, key=len, reverse=True)) + r")(?![^\W\d_])"
+            )
+
+    def _drop_unlikely(self, book, text: str, counts: Counter[str]) -> None:
+        """Keep a pair only if both are names (capitalised, also mid-sentence) and never meet in one paragraph."""
+        words = {w.lower() for pair in self.pairs.items() for w in pair}
+        lower = Counter(re.findall(r"(?<![^\W\d_])(?:" + "|".join(words) + r")(?![^\W\d_])", text))
+        self.pairs = {
+            r: c for r, c in self.pairs.items() if not lower[r.lower()] and lower[c.lower()] < 0.2 * counts[c]
+        }
+        if not self.pairs:
+            return
+        mid: Counter[str] = Counter()  # a name turns up mid-sentence; 'Hmm', 'Ugh', 'Clank' start their lines
+        usual = set(self.pairs.values())
+        for m in re.finditer(r"(?<![^\W\d_])(?:" + "|".join(usual) + r")(?![^\W\d_])", text):
+            mid[m.group()] += not at_sentence_start(text, m.start())
+        self.pairs = {r: c for r, c in self.pairs.items() if mid[c] >= 0.3 * counts[c]}
+        if not self.pairs:
+            return
+        rare_rx = re.compile(r"(?<![^\W\d_])(?:" + "|".join(self.pairs) + r")(?![^\W\d_])")
+        together = set()
+        for p in book.paragraphs():
+            for r in set(rare_rx.findall(p.text)):
+                if re.search(r"(?<![^\W\d_])" + self.pairs[r] + r"(?![^\W\d_])", p.text):
+                    together.add(r)  # 'Leo and Leon': two people
+        self.pairs = {r: c for r, c in self.pairs.items() if r not in together}
+
+    def check(self, para):
+        if self.rx is not None:
+            yield from super().check(para)
+
+    def fix(self, m, para):
+        rare = m.group()
+        common = self.pairs[rare]
+        return common, f"“{rare}” {self.counts[rare]}× or “{common}” {self.counts[common]}×", False

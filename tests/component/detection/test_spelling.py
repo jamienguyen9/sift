@@ -59,7 +59,8 @@ def test_name_aware_spelling(web):
     _, _, issues = web
     sp = {i.f.group: i for i in found(issues, "spelling")}
     assert sp["npehis"].replacement == "Nephis"  # the book's own name beats the dictionary
-    assert sp["sait"].replacement == "Saint" and "name" in sp["sait"].f.message
+    sait = found(issues, "name_variant", "Sait")  # a book name one letter off: listed once, with both counts
+    assert "sait" not in sp and sait[0].replacement == "Saint" and "“Saint” 26×" in sait[0].f.group
     leamed = sp["leamed"]  # the key stays the bare word: pressing i ignores exactly that word
     assert leamed.replacement == "learned" and leamed.default and "OCR" in leamed.f.message
     for ok in ("nephis", "glorps", "bloodred", "wha", "stro"):  # glorps: plural of a book word

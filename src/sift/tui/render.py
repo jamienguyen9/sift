@@ -7,7 +7,7 @@ from typing import Optional
 
 from rich.text import Text
 
-from sift.clean.issues import Issue, IssueGroup, Op
+from sift.clean.issues import TEXT_OPS, Issue, IssueGroup
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.tui.theme import style
 
@@ -32,7 +32,7 @@ def context(i: Issue, width: int = 70) -> Text:
     """Text around an issue, with the change shown in colour."""
     t, s, e = i.para.text, i.f.start, i.f.end
     out = Text(("…" if s > width else "") + t[max(0, s - width) : s].replace(V_BREAK, " "))
-    if i.f.op == Op.REPLACE and i.replacement is not None:
+    if i.f.op in TEXT_OPS and i.replacement is not None:
         out.append(vis(i.original) or "∅", style=style("sift-removed", "bold strike"))
         out.append(vis(i.replacement) or "∅", style=style("sift-added", "bold"))
     else:

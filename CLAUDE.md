@@ -148,6 +148,9 @@ New modules must be imported in `checkers/__init__.py`.
 - Page titles and table-of-contents labels are **meta paragraphs**. Only checkers with
   `meta_ok = True` run on them, and `book.paragraphs()` skips them.
 - Structural ops (`remove_block`, `merge_next`, `strip_invisible`) run after all text edits.
+- `issues.TEXT_OPS` are the ops whose edit is `text[start:end]` -> replacement: `REPLACE`, `RETITLE` (a
+  heading takes its title line, which goes after the edits) and `FOOTNOTE` (the cut becomes `apply.NOTE_MARK`,
+  then `add_footnotes` puts a numbered link there). Test `op in TEXT_OPS`, never `== Op.REPLACE`.
 - `Finding.op` is an `issues.Op` (a StrEnum, so saved scans still load). `scan()` turns an unknown op
   into a checker warning, and `apply_fixes` skips an op it has no handler for: it never guesses a delete.
 - The spelling checker learns from the whole book in `prepare()` before checking anything.

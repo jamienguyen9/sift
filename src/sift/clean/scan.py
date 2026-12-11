@@ -9,7 +9,7 @@ from typing import Callable, Iterator
 
 from sift.checkers import all_checkers
 from sift.checkers.base import SECTION_ORDER, Checker
-from sift.clean.issues import Finding, Issue, IssueGroup, Op
+from sift.clean.issues import TEXT_OPS, Finding, Issue, IssueGroup, Op
 from sift.common.config import Config
 from sift.epub.book import EpubBook
 
@@ -51,7 +51,7 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                     for f in c.check(para):
                         if f.op not in OPS:
                             raise ValueError(f"unknown op {f.op!r}")  # reported below like any checker error
-                        if f.op == Op.REPLACE:
+                        if f.op in TEXT_OPS:
                             if f.replacement is not None and para.text[f.start : f.end] == f.replacement:
                                 continue
                             if para.touches_virtual(f.start, f.end):
@@ -62,16 +62,14 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
             spans = [
                 (c.priority, f.start, f.end, f.op)
                 for c, f in found
-                if c.priority and (f.op == Op.REPLACE and f.end > f.start or f.op == Op.REMOVE_BLOCK)
+                if c.priority and (f.op in TEXT_OPS and f.end > f.start or f.op == Op.REMOVE_BLOCK)
             ]
             strong = Spans(spans) if spans else None  # most paragraphs have none
-            tail_cuts = {
-                (f.start, f.end) for c, f in found if c.priority and f.op == Op.REPLACE and f.replacement == ""
-            }
+            tail_cuts = {(f.start, f.end) for c, f in found if c.priority and f.op in TEXT_OPS and f.replacement == ""}
             for c, f in found:
                 if (
                     strong
-                    and f.op in (Op.REPLACE, Op.REMOVE_BLOCK, Op.STRIP_INVISIBLE)
+                    and f.op in (*TEXT_OPS, Op.REMOVE_BLOCK, Op.STRIP_INVISIBLE)
                     and any(
                         p > c.priority
                         and f.start <= e
@@ -83,7 +81,7 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                     )
                 ):
                     continue  # e.g. a 'misspelling' inside a watermark
-                if f.op == Op.REPLACE and (f.replacement or "")[-1:].isspace() and (f.end, len(para.text)) in tail_cuts:
+                if f.op in TEXT_OPS and (f.replacement or "")[-1:].isspace() and (f.end, len(para.text)) in tail_cuts:
                     continue  # a space added before junk that is cut to the end would be left dangling
                 d = c.default_selected if f.default is None else f.default
                 issues.append(Issue(next(ids), c, para, f, para.text[f.start : f.end], d))
