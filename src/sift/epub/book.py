@@ -288,9 +288,12 @@ class EpubBook:
                 out.append(href)
         # toc.ncx and the EPUB 3 nav page hold the chapter titles readers show.
         self.toc_docs = []
+        self.nav_href: Optional[str] = None  # the EPUB 3 nav page, in the spine or not
         for it in self.opf.iter(f"{{{OPF_NS}}}item"):
             href, mt = manifest[it.get("id")]
             is_nav = "nav" in (it.get("properties") or "").split()
+            if is_nav and href in self.data:
+                self.nav_href = href
             if (
                 href in self.data
                 and href not in out

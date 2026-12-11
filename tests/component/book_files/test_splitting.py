@@ -217,3 +217,21 @@ def test_obfuscated_fonts_are_rekeyed_for_each_volume(tmp_path):
         assert new[IDPF] != keys[IDPF]
         assert _xor(v.data["OEBPS/Fonts/a.otf"], new[IDPF], LENGTH[IDPF]) == plain
         assert _xor(v.data["OEBPS/Fonts/b.otf"], new[ADOBE], LENGTH[ADOBE]) == plain
+
+
+def test_a_nav_page_last_in_the_spine_goes_in_every_volume(tmp_path):
+    """Lord of the Mysteries lists nav.xhtml after the last chapter: volumes 1-7 lost it (EPUBCheck RSC-005)."""
+    book = EpubBook(make_chapters_epub(tmp_path / "Nav Last.epub", n=6, nav_last=True))
+    contents = read_contents(book)
+    assert "OEBPS/nav.xhtml" in contents.front and all("nav" not in h for c in contents.chapters for h in c.hrefs)
+    vols, _ = plan_volumes("1-3, 4-", contents)
+    outs = [tmp_path / "one.epub", tmp_path / "two.epub"]
+    write_volumes(book, contents, vols, "{title} Vol. {n}", outs)
+    for out in outs:
+        v = EpubBook(out)
+        assert v.nav_href == "OEBPS/nav.xhtml" and v.spine[-1] == "OEBPS/nav.xhtml"
+        with zipfile.ZipFile(out) as z:
+            nav = z.read("OEBPS/nav.xhtml").decode()
+        kept = [h for h in v.spine if "/ch" in h]
+        assert all(h.split("OEBPS/")[1] in nav for h in kept)  # its links point at this volume's chapters only
+        assert "ch5" not in nav if out.name == "one.epub" else "ch2" not in nav

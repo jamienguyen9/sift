@@ -129,8 +129,9 @@ def chapter_number(label: str) -> Optional[int]:
 def read_contents(book: EpubBook) -> Contents:
     """Work out the chapters and their numbers: from their titles when most have one and they
     never go down, else by position. Unnumbered files after chapter 1 (side stories) join
-    the chapter before them."""
-    spine = book.spine
+    the chapter before them. The nav page goes in every volume, wherever the spine has it."""
+    nav = [h for h in book.spine if h == book.nav_href]  # last in some books: not the last chapter's
+    spine = [h for h in book.spine if h != book.nav_href]
     toc = toc_labels(book)
     labels = [toc.get(h) or _heading(book, h) or posixpath.splitext(posixpath.basename(h))[0] for h in spine]
     nums = [chapter_number(x) for x in labels]
@@ -143,12 +144,12 @@ def read_contents(book: EpubBook) -> Contents:
                 chapters.append(Chapter(n, label, [href]))
             else:  # unnumbered page or second part of the same chapter
                 chapters[-1].hrefs.append(href)
-        return Contents(spine[:first], chapters, True)
+        return Contents(spine[:first] + nav, chapters, True)
     front = []
     if spine and ("cover" in spine[0].lower() or labels[0].lower() == "cover"):
         front = spine[:1]
     rest = [(h, x) for h, x in zip(spine, labels) if h not in front]
-    return Contents(front, [Chapter(k, x, [h]) for k, (h, x) in enumerate(rest, 1)], False)
+    return Contents(front + nav, [Chapter(k, x, [h]) for k, (h, x) in enumerate(rest, 1)], False)
 
 
 # Planning volumes
