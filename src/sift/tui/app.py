@@ -57,7 +57,7 @@ class FixerApp(SiftApp[Result]):
             self.exit(f"Could not open {self.src.name}: {result.error}")
             return
         self.scanned = result
-        if not result.issues and not result.markup:
+        if not result.issues and not result.markup and not result.replayed:
             self.exit((result, None))
             return
         self._review(result)

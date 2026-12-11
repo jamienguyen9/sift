@@ -100,6 +100,7 @@ them, or Ctrl+P to search every action by name.
 | `b` | Clean the marked books without reviewing them (see below) |
 | `m` | Edit the highlighted book's metadata |
 | `v` | Split the highlighted book into volumes (not shown in the footer) |
+| `d` | Update the highlighted book from a newer download: only new chapters to review (see [Update from a newer download](#update-from-a-newer-download); not shown in the footer) |
 | `k` | Copy the marked books (or the highlighted one) to your Kobo, then eject it |
 | `f` | Fonts: install font families on your Kobo, remove old ones |
 | `n` | Rename the marked books (or the highlighted one) from their metadata |
@@ -164,6 +165,7 @@ standard error, so `sift book.epub --report-only > report.txt` holds just the re
 | `--format epub\|kepub` | Output format for `--auto` (default: your setting, else the book's own format) |
 | `--skip CHECK[:GROUP]` | With `--auto`: leave out these fixes, e.g. `--skip 'repeat:was was'` (repeatable) |
 | `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo (as KEPUB if your settings say, or as `--format` says; your local files keep their format), then eject it as your settings say |
+| `--update CLEANED` | The book is a newer download of `CLEANED`: repeat its fixes and metadata, review only new text |
 | `--no-cache` / `--clear-cache` | Scan again / delete all saved scans |
 | `--test-rules` | Show what your rules would change in a book, change nothing (see Your rules) |
 | `--rules FILE` / `--no-rules` | Use another rules file / skip your rules for this run |
@@ -288,6 +290,19 @@ to each book; a book that fails is left untouched and the rest carry on.
 
 From the shell: `sift --auto *.epub` cleans each file to `name.fixed.epub` the same way
 (`--format kepub` to choose the format).
+
+### Update from a newer download
+
+A web novel keeps growing: you clean 866 chapters, and a month later the site has 900. Download
+the new copy and press `d` on the cleaned book in the library (or run
+`sift new.epub --update old.fixed.epub`). Sift scans the download and, for every paragraph it
+has seen before, does exactly what you did last time: the fixes you ticked, typed or left alone.
+Only findings in new or changed text are left for review, the cleaned book's title, authors and
+series are kept, and the result takes the cleaned book's place (which moves to `old/`).
+
+This reads the change log of the last clean: in `old/` (library) or `changes/` (one file).
+Logs record a short fingerprint of each paragraph; a library log from before that is read
+together with the original beside it in `old/`.
 
 ### Rename from metadata
 

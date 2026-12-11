@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import shutil
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -14,17 +15,18 @@ from sift.clean.apply import apply_fixes
 from sift.clean.cache import load_scan, save_choices, save_scan, scan_key
 from sift.clean.issues import Issue, IssueGroup, Op
 from sift.clean.markup import MarkupFix, markup_summary, repair_markup
+from sift.clean.replay import all_paragraphs, declined_string, load_decisions, para_hash, replay, seen_string
 from sift.clean.rules import load_rules
 from sift.clean.scan import group_issues, scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config, default_ignore_file, legacy_ignore_file, read_words
 from sift.common.errors import EpubError
-from sift.common.filenames import fmt_of, shown_name, side_file, with_format
+from sift.common.filenames import book_stem, fmt_of, shown_name, side_file, with_format
 from sift.common.textutil import normalize_lang
 from sift.device.kobo import Kobo, eject, find_kobo, send
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
-from sift.epub.metadata import BookMeta, MetadataError, apply_metadata
+from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
 from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
 from sift.files.library import OLD_DIR, file_stamp, replace_with_many, write_in_place
@@ -76,6 +78,7 @@ class ScanOptions:
     rules: Optional[str] = None
     no_rules: bool = False
     no_cache: bool = False
+    update: Optional[str] = None  # a cleaned copy of this book: repeat its decisions (update_from)
 
     @classmethod
     def from_args(cls, a: argparse.Namespace) -> ScanOptions:
@@ -103,6 +106,7 @@ class Scanned:
     send_kobo: bool = False  # copy the result to a connected Kobo and eject it
     stamp: tuple[int, int] = (0, 0)  # the file's size and change time when it was read
     markup_fixes: list[MarkupFix] = field(default_factory=list)  # what markup sums up
+    replayed: set[int] = field(default_factory=set)  # picks repeated from the last clean (update_from)
 
     def stats(self) -> str:
         """'24450 issues in 251 groups, 2338 documents, 5023973 words (language: en-US)'."""
@@ -134,6 +138,8 @@ class Outcome:
     meta_changes: list[str]
     how: str  # 'epub writer', 'kepubify', 'built-in converter (kepubify failed: ...)'
     problem: str = ""  # why the preferred converter wasn't used (empty when all went to plan)
+    seen: str = ""  # hashes of every paragraph decided on, for the next update (replay.seen_string)
+    declined: str = ""  # hashes of the findings offered and not picked (replay.declined_string)
 
 
 @dataclass
@@ -201,7 +207,7 @@ def scan_book(
     progress("Checking page structure", 0, 1)
     fixes = repair_markup(book, apply=False)
     warnings = [Report(f"warning: {w}", "warning") for w in dict.fromkeys(cfg.warnings + book.errors)]
-    return Scanned(
+    s = Scanned(
         book,
         cfg,
         issues,
@@ -211,6 +217,52 @@ def scan_book(
         warnings + notes,
         stamp=stamp,
         markup_fixes=fixes,
+    )
+    if opts.update:
+        progress("Repeating the last clean", 0, 1)
+        report = update_from(s, Path(opts.update).expanduser())
+        if report.level == "error":
+            raise EpubError(report.text)
+        s.notes.append(report)
+    return s
+
+
+def find_log(previous: Path) -> Optional[Path]:
+    """The newest change log for a cleaned book: changes/ beside it (one-file mode), old/ beside it
+    (library mode, named after the original), or the .changes.json itself."""
+    if previous.name.endswith(".changes.json"):
+        return previous if previous.is_file() else None
+    stem = book_stem(previous.name)
+    names = re.compile(re.escape(stem) + r"(?:\.fixed)?(?: \(\d+\))?")  # 'Book.fixed', 'Book (2)'
+    found = [side_file(previous, ".changes.json"), log_path(previous)]
+    for folder in (previous.parent / CHANGES_DIR, previous.parent / OLD_DIR):
+        if folder.is_dir():
+            found += [f for f in folder.glob("*.changes.json") if names.fullmatch(book_stem(f.name[:-13]))]
+    logs = [f for f in found if f.is_file()]
+    return max(logs, key=lambda f: f.stat().st_mtime) if logs else None
+
+
+def update_from(s: Scanned, previous: Path) -> Report:
+    """Make s a newer download of the cleaned book previous: repeat its decisions (and keep its
+    metadata) for text seen before, and leave only findings in new text to review."""
+    log = find_log(previous)
+    if log is None:
+        return Report(f"No change log found for {shown_name(previous)}: was it cleaned with Sift?", "error")
+    try:
+        decisions = load_decisions(log, s.cfg.base_lang)
+        if not previous.name.endswith(".changes.json"):
+            s.meta_edit = read_metadata(EpubBook(previous))  # titles and authors you set by hand
+            s.meta_edit.new_cover = None
+    except (EpubError, MetadataError) as e:
+        return Report(f"Cannot update from {shown_name(previous)}: {e}", "error")
+    if not decisions.seen & {para_hash(p.text) for p in s.book.paragraphs()}:  # story text, not a title
+        s.meta_edit = None
+        return Report(f"{shown_name(previous)} shares no text with this book: is it the same story?", "error")
+    s.replayed, new = replay(s.issues, decisions)
+    s.sections = group_issues(new)
+    return Report(
+        f"Repeated {len(s.replayed)} fix(es) from the last clean ({log.name}); "
+        f"{len(new)} finding(s) in new or changed text to review."
     )
 
 
@@ -272,14 +324,17 @@ def save_review(s: Scanned, r: ReviewResult, opts: ScanOptions) -> list[Report]:
 def apply_and_write(s: Scanned, choice: Choice, out: Path) -> Outcome:
     """Apply the chosen fixes and write the book to out (EPUB or KEPUB)."""
     chosen_ids, fmt, repair = choice
+    chosen_ids = chosen_ids | s.replayed
+    seen = seen_string(all_paragraphs(s.book))  # before fixing: the texts the next download is compared with
+    declined = declined_string(i for i in s.issues if i.id not in chosen_ids)
     applied, skipped = apply_fixes((i for i in s.issues if i.id in chosen_ids), s.book)
     markup_fixes = repair_markup(s.book, apply=True) if repair else []
     meta_changes = apply_metadata(s.book, s.meta_edit) if s.meta_edit else []
     if fmt == "kepub":
         made = make_kepub(s.book, out)
-        return Outcome(applied, skipped, markup_fixes, meta_changes, str(made), made.problem)
+        return Outcome(applied, skipped, markup_fixes, meta_changes, str(made), made.problem, seen, declined)
     write_epub(s.book, out)
-    return Outcome(applied, skipped, markup_fixes, meta_changes, "epub writer")
+    return Outcome(applied, skipped, markup_fixes, meta_changes, "epub writer", seen=seen, declined=declined)
 
 
 def backup(out: Path) -> Optional[Path]:
@@ -323,13 +378,16 @@ def write_log(path: Path, outcome: Outcome) -> Optional[str]:
             "from": i.original,
             "to": i.replacement,
             "context": i.snippet(),
+            "para": para_hash(i.para.text),  # so a newer download can repeat this (clean/replay.py)
         }
         for i in outcome.applied
     ]
     log += [
         {"doc": f.doc, "check": "markup", "group": f.kind, "op": "markup", "to": f.detail} for f in outcome.markup_fixes
     ]
-    return write_change_log(path, {"applied": log, "skipped": outcome.skipped, "metadata": outcome.meta_changes})
+    data = {"applied": log, "skipped": outcome.skipped, "metadata": outcome.meta_changes}
+    data |= {"seen": outcome.seen, "declined": outcome.declined}
+    return write_change_log(path, data)
 
 
 def summary(outcome: Outcome) -> str:
