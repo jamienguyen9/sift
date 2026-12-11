@@ -56,18 +56,20 @@ class PathSuggester(Suggester):
 
 
 class PathScreen(ModalScreen[Optional[Path]]):
-    """Ask for a folder (the books library, or your fonts)."""
+    """Ask for a folder (the books library, or your fonts), or with want_file an EPUB file."""
 
     DEFAULT_CSS = "PathScreen { align: center middle; }" + DIALOG_CSS + "#error { color: $error; }"
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, current: Optional[Path] = None, prompt: str = "Folder with your EPUB files:") -> None:
+    def __init__(
+        self, current: Optional[Path] = None, prompt: str = "Folder with your EPUB files:", want_file: bool = False
+    ) -> None:
         super().__init__()
-        self.current, self.prompt = current, prompt
+        self.current, self.prompt, self.want_file = current, prompt, want_file
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog", classes="modal-body") as box:
-            box.border_title = "Choose a folder"
+            box.border_title = "Choose a book" if self.want_file else "Choose a folder"
             yield Label(Text(self.prompt))
             yield Input(
                 value=str(self.current) if self.current else "",
@@ -82,13 +84,17 @@ class PathScreen(ModalScreen[Optional[Path]]):
         self.query_one(Input).focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter: accept the folder if it exists."""
+        """Enter: accept the folder (or EPUB file) if it exists."""
         event.stop()
-        folder = Path(os.path.expanduser(event.value.strip()))
-        if not event.value.strip() or not folder.is_dir():
-            self.query_one("#error", Label).update(Text(f"Not a folder: {event.value.strip() or '(empty)'}"))
+        path = Path(os.path.expanduser(event.value.strip()))
+        if self.want_file:
+            ok, what = path.is_file() and path.name.lower().endswith(".epub"), "Not an EPUB file"
+        else:
+            ok, what = path.is_dir(), "Not a folder"
+        if not event.value.strip() or not ok:
+            self.query_one("#error", Label).update(Text(f"{what}: {event.value.strip() or '(empty)'}"))
             return
-        self.dismiss(folder.resolve())
+        self.dismiss(path.resolve())
 
     def action_cancel(self) -> None:
         """Esc: close without changing the folder."""

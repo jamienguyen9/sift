@@ -57,6 +57,7 @@ src/sift/
     prune.py          remove whole chapter files and fix spine, contents, links (split + duplicates)
     obfuscation.py    embedded-font obfuscation keys; split re-keys fonts for each volume's new id
   clean/              finding and fixing text problems
+    replay.py         --update / library d: a newer download repeats the last clean's decisions (paragraph hashes)
     issues.py         Finding, Issue, IssueGroup
     scan.py           run checkers, group results
     apply.py          apply selected issues to the lxml trees
@@ -221,6 +222,9 @@ New modules must be imported in `checkers/__init__.py`.
   so two Sift windows take turns. Check-then-move code (`unique_path`, and `swap_in`, which also
   reports the file it displaced) must sit inside it. `locks.register`/`others` tell a window
   when another has the folder open.
+- Change logs carry `"seen"` (one string of 12-hex paragraph hashes) and a `"para"` hash per change, taken
+  from the text as scanned: `replay` decides a finding in a seen paragraph as last time (exact match, else
+  the typed text) and sets `Issue.default`; `Scanned.replayed` holds those ids, `sections` only new findings.
 - Saving in place checks `session.file_stamp` against the one taken when the book was read, so
   a book changed by another program meanwhile is never overwritten.
 - `settings.save_settings` returns a message instead of raising: a read-only config folder

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -94,7 +95,7 @@ GUIDE = (
 
 # Library keys only work while the library itself is showing (not under the review screen)
 LIBRARY_ACTIONS = {
-    "mark", "mark_all", "batch", "edit_metadata", "split", "send_kobo", "rename", "search", "fonts",
+    "mark", "mark_all", "batch", "edit_metadata", "split", "update", "send_kobo", "rename", "search", "fonts",
     "rules", "sort", "settings", "change_folder", "refresh", "quit_app", "help",
 }  # fmt: skip
 
@@ -114,6 +115,9 @@ class LibraryApp(SiftApp[None]):
         Binding("b", "batch", "Clean marked", tooltip="clean the marked books with the default fixes, no review"),
         Binding("m", "edit_metadata", "Metadata", tooltip="title, authors, series, cover..."),
         Binding("v", "split", "Split", show=False, tooltip="split a huge book into volumes by chapter ranges"),
+        Binding(
+            "d", "update", "Update", show=False, tooltip="clean a newer download like this book; review only new text"
+        ),
         Binding("k", "send_kobo", "Kobo", tooltip="copy the marked (or highlighted) books to your Kobo"),
         Binding("n", "rename", "Rename", show=False, tooltip="rename files from their metadata"),
         Binding("f", "fonts", "Fonts", show=False, tooltip="install fonts on your Kobo"),
@@ -432,7 +436,7 @@ class LibraryApp(SiftApp[None]):
         s: Scanned = result
         for note in s.notes:
             self.notify(note.text, severity=note.level, timeout=8)
-        if not s.issues and not s.markup:
+        if not s.issues and not s.markup and not s.replayed:
             self.notify(f"{shown_name(path)}: nothing to fix.")
             return
         self.push_screen(ReviewScreen(s), lambda r: self._reviewed(path, s, r))
@@ -487,6 +491,32 @@ class LibraryApp(SiftApp[None]):
         self.notify(f"Sorted by {self.sort}." + (f" Not remembered: {problem}" if problem else ""))
 
     # Metadata
+
+    def action_update(self) -> None:
+        """d: clean a newer download of the highlighted book the same way; it takes the book's place."""
+        path = self._target()
+        if path is None:
+            return
+        downloads = Path.home() / "Downloads"
+        prompt = f"Newer download of {shown_name(path)} (an .epub file):"
+        start = Path(home_short(downloads)) if downloads.is_dir() else None
+        self.push_screen(PathScreen(start, prompt, want_file=True), lambda new: self._update_from(path, new))
+
+    def _update_from(self, path: Path, new: Optional[Path]) -> None:
+        if new is None:
+            return
+        if self.busy:
+            self.notify("Still working on the last job. Please wait.", severity="warning")
+            return
+        options = replace(self.options, update=str(path))
+
+        def scan(progress) -> Scanned:
+            s = scan_book(new, options, progress, self.defaults)
+            s.stamp = file_stamp(path)  # saving replaces the library book: it must not change meanwhile
+            return s
+
+        job = WorkScreen(f"Opening {shown_name(new)}", scan, can_stop=True)
+        self.push_screen(job, lambda result: self._scanned(path, result))
 
     def action_edit_metadata(self) -> None:
         """m: edit the highlighted book's title, authors, series, cover..."""

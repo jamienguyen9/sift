@@ -143,6 +143,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-rules", action="store_true", help="don't use your find-and-replace rules")
     ap.add_argument("--test-rules", action="store_true", help="show what your rules would change in a book")
     ap.add_argument("--no-cache", action="store_true", help="scan again even if this book was scanned before")
+    ap.add_argument(
+        "--update",
+        metavar="CLEANED",
+        help="the book is a newer download of CLEANED: repeat its fixes, review only new text",
+    )
     ap.add_argument("--clear-cache", action="store_true", help="delete all saved scans")
     ap.add_argument("--report-only", action="store_true", help="print grouped report and exit")
     ap.add_argument(
@@ -579,6 +584,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     if len(a.epub) > 1 and not a.auto:
         print("To clean several files at once, add --auto (no review screen).", file=sys.stderr)
+        return 2
+    if a.update and (len(a.epub) != 1 or a.meta or a.set or a.chapters or a.split or a.test_rules):
+        print(
+            "--update takes one newer download to clean, like: sift new.epub --update old.fixed.epub", file=sys.stderr
+        )
+        return 2
+    if a.update and not Path(a.update).expanduser().exists():
+        print(f"File not found: {a.update}", file=sys.stderr)
         return 2
     if (a.skip or a.to_kobo) and not a.auto:
         print("--skip and --to-kobo need --auto (or --to-kobo with --fonts).", file=sys.stderr)

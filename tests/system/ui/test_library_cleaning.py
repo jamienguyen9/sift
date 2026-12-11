@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import zipfile
 
-from samples import CH1, make_epub
+from textual.widgets import Input
+
+from samples import CH1, make_epub, make_toc_epub
 from sift import cli, session
+from sift.epub.book import EpubBook
 from sift.files.settings import Defaults, get_library, save_defaults, set_library
 from sift.session import BatchRequest
 from sift.tui.library import LibraryApp
+from sift.tui.paths import PathScreen
 from sift.tui.review import ReviewScreen
 from uihelp import messages, settle
 
@@ -120,3 +124,44 @@ async def test_rename_after_cleaning_in_library(tmp_path):
     notes = await clean_in_library(lib)
     assert sorted(p.name for p in lib.iterdir()) == ["T.epub", "old"]
     assert any(n.endswith(" Renamed to T.") for n in notes)
+
+
+async def test_library_update_from_a_newer_download(tmp_path):
+    old = ["<h1>Chapter 1</h1><p>He waited... and waited.</p>"]
+    lib, downloads = tmp_path / "Books", tmp_path / "Downloads"
+    lib.mkdir()
+    downloads.mkdir()
+    make_toc_epub(lib / "Book.epub", old)
+    await clean_in_library(lib)  # the first clean: original and its log go to old/
+    new = make_toc_epub(downloads / "book-new.epub", old + ["<h1>Chapter 2</h1><p>Dawn came... at last.</p>"])
+    app = LibraryApp(lib)
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, PathScreen)
+        app.screen.query_one(Input).value = str(downloads / "nothing.txt")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, PathScreen)  # not an EPUB: asked again
+        app.screen.query_one(Input).value = str(new)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert isinstance(app.screen, ReviewScreen)
+        review = [i for gs in app.screen.s.sections.values() for g in gs for i in g.issues]
+        assert {i.para.text for i in review} == {"Dawn came... at last."}  # only the new chapter
+        await pilot.press("ctrl+a")
+        await pilot.pause()
+        await pilot.click("#epub")
+        await settle(pilot)
+        notes = messages(app)
+    book = EpubBook(lib / "Book.epub")
+    book.load("en")
+    assert [p.text for p in book.paragraphs()][1::2] == ["He waited… and waited.", "Dawn came… at last."]
+    assert sorted(p.name for p in (lib / "old").iterdir()) == [
+        "Book (2).epub",  # the copy cleaned before
+        "Book (2).epub.changes.json",
+        "Book.epub",
+        "Book.epub.changes.json",
+    ]
+    assert new.exists() and any(n.startswith("Repeated ") for n in notes)  # the download stays
