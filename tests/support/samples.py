@@ -326,8 +326,8 @@ def _chapter_title(k: int, numbered: bool) -> str:
     return f"Chapter {k}: Part {k}" if numbered else f"The Road Goes On ({k})"
 
 
-def make_chapters_epub(path: Path, n: int = 12, numbered: bool = True) -> Path:
-    """A book with n chapters for split tests (see the comment above)."""
+def make_chapters_epub(path: Path, n: int = 12, numbered: bool = True, nav_last: bool = False) -> Path:
+    """A book with n chapters for split tests (see the comment above); nav_last puts nav.xhtml last in the spine."""
     chapters = [(f"Text/ch{k}.xhtml", _chapter_title(k, numbered)) for k in range(1, n + 1)]
     chapters.insert(2, ("Text/side.xhtml", "Side Story"))
     items = "".join(
@@ -347,7 +347,7 @@ def make_chapters_epub(path: Path, n: int = 12, numbered: bool = True) -> Path:
 <item id="cov" href="Images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>
 <item id="img3" href="Images/map.png" media-type="image/png"/>
 <item id="css" href="Styles/s.css" media-type="text/css"/>{items}</manifest>
-<spine toc="ncx"><itemref idref="cp"/><itemref idref="toc"/>{spine}</spine>
+<spine toc="ncx"><itemref idref="cp"/><itemref idref="toc"/>{spine}{'<itemref idref="nav"/>' if nav_last else ""}</spine>
 <guide><reference type="text" title="Start" href="Text/ch1.xhtml"/></guide></package>"""
     links = "".join(f'<li><a href="{h.split("/")[1]}">{t}</a></li>' for h, t in chapters)
     nav_links = "".join(f'<li><a href="{h}">{t}</a></li>' for h, t in chapters)
