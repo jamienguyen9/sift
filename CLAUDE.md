@@ -91,7 +91,8 @@ tests/                by test level, then feature (README.md there is the test p
                       robustness/, security/, regression/. Each folder is a pytest marker (pytest -m system).
                       Test module names must stay unique. Helpers: conftest.py, support/ (samples.py,
                       font_samples.py, uihelp.py)
-assets/             the logo (sift.svg, PNG sizes) and the launcher's desktop entry
+assets/             the logo (sift.svg, PNG sizes), the launcher's desktop entry, and screenshots/ (README
+                    images; make_screenshots.py redraws them from a made-up library)
 flake.nix           Nix package (+ sift-full with grammar), dev shell, overlay, checks
 uv.lock             exact, hashed versions for development and CI (regenerate with `uv lock`)
 .github/            CI (tests, lint, pip-audit, nix), Dependabot, weekly flake.lock update
