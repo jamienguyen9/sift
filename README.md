@@ -144,6 +144,9 @@ sift book.epub                 # writes book.fixed.epub next to the original
 sift book.epub --report-only   # print the grouped report, change nothing
 ```
 
+Each fixed copy gets a change log listing every edit, saved as `changes/book.fixed.epub.changes.json`
+in a `changes/` folder beside it (made when needed), so the folder of books holds only books.
+
 Each run does one thing: options that pick what Sift does (`--auto`, `--report-only`, `--meta`/`--set`,
 `--chapters`, `--split`, `--test-rules`, `--fonts`, `--dir`...) can't be combined, and Sift says so
 instead of guessing. The report goes to standard output; progress bars, notes and warnings go to
@@ -266,7 +269,8 @@ sift book.epub --set series="Long Road" --set series_index=2 --set cover=~/cover
 Works with EPUB 2 and EPUB 3. Series are written both the calibre way (read by Kobo) and the
 EPUB 3 way. Illustrators, translators and other contributors are kept when you change the
 authors. A new cover of a different image type gets the right file extension, and the cover page
-is updated to point at it. Each change is listed in the `.changes.json` log.
+is updated to point at it. Each change is listed in the `.changes.json` log (in `old/` in library
+mode, in `changes/` beside the new file in one-file mode).
 
 ### Clean several books unattended
 
