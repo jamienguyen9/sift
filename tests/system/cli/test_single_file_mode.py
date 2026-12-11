@@ -59,7 +59,8 @@ def test_single_file_mode_still_writes_fixed_copy(tmp_path, monkeypatch):
     fake_review(monkeypatch, "epub")
     assert cli.main([str(book), "--no-spelling"]) == 0
     assert (tmp_path / "Story.fixed.epub").exists() and (tmp_path / "Story.epub").exists()
-    assert (tmp_path / "Story.fixed.epub.changes.json").exists()
+    assert (tmp_path / "changes" / "Story.fixed.epub.changes.json").exists()
+    assert not list(tmp_path.glob("*.json"))  # the log stays out of the books' folder
 
 
 async def test_single_file_app_scans_then_reviews(tmp_path):
@@ -84,7 +85,7 @@ def test_set_writes_fixed_copy(tmp_path, capsys):
     assert src.read_bytes() == before  # the original is never changed in one-file mode
     meta = read_metadata(EpubBook(tmp_path / "Story.fixed.epub"))
     assert (meta.title, meta.authors) == ("New", ["Ann", "Bob"])
-    log = json.loads((tmp_path / "Story.fixed.epub.changes.json").read_text())
+    log = json.loads((tmp_path / "changes" / "Story.fixed.epub.changes.json").read_text())
     assert len(log["metadata"]) == 2
     assert "Wrote" in capsys.readouterr().out
 
@@ -121,7 +122,7 @@ def test_review_metadata_is_saved_with_fixes(tmp_path, monkeypatch):
     monkeypatch.setattr(FixerApp, "run", review)
     assert cli.main([str(src), "--no-spelling"]) == 0
     assert read_metadata(EpubBook(tmp_path / "Story.fixed.epub")).title == "Renamed"
-    log = json.loads((tmp_path / "Story.fixed.epub.changes.json").read_text())
+    log = json.loads((tmp_path / "changes" / "Story.fixed.epub.changes.json").read_text())
     assert log["metadata"] == ["title: T → Renamed"]
 
 

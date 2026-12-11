@@ -19,7 +19,7 @@ from sift.clean.issues import IssueGroup
 from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
 from sift.common.config import default_ignore_file
 from sift.common.errors import EpubError
-from sift.common.filenames import fmt_of, side_file, unique_path
+from sift.common.filenames import fmt_of, unique_path
 from sift.common.textutil import normalize_lang
 from sift.device.kobo import eject, find_kobo
 from sift.epub.book import EpubBook
@@ -34,6 +34,7 @@ from sift.session import (
     ScanOptions,
     apply_and_write,
     backup,
+    log_path,
     send_to_kobo,
     summary,
     write_change_log,
@@ -256,7 +257,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error writing output: {e}", file=sys.stderr)
         return 1
-    warning = write_log(side_file(out, ".changes.json"), outcome)
+    warning = write_log(log_path(out), outcome)
     if warning:
         print(warning, file=sys.stderr)
     print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
@@ -289,7 +290,7 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    warning = write_change_log(side_file(out, ".changes.json"), {"metadata": changes})
+    warning = write_change_log(log_path(out), {"metadata": changes})
     if warning:  # the book itself is written
         print(warning, file=sys.stderr)
     print("\n".join(f"  {c}" for c in changes))
@@ -320,7 +321,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error with {src.name}: {e}", file=sys.stderr)
         return 1
-    warning = write_log(side_file(out, ".changes.json"), outcome)
+    warning = write_log(log_path(out), outcome)
     if warning:
         print(warning, file=sys.stderr)
     print(f"{summary(outcome)}. Wrote {out} via {outcome.how}.")

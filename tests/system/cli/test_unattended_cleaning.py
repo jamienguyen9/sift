@@ -29,7 +29,7 @@ def test_auto_can_skip_fixes(tmp_path, capsys):
     book = make_epub(tmp_path / "b.epub", ch1=CH1)
     assert cli.main([str(book), "--auto", "--no-spelling", "--skip", "repeat:the the", "--skip", "nosuch"]) == 0
     assert "--skip nosuch matched nothing" in capsys.readouterr().err
-    log = json.loads((tmp_path / "b.fixed.epub.changes.json").read_text("utf-8"))["applied"]
+    log = json.loads((tmp_path / "changes" / "b.fixed.epub.changes.json").read_text("utf-8"))["applied"]
     assert log and not [c for c in log if c["group"] == '"the the"']
 
 
@@ -77,3 +77,14 @@ def test_auto_says_when_it_kept_the_earlier_output(tmp_path, capsys):
     assert "Kept the earlier output" not in capsys.readouterr().out  # red herring: nothing to keep yet
     assert cli.main([str(book), "--auto", "--no-spelling"]) == 0
     assert "Kept the earlier output as b.fixed.epub.bak" in capsys.readouterr().out
+
+
+def test_change_log_goes_in_a_changes_folder_and_never_blocks_the_book(tmp_path, capsys):
+    book = make_epub(tmp_path / "b.epub", ch1=CH1)
+    (tmp_path / "changes").write_text("a file, not a folder")  # red herring: the log can't be saved
+    assert cli.main([str(book), "--auto", "--no-spelling"]) == 0
+    assert (tmp_path / "b.fixed.epub").exists() and "could not save the change log" in capsys.readouterr().err
+    (tmp_path / "changes").unlink()
+    out = tmp_path / "out"
+    assert cli.main([str(book), "--auto", "--no-spelling", "-o", f"{out}/"]) == 0
+    assert (out / "changes" / "b.fixed.epub.changes.json").exists() and not list(out.glob("*.json"))

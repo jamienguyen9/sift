@@ -293,9 +293,18 @@ def backup(out: Path) -> Optional[Path]:
     return bak
 
 
+CHANGES_DIR = "changes"
+
+
+def log_path(out: Path) -> Path:
+    """Where one-file mode keeps out's change log: a changes/ folder beside it, not among the books."""
+    return side_file(out.parent / CHANGES_DIR / out.name, ".changes.json")
+
+
 def write_change_log(path: Path, data: dict) -> Optional[str]:
     """Save a change log as JSON. Returns a warning if that failed (the book itself is already written)."""
     try:
+        path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
     except OSError as e:
         return f"warning: could not save the change log {path.name}: {e}"
