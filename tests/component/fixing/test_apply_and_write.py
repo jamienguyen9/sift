@@ -215,3 +215,39 @@ def test_snippets_say_something_for_merges_and_empty_paragraphs(tmp_path):
 
     assert "words of [joins the next paragraph] the sentence." in issue("the last words of", "merge_next").snippet()
     assert issue("  ", "note").snippet() == "(empty paragraph)"
+
+
+def test_a_kepub_cleaned_again_keeps_one_set_of_kobo_markup(tmp_path, monkeypatch):
+    """kepubify run on a KEPUB added a second 'kobostylehacks' block to every page (EPUBCheck doubled)."""
+    first = tmp_path / "b.kepub.epub"
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    book.load("en")
+    make_kepub(book, first)  # kepubify hidden: the built-in converter
+    fake = tmp_path / "kepubify"
+    fake.write_text('#!/bin/sh\ntouch "$(dirname "$0")/called"\nfor last; do :; done\ncp "$last" "$2"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake) if name == "kepubify" else None)
+    again = EpubBook(first)
+    again.load("en")
+    assert make_kepub(again, tmp_path / "again.kepub.epub").tool == "built-in converter"
+    assert not (tmp_path / "called").exists()
+    with zipfile.ZipFile(tmp_path / "again.kepub.epub") as z:
+        pages = [z.read(n).decode() for n in z.namelist() if n.endswith(".xhtml") and "koboSpan" in z.read(n).decode()]
+    assert pages and all(p.count("div#book-inner {") == 1 and p.count('id="book-columns"') == 1 for p in pages)
+    plain = EpubBook(make_epub(tmp_path / "c.epub"))
+    plain.load("en")
+    assert make_kepub(plain, tmp_path / "c.kepub.epub").tool == "kepubify"  # a plain EPUB still gets kepubify
+
+
+def test_a_converted_page_without_text_is_not_wrapped_twice():
+    from sift.epub.book import xml_parser
+    from sift.epub.kepub import kepubify_tree
+
+    page = etree.fromstring(
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><div id="book-columns"><div id="book-inner">'
+        '<svg xmlns="http://www.w3.org/2000/svg"/></div></div></body></html>',
+        xml_parser(),
+    ).getroottree()
+    before = etree.tostring(page)
+    kepubify_tree(page)
+    assert etree.tostring(page) == before

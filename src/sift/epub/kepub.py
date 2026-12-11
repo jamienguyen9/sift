@@ -39,8 +39,8 @@ def kepubify_tree(tree: etree._ElementTree) -> None:
         return f"{{{ns}}}{t}" if ns else t
 
     body = tree.xpath("//*[local-name()='body']")
-    if not body or tree.xpath("//*[@class='koboSpan']"):
-        return
+    if not body or tree.xpath("boolean(//*[@class='koboSpan'] | //*[@id='book-columns'])"):
+        return  # converted before (a cover page has the wrapper but no text to span)
     body = body[0]
     st = {"p": 0, "s": 0}
 
@@ -110,13 +110,18 @@ class Converted(NamedTuple):
         return f"{self.tool} ({self.problem})" if self.problem else self.tool
 
 
+def already_kepub(book: EpubBook) -> bool:
+    """True if the pages already carry Kobo's sentence spans: a KEPUB cleaned again."""
+    return any(d.in_spine and d.tree.xpath("boolean(//*[@class='koboSpan'])") for d in book.docs)
+
+
 def make_kepub(book: EpubBook, out: Path) -> Converted:
     """Write a KEPUB to out. Returns which converter was used (and why kepubify wasn't)."""
     book.use_xhtml()  # Kobo's KEPUB engine reads XHTML only
     point_at_cover_image(book)
     exe = shutil.which("kepubify")
     why = ""
-    if exe:
+    if exe and not already_kepub(book):  # kepubify would add its style block to every page again
         with tempfile.TemporaryDirectory() as td:
             fixed = Path(td) / "fixed.epub"
             target = Path(td) / "converted.kepub.epub"
