@@ -54,7 +54,7 @@ PROMO_LINK_RX = re.compile(
 
 
 # '(T/N: Oppa means older brother)', '[TL Note: …]', or a line 'TLN: …' of its own
-NOTE_LABEL = r"(?:t/n|tn|tln|tl\s?note|translator'?s?\s+note)\s*[:：.\-]\s*"
+NOTE_LABEL = r"(?:t/n|tn|tln|tl\s?note|translator'?s?\s+note)\s*(?:[:：]|[.\-](?=\s))\s*"  # 'TN-42' is a name
 INLINE_NOTE_RX = re.compile(
     r"(?i)(?P<lead>\s*)[(\[]\s*" + NOTE_LABEL + r"(?P<body>(?:[^()\[\]]|\([^()]*\)){1,600}?)\s*[)\]](?P<trail>\s*)"
 )
