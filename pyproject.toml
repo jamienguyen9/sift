@@ -9,10 +9,11 @@ description = "Find and fix text problems in EPUB files, review them in a termin
 readme = "README.md"
 requires-python = ">=3.11"
 # Minimum versions are the oldest releases with no known vulnerabilities (checked with
-# pip-audit, October 2026). Never lower one without checking; after a new CVE, raise it here (CVE in
+# pip-audit, December 2026). Never lower one without checking; after a new CVE, raise it here (CVE in
 # a comment), run `uv lock`, and add a flake.nix securityUpdates entry if nixpkgs lags behind.
 dependencies = [
-    "lxml>=6.1.0",                          # CVE-2026-41066 (external entities could read local files)
+    "lxml>=6.2.1",                          # CVE-2026-41066 (external entities could read local files);
+                                            # 6.2.x: GHSA-59qx-3jjv-x996, GHSA-27mw-m39x-fm32, libxml2 fixes in wheels
     "rich>=14.2.0",
     "textual>=8.2",
     "pyspellchecker>=0.9",

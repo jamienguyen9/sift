@@ -63,6 +63,25 @@
       # Security fixes nixpkgs lacks yet; each switches itself off once nixpkgs catches up.
       # The check sits inside each value: making the names depend on versions recurses forever.
       securityUpdates = pkgs: _final: prev: {
+        # GHSA-59qx-3jjv-x996, GHSA-27mw-m39x-fm32, GHSA-23p9-v872-36p9 (lxml parses every book)
+        lxml =
+          if lib.versionOlder prev.lxml.version "6.2.1" then
+            prev.lxml.overridePythonAttrs (_old: rec {
+              version = "6.2.1";
+              src = pkgs.fetchFromGitHub {
+                owner = "lxml";
+                repo = "lxml";
+                tag = "lxml-${version}";
+                hash = "sha256-WTkqOvfIu9sGw0AfZp43/6K3Ww3ml4GN1SVElFF+WqY=";
+              };
+              # It asks for Cython 3.3.2; nixpkgs may have an older 3.3 (nixpkgs relaxes the pin too)
+              postPatch = ''
+                substituteInPlace pyproject.toml \
+                  --replace-fail "Cython>=3.3.2 ; python_version >= '3.10'" "Cython>=3.3"
+              '';
+            })
+          else
+            prev.lxml;
         # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689 (used by the grammar extra)
         urllib3 =
           if lib.versionOlder prev.urllib3.version "2.8.0" then
@@ -119,7 +138,7 @@
         in
         python;
 
-      # Minimum versions from pyproject.toml: "lxml>=6.1.0" -> { name = "lxml"; floor = "6.1.0"; }
+      # Minimum versions from pyproject.toml: "lxml>=6.2.1" -> { name = "lxml"; floor = "6.2.1"; }
       parseFloor =
         req:
         let
