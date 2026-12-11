@@ -4,49 +4,70 @@
 
 # Sift
 
-Find and fix text problems in EPUB files, review every change in a terminal UI, then export a
-clean EPUB or Kobo KEPUB. It can also edit a book's metadata, split a huge book into volumes by
-chapter ranges, copy books straight to a Kobo, and install fonts on it with kerning fixed for
-KEPUB books. Built for real-world books, including scraped web novels.
+Sift finds and fixes text problems in EPUB ebooks. It shows everything it found in a terminal
+app, you choose which fixes to apply, and it saves a clean copy as an EPUB or as a Kobo KEPUB.
+It was built for real-world books, especially web novels saved from websites, which tend to
+collect site watermarks, stray spaces and broken chapter titles.
 
-Your original is never changed or deleted: one-file mode writes a new file next to it, and
-library mode moves it into an `old/` folder. Fixes only touch text, never the page markup,
-unless you choose the optional page-structure repair at the end.
+Sift can also edit a book's metadata, split a very long book into volumes, copy books to a Kobo
+e-reader, and install fonts on the Kobo with their kerning fixed for KEPUB books.
+
+Sift keeps your original file. When you clean a single book, the cleaned copy is saved next to
+it under a new name. When you clean a book in library mode, the cleaned copy takes the book's
+place and the original moves into an `old/` folder, so you can always go back to it.
+
+Fixes change the words and spaces of a book. The HTML tags that lay out each page stay as they
+were. If a book's tags are themselves broken, you can choose a separate page-structure repair
+as the last step.
+
+![The review screen: problems found in a scraped web novel, grouped by section, with a preview of the highlighted fix](assets/screenshots/review.svg)
 
 ## What it fixes
 
-- **Scraper junk:** site watermarks (even disguised ones), per-chapter site footers, "COMMENT"
-  buttons, translator credit lines, zero-width fingerprint characters, lookalike letters.
-  Translator's notes ("(T/N: …)") become footnotes at the end of their chapter, or go if you pick that.
-- **Whitespace:** stray spaces at paragraph start/end, double spaces, odd non-breaking spaces,
-  empty paragraphs.
-- **Typography:** space before punctuation, missing space after it, repeated words, ellipses,
-  dashes, straight vs curly quotes.
-- **Conversion leftovers:** broken line-end hyphenation, ligatures, garbled encodings (mojibake),
-  OCR letter swaps (`lsland` to `Island`), paragraphs split mid-sentence, and a note where the
-  website dropped words ("the , , , and that I mentioned": terms written like `<this>` vanish).
-- **Titles & chapters:** website names in the book title ("Shadow Slave Novel Chapters | Light
-  Novel World" becomes "Shadow Slave"), `<unknown>` authors, chapter titles shown twice,
-  contents labels that don't match their chapter ("1: Dawn" vs "Chapter 1: Dawn"), a bare
-  "Chapter 12" heading with the real title on the line under it (WebToEpub; the heading and the
-  contents become "Chapter 12: Dawn"), notes like
-  "[Correct title]", doubled separators, duplicate chapters, and gaps in chapter numbers.
-- **Spelling:** offline, and it learns names, sounds and jargon from the book itself. A name
-  spelled two ways ("Ludger" twice, "Rudger" 18,000 times) is listed with both counts.
-- **Grammar (optional):** through LanguageTool. Only a few sure fixes start ticked ("casted",
-  "didn't had"); comma-style rules are left out.
-- **Page structure (optional, last step):** invalid tags (`<strike>`, `<center>`, `<font>`, a site's own `<subtxt>`),
-  attributes and dead links, contents entries for files the book lacks, invalid toc.ncx ids, and
-  chapters written as loose HTML instead of XHTML (see [HTML chapters](#html-chapters)).
+- **Scraper junk:** text that websites add to their pages. This includes site watermarks (also
+  ones disguised with lookalike letters), footers repeated on every chapter, "COMMENT" buttons,
+  translator credit lines, and invisible zero-width characters that some sites use to fingerprint
+  copies. Translator's notes ("(T/N: …)") are moved into footnotes at the end of their chapter,
+  or removed if you prefer.
+- **Whitespace:** spaces at the start or end of a paragraph, double spaces, unusual
+  non-breaking spaces, and empty paragraphs.
+- **Typography:** a space before punctuation or a missing space after it, repeated words
+  ("the the"), three dots where an ellipsis belongs, hyphens used as dashes, and straight quotes,
+  which can all be changed to curly ones.
+- **Conversion leftovers:** problems left behind when a book was converted from another format.
+  These are words broken by line-end hyphens, ligatures, characters garbled by the wrong text
+  encoding (mojibake), OCR letter mix-ups (`lsland` for `Island`), and paragraphs split in the
+  middle of a sentence. Sift also points out places where a website dropped words. For example,
+  "the , , , and that I mentioned" is what is left when a site deletes every term written like
+  `<this>`.
+- **Titles and chapters:** website names in the book title ("Shadow Slave Novel Chapters | Light
+  Novel World" becomes "Shadow Slave"), authors listed as `<unknown>`, chapter titles shown twice,
+  table-of-contents labels that don't match their chapter ("1: Dawn" next to "Chapter 1: Dawn"),
+  notes such as "[Correct title]", doubled separators, duplicate chapters, and gaps in chapter
+  numbers. Books saved with WebToEpub often have a bare "Chapter 12" heading with the real title
+  on the line below it. Sift joins the two into "Chapter 12: Dawn", in the heading and in the
+  contents.
+- **Spelling:** checked offline. Before checking, Sift reads the whole book to learn the names,
+  sounds and invented words it uses. When a name appears in two spellings ("Ludger" twice,
+  "Rudger" 18,000 times), both are listed with their counts, so you can see which one is the typo.
+- **Grammar (optional):** checked with LanguageTool. Only a few fixes that are almost always
+  right start ticked ("casted", "didn't had"). Rules about comma style are left out, because they
+  are a matter of taste.
+- **Page structure (optional, last step):** invalid tags (`<strike>`, `<center>`, `<font>`, or a
+  site's own `<subtxt>`), invalid attributes and dead links, contents entries that point to files
+  the book doesn't have, invalid toc.ncx ids, and chapters written as loose HTML where an EPUB
+  expects XHTML (see [HTML chapters](#html-chapters)).
 - **Your own rules:** find-and-replace patterns for the quirks of the sites you read from
   (see [Your rules](#your-rules-u)).
 
-Anything that might be deliberate (names, dialect, verse indents, scene breaks) is skipped or
-listed unselected, so nothing changes unless you pick it.
+Some things that look like mistakes are often deliberate: character names, dialect, indented
+verse and scene breaks. Sift skips these, or lists them unticked as suggestions for you to look
+at. The ticked fixes are the ones Sift applies, and you decide what is ticked.
 
 ## Install
 
-Needs Python 3.11+. Install it as a command you can run from any folder, like `git` or `claude`:
+You need Python 3.11 or newer. These commands install `sift` as a command you can run from any
+folder, like `git` or `claude`:
 
 ```bash
 # with uv (https://docs.astral.sh/uv/)
@@ -68,33 +89,42 @@ nix run .#sift-full -- --grammar b.epub  # variant with LanguageTool grammar che
 nix develop                              # dev shell: python, pytest, ruff, epubcheck, kepubify
 ```
 
-The package includes the Hunspell dictionary and puts kepubify on its PATH, so KEPUB output uses
-kepubify automatically. It also adds Sift, with its icon, to your desktop's app launcher: it opens
-in a terminal, in library mode, or on the EPUB you open with it. The build runs the test suite.
+The package includes the Hunspell dictionary and kepubify, so KEPUB output uses kepubify
+automatically. It also adds Sift and its icon to your desktop's app launcher. Opened from the
+launcher, Sift starts in a terminal, either in library mode or on the EPUB file you opened with
+it. Building the package runs the test suite.
+
 For NixOS or home-manager, add `sift.overlays.default` to `nixpkgs.overlays` and install
-`pkgs.sift-epub` (or `pkgs.sift-epub-full`). The overlay uses `sift-epub` because nixpkgs already
-has a `pkgs.sift`, an unrelated grep tool.
+`pkgs.sift-epub` (or `pkgs.sift-epub-full`). The overlay calls the package `sift-epub` because
+nixpkgs already has a `pkgs.sift`, which is an unrelated grep tool.
 
 ### Same command name as the grep tool
 
 The command is `sift`. If you also have the grep-like tool [sift](https://github.com/svent/sift)
-installed, whichever comes first on your PATH wins. `python -m sift` always runs this one.
+installed, typing `sift` runs whichever one comes first on your PATH. `python -m sift` always
+runs this one.
 
 ### Extras
 
-`hunspell` adds a second dictionary (fewer false spelling flags). Optional extras:
+The `hunspell` extra adds a second dictionary, so fewer correct words get flagged as
+misspellings. Two more pieces are optional:
 
-- `[grammar]` for grammar checks (needs Java 17+), e.g. `uv tool install "./sift[hunspell,grammar]"`.
-- [kepubify](https://pgaskin.net/kepubify/) on your PATH for the best KEPUB output. Without it a
-  built-in converter is used.
+- `[grammar]` adds grammar checks and needs Java 17 or newer, for example
+  `uv tool install "./sift[hunspell,grammar]"`.
+- [kepubify](https://pgaskin.net/kepubify/) on your PATH gives the best KEPUB output. Without it,
+  Sift uses its own built-in converter.
 
 ## Use
 
 ### Map of the app
 
-Every screen and action, laid out like a folder tree: each level is a screen or dialog opened
-from the one above, with its key in brackets. Esc closes any dialog or stops a scan.
-`sift book.epub` skips the library and opens the review screen for that book.
+This tree lists every screen and what you can do there. Each line is an action, with its key in
+brackets. Lines indented under an action belong to the screen or dialog that action opens. For
+example, Enter in the library opens the review screen, and Ctrl+A on the review screen opens the
+dialog where you save the book.
+
+Esc closes any dialog and stops a scan. `sift book.epub` starts on the review screen for that
+book and skips the library.
 
 ```text
 sift (library: the books in your folder)
@@ -150,56 +180,73 @@ sift (library: the books in your folder)
 
 ### Library mode: `sift`
 
-Run `sift` with no arguments. The first time, it asks for the folder that holds your EPUB
-files and remembers it (in `~/.config/sift/settings.json`). Then it lists the books there,
-with their title, author, series and format (EPUB or KEPUB). The list's border shows the count
-and sort order, with the highlighted book's file name underneath. The footer shows only the common keys: press `?` for all of
-them, or Ctrl+P to search every action by name.
+Run `sift` with no arguments. The first time, Sift asks which folder holds your EPUB files and
+remembers the answer in `~/.config/sift/settings.json`. After that it opens on a list of the
+books in that folder, with each book's title, author, series and format (EPUB or KEPUB). The top
+of the list shows how many books there are and how they are sorted, and the bottom shows the
+file name of the highlighted book. The footer shows the most common keys. Press `?` to see all
+of them, or Ctrl+P to search for any action by name.
+
+![The library: twelve books with their title, author, series, format, size, date and whether they were cleaned](assets/screenshots/library.svg)
 
 | Key | Action |
 | --- | --- |
-| Enter | Clean the highlighted book (review screen) |
-| Space | Mark or unmark a book; `a` marks every book shown (again: clears) |
+| Enter | Clean the highlighted book (opens the review screen) |
+| Space | Mark or unmark a book; `a` marks every book shown, and pressing it again unmarks them |
 | `b` | Clean the marked books without reviewing them (see below) |
 | `m` | Edit the highlighted book's metadata |
 | `v` | Split the highlighted book into volumes (not shown in the footer) |
-| `d` | Update the highlighted book from a newer download: only new chapters to review (see [Update from a newer download](#update-from-a-newer-download); not shown in the footer) |
+| `d` | Update the highlighted book from a newer download, reviewing only the new chapters (see [Update from a newer download](#update-from-a-newer-download); not shown in the footer) |
 | `k` | Copy the marked books (or the highlighted one) to your Kobo, then eject it |
 | `f` | Fonts: install font families on your Kobo, remove old ones |
 | `n` | Rename the marked books (or the highlighted one) from their metadata |
 | `u` | Your rules: edit and try your own find-and-replace fixes |
-| `/` | Search by title, author, series or file name; accents and case don't matter (Esc clears; not shown in the footer) |
-| `o` | Sort by title, author, series, newest or file name; titles ignore a leading "The", "A" or "An" and "Book 2" comes before "Book 10" (remembered; not shown in the footer) |
+| `/` | Search by title, author, series or file name; accents and capital letters don't matter (Esc clears; not shown in the footer) |
+| `o` | Sort by title, author, series, newest or file name. Title order skips a leading "The", "A" or "An", and puts "Book 2" before "Book 10" (remembered; not shown in the footer) |
 | `s` | Settings: your defaults |
 | `c` / `r` | Change the folder / refresh the list (not shown in the footer) |
 | `?` | Help: what the screen is for and all its keys (every screen has one) |
-| `l` | Messages: every message shown since Sift started, in case a notice vanished before you read it (every screen) |
+| `l` | Messages: every message shown since Sift started, in case one disappeared before you read it (every screen) |
 | Ctrl+P | Command palette: every action and theme, searchable by name |
 | `q` | Quit |
 
-Enter scans the book with a progress bar, opens the review screen, and writes the cleaned book,
-all without leaving the app; you land back on the list with the book's status updated. Esc stops
-a scan (or a batch, between books) without changing anything. Saving can't be interrupted:
-quitting waits until the book is safely in place. If a scan seems stuck, press Ctrl+Q twice to
-leave right away (a scan never writes anything).
+Pressing Enter on a book does the whole job inside the app. Sift scans the book while a progress
+bar runs, opens the review screen so you can choose fixes, and then saves the cleaned book. You
+land back on the list, where the book now shows as "cleaned".
 
-When you clean a book, the original moves to an `old/` folder inside your library and the
-cleaned book takes its place (as `Book.epub`, or `Book.kepub.epub` for KEPUB). The change log
-goes next to the original in `old/`. Nothing is ever overwritten: a name clash in `old/` becomes
-`Book (2).epub`. Books with an original in `old/` show as "cleaned". If another program changes
-a book while you are reviewing it (or editing its metadata), Sift doesn't save over it: open it
-again to clean the new version.
+Esc stops a scan, and the book stays as it was. In a batch, Esc stops between one book and the
+next. A save can't be stopped halfway. If you quit while a book is being saved, Sift waits until
+the save has finished, so the file on disk is always complete. If a scan seems stuck, press
+Ctrl+Q twice to quit at once. That is safe, because a scan only reads the book.
 
-You can have Sift open on the same folder in two windows. The second one says so when it
-opens; saves take turns (one waits a moment for the other), names are never taken twice, and
-a book the other window just saved is never saved over. This works for windows on the same
-computer; for a library on a network share used from two computers at once, keep to one. Names Sift makes are kept under the 255-byte file-name limit,
-so very long titles (in Chinese, each character takes 3 bytes) are shortened.
+This is what happens to the files when you clean a book in the library:
 
-**Why `.kepub.epub`?** A Kobo only uses its KEPUB engine (faster page turns, reading stats) for
-files whose name ends in exactly `.kepub.epub`. Named `.kepub` it doesn't list the book at all,
-and named `.epub` it opens it as an ordinary EPUB. So KEPUB files keep that name on disk, and
-inside Sift they show as "Book" with KEPUB in the Format column instead.
+1. The original moves to an `old/` folder inside your library. If `old/` already has a file with
+   that name, the original is saved as `Book (2).epub` instead, so both are kept.
+2. The cleaned book is saved where the original was, as `Book.epub` (or `Book.kepub.epub` for
+   KEPUB).
+3. A change log that lists every edit is saved next to the original in `old/`.
+
+A book with an original in `old/` shows as "cleaned" in the list.
+
+Before saving, Sift checks that the book on disk is still the one it scanned. If another program
+changed the book while you were reviewing it or editing its metadata, Sift skips the save, which
+keeps the other program's changes. Open the book again to clean the new version.
+
+You can have Sift open on the same folder in two windows. The second window tells you that
+another one is open. Saves take turns, so when both windows save at the same moment, one waits
+for the other. Before saving, each window also checks that the other one hasn't just saved the
+same book or taken the same file name. This works for windows on one computer. If your library
+is on a network share, use it from one computer at a time.
+
+File names can be at most 255 bytes long, and Sift shortens the names it makes to fit. This
+mostly matters for long titles in scripts like Chinese, where each character takes 3 bytes.
+
+**Why `.kepub.epub`?** A Kobo has two engines for showing books. Its KEPUB engine gives faster
+page turns and reading stats, and the Kobo only uses it for files whose name ends in exactly
+`.kepub.epub`. A file ending in `.epub` opens in the ordinary EPUB engine, and a file ending in
+just `.kepub` doesn't show up on the Kobo at all. That is why KEPUB files keep the long ending
+on disk. Inside Sift they are listed by title, with KEPUB in the Format column.
 
 ```bash
 sift                          # open the library (asks for the folder the first time)
@@ -214,26 +261,31 @@ sift book.epub                 # writes book.fixed.epub next to the original
 sift book.epub --report-only   # print the grouped report, change nothing
 ```
 
-Each fixed copy gets a change log listing every edit, saved as `changes/book.fixed.epub.changes.json`
-in a `changes/` folder beside it (made when needed), so the folder of books holds only books.
+Each fixed copy comes with a change log that lists every edit. It is saved as
+`changes/book.fixed.epub.changes.json`, in a `changes/` folder next to the book, which Sift makes
+the first time it needs it. With the logs in their own folder, the book folder holds only books.
 
-Each run does one thing: options that pick what Sift does (`--auto`, `--report-only`, `--meta`/`--set`,
-`--chapters`, `--split`, `--test-rules`, `--fonts`, `--dir`...) can't be combined, and Sift says so
-instead of guessing. The report goes to standard output; progress bars, notes and warnings go to
-standard error, so `sift book.epub --report-only > report.txt` holds just the report.
+Each run of `sift` does one job. The options that choose the job (`--auto`, `--report-only`,
+`--meta`/`--set`, `--chapters`, `--split`, `--test-rules`, `--fonts`, `--dir`...) can't be
+combined. If you give two of them, Sift says which ones clash and stops before reading or writing
+anything.
+
+The report goes to standard output. Progress bars, notes and warnings go to standard error. That
+way `sift book.epub --report-only > report.txt` saves just the report, and two reports can be
+compared with `diff`.
 
 | Option | What it does |
 | --- | --- |
-| `--auto` | No review screen: apply the default fixes (works with several files) |
-| `--format epub\|kepub` | Output format for `--auto` (default: your setting, else the book's own format) |
+| `--auto` | Skip the review screen and apply the fixes that start ticked (works with several files) |
+| `--format epub\|kepub` | Output format for `--auto` (default: your setting, or else the book's own format) |
 | `--skip CHECK[:GROUP]` | With `--auto`: leave out these fixes, e.g. `--skip 'repeat:was was'` (repeatable) |
-| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo (as KEPUB if your settings say, or as `--format` says; your local files keep their format), then eject it as your settings say |
-| `--update CLEANED` | The book is a newer download of `CLEANED`: repeat its fixes and metadata, review only new text |
+| `--to-kobo` | With `--auto`: copy the cleaned books to the connected Kobo, then eject it if your settings say so. The Kobo gets KEPUB when your settings ask for it, or whatever `--format` says; your own files keep their format |
+| `--update CLEANED` | The book is a newer download of `CLEANED`: repeat its fixes and metadata, and review only the new text |
 | `--no-cache` / `--clear-cache` | Scan again / delete all saved scans |
-| `--test-rules` | Show what your rules would change in a book, change nothing (see Your rules) |
+| `--test-rules` | Show what your rules would change in a book, without changing it (see Your rules) |
 | `--rules FILE` / `--no-rules` | Use another rules file / skip your rules for this run |
-| `--theme NAME` / `--themes` | Colour theme for this run / list themes and check themes.toml |
-| `--fonts PATH...` | Check fonts; add `--to-kobo` to install or `--out DIR` to write them (see Fonts) |
+| `--theme NAME` / `--themes` | Colour theme for this run / list the themes and check themes.toml |
+| `--fonts PATH...` | Check fonts; add `--to-kobo` to install them or `--out DIR` to write them (see Fonts) |
 | `--kobo-fonts` | List the fonts on the connected Kobo |
 | `--chapters` | List the chapters and their numbers (for choosing split ranges) |
 | `--split RANGES` | Split into volumes, e.g. `"1-500, 501-"` or `"every 500"` |
@@ -241,11 +293,11 @@ standard error, so `sift book.epub --report-only > report.txt` holds just the re
 | `-o PATH` | Output file, or a folder (ending in `/`, made if needed) to put `book.fixed.epub` in |
 | `--lang en-GB` | Language (default: the book's own setting) |
 | `--no-spelling` | Skip the spelling check |
-| `--grammar` | Run LanguageTool locally (`--lt-remote URL`, `--lt-public` also exist) |
-| `--ignore-words FILE` | Extra words to never flag |
-| `--spell-freq-ignore N` | Treat unknown words seen N+ times as jargon (default 5, 0 = off) |
-| `--report-only` | Report and exit |
-| `--context` | With `--report-only`: show each check's name for `--skip`, and examples from the book |
+| `--grammar` | Run LanguageTool on this computer (`--lt-remote URL` and `--lt-public` use a server) |
+| `--ignore-words FILE` | A file of extra words to accept as correct |
+| `--spell-freq-ignore N` | Treat unknown words that appear N or more times as jargon (default 5, 0 = off) |
+| `--report-only` | Print the report and exit, changing nothing |
+| `--context` | With `--report-only`: show each check's name (for `--skip`) and examples from the book |
 | `--examples N` | With `--context`: examples per group (default 3) |
 
 The scan options (`--lang`, `--no-spelling`, `--grammar`, `--ignore-words`, `--spell-freq-ignore`,
@@ -253,9 +305,11 @@ The scan options (`--lang`, `--no-spelling`, `--grammar`, `--ignore-words`, `--s
 
 ### Your rules (`u`)
 
-Every site has its own quirks: a credit line on every chapter, `[TL Note: ...]` asides, a name
-the translator always spells wrong. Write a rule once and every book gets it. Rules live in
-`~/.config/sift/rules.toml`; press `u` in the library to edit them with checking as you type.
+Each website has its own quirks. One adds a credit line to every chapter, another puts
+`[TL Note: ...]` asides in the text, and a translator may spell a name the same wrong way every
+time. A rule is a find-and-replace you write once, and Sift then applies it to every book. Rules
+are kept in `~/.config/sift/rules.toml`. Press `u` in the library to edit them; the editor checks
+each rule as you type.
 
 ```toml
 [[rule]]
@@ -281,35 +335,43 @@ books = ["Reverend*"]
 
 | Setting | Meaning |
 | --- | --- |
-| `name` | Label in the review (default: the `find` text) |
+| `name` | Label shown in the review (default: the `find` text) |
 | `find` | Text to look for (required) |
-| `replace` | What to put instead. Empty or left out deletes the match (and one space next to it) |
+| `replace` | Text to put in place of the match. Leave it empty or out to delete the match, along with one space next to it |
 | `regex` | `find` is a regular expression; `replace` can use `\1` or `\g<name>` |
-| `ignore_case` | "TL Note" also matches "tl note" |
-| `whole_word` | "Gu" matches the word Gu, not the start of "Guard" |
-| `selected` | `false`: listed in the review but not ticked (default `true`) |
-| `remove_paragraph` | Delete paragraphs that are nothing but one match, like credit lines |
+| `ignore_case` | Capital letters don't matter: "TL Note" also matches "tl note" |
+| `whole_word` | Match whole words only: "Gu" matches the word "Gu" and skips the start of "Guard" |
+| `selected` | `false` lists the rule's fixes in the review unticked (default `true`: ticked) |
+| `remove_paragraph` | Delete paragraphs that consist of one match and nothing else, like credit lines |
 | `titles` | Also fix chapter titles and contents labels (default: body text only) |
-| `books` | Only in books whose title or file name matches one of these, like `["Reverend*"]` |
+| `books` | Only use the rule in books whose title or file name matches one of these, like `["Reverend*"]` |
 
-How they behave:
+How rules behave:
 
-- Each rule is a group in the review's first section, **Your rules**, ticked or not as you chose,
-  and unattended cleaning (`b`, `--auto`) applies the ticked ones.
-- `remove_paragraph` only removes a paragraph when the pattern, matched from its start, covers
-  all of it, so "Please support the translator. Then the rain began." is kept. End such patterns
-  at the sentence (`[^.!?]*[.!?]`) rather than with `.*`. Headings that are link targets are
-  listed as a note instead of removed, like other junk headings.
-- Zero-width characters hidden between words by scrapers don't stop a rule from matching.
-- Your rules win over the built-in fixes where both touch the same text.
-- A rule with a mistake (bad pattern, unknown setting) is skipped with a warning; the others
-  still run. Changing a rule means a fresh scan instead of a saved one.
-- A pattern with a repeat inside a repeat, like `(\w+\s?)+`, gets a warning: on a long
-  paragraph it can take minutes or hours to match. Rewrite it with a single repeat if you can.
+- Each rule gets its own group in the first section of the review, **Your rules**. Its fixes
+  start ticked or unticked, as the rule's `selected` setting says. Unattended cleaning (`b`,
+  `--auto`) applies the ticked ones.
+- `remove_paragraph` removes a paragraph only when the pattern, matched from the paragraph's
+  start, covers the whole paragraph. So "Please support the translator. Then the rain began." is
+  kept, because the story goes on after the credit. If such a pattern ends in `.*`, it runs to the
+  end of the paragraph and takes the story with it. End it at the sentence instead, with
+  `[^.!?]*[.!?]`.
+- A heading that a link points to is reported as a note and kept, because removing it would
+  break the link. Sift does the same with every junk heading that is a link target.
+- Some scrapers hide zero-width characters between words. Rules match across them.
+- When a rule and a built-in fix change the same text, the rule's change is used.
+- A rule with a mistake in it, such as a bad pattern or an unknown setting, is skipped with a
+  warning, and the other rules still run. After you change a rule, the next scan starts fresh,
+  because saved scans were made with the old rules.
+- A pattern with a repeat inside another repeat, like `(\w+\s?)+`, gets a warning. On a long
+  paragraph it can take minutes or hours to match, because the regular expression engine tries
+  every way of sharing the text between the two repeats. Rewrite it with a single repeat if you
+  can.
 
-The editor lists each rule (or what's wrong with it), shows a typed sample before and after,
-and Ctrl+T counts each rule's matches in the highlighted book, with examples. Ctrl+S saves. The
-first time, it starts with commented example rules.
+The editor lists each rule, or what is wrong with it. It shows a sample text you type, before and
+after your rules run. Ctrl+T counts each rule's matches in the highlighted book and shows
+examples, and Ctrl+S saves. The first time you open the editor, the file starts with example
+rules that are commented out.
 
 ```bash
 sift book.epub --test-rules                   # counts and examples for each rule
@@ -319,12 +381,18 @@ sift book.epub --no-rules                     # without your rules
 
 ### Edit metadata
 
-Change the title, authors, series and number, language, publisher, date, tags, description or
-cover. Three ways:
+You can change a book's title, authors, series and its number in the series, language,
+publisher, publication date, tags, description and cover.
 
-- **Library:** highlight a book and press `m`. Ctrl+S (or Enter in a field) saves; Esc cancels.
-  The edited book replaces the original, which moves to `old/` like a cleaned book.
-- **While reviewing fixes:** press `m`. The changes are saved together with your fixes.
+![The metadata editor open over the library, with the book's title, authors, series, language, publisher, date and tags](assets/screenshots/metadata.svg)
+
+There are three ways to open the editor:
+
+- **Library:** highlight a book and press `m`. Ctrl+S, or Enter in any field, saves, and Esc
+  cancels. Saving writes a new copy of the book with the new metadata. The copy takes the book's
+  place and the original moves to `old/`, the same as when you clean a book.
+- **While reviewing fixes:** press `m`. The new metadata is saved along with your fixes when you
+  apply them.
 - **One file, from the shell:**
 
 ```bash
@@ -333,75 +401,86 @@ sift book.epub --set title="The Long Road" --set "authors=Ann Lee & Bo Chen"
 sift book.epub --set series="Long Road" --set series_index=2 --set cover=~/cover.jpg
 ```
 
-`--set` fields: `title`, `authors` (separate with ` & `), `series`, `series_index`, `language`,
-`publisher`, `date` (`2024`, `2024-05` or `2024-05-31`), `tags` (separate with commas),
-`description`, `cover` (a JPEG, PNG or GIF). One-file mode writes `book.fixed.epub` as usual.
+The fields `--set` accepts are `title`, `authors` (separate several with ` & `), `series`,
+`series_index`, `language`, `publisher`, `date` (`2024`, `2024-05` or `2024-05-31`), `tags`
+(separate with commas), `description` and `cover` (a JPEG, PNG or GIF). One-file mode writes
+`book.fixed.epub` as usual.
 
-Works with EPUB 2 and EPUB 3. Series are written both the calibre way (read by Kobo) and the
-EPUB 3 way. Illustrators, translators and other contributors are kept when you change the
-authors. A new cover of a different image type gets the right file extension, and the cover page
-is updated to point at it. Each change is listed in the `.changes.json` log (in `old/` in library
-mode, in `changes/` beside the new file in one-file mode).
+Sift handles both EPUB 2 and EPUB 3. It writes the series two ways: the calibre way, which Kobo
+reads, and the EPUB 3 way. When you change the authors, other contributors such as illustrators
+and translators stay listed. If the new cover is a different kind of image (a PNG replacing a
+JPEG, say), Sift gives it the right file extension and updates the cover page to show it. Every
+change is recorded in the `.changes.json` log. In library mode the log is in `old/`, and in
+one-file mode it is in `changes/` next to the new file.
 
 ### Clean several books unattended
 
-Mark books with Space (or `a` for all), press `b`, and choose EPUB or KEPUB. Each book gets the
-fixes that are on by default in the review screen; for a book you reviewed before, your picks
-from then are used instead. Options in the dialog: repair page structure, rename with your
-pattern, and copy everything to your Kobo (ejected once at the end). A report lists what happened
-to each book; a book that fails is left untouched and the rest carry on.
+Mark books with Space (or press `a` to mark all of them), press `b`, and choose EPUB or KEPUB.
+Sift cleans each book with the fixes that start ticked on the review screen. For a book you have
+reviewed before, it uses the choices you made then. The dialog has three more options: repair
+page structure, rename the files with your rename pattern, and copy everything to your Kobo
+(which is ejected once, at the end). When the batch finishes, a report says what happened to each
+book. If one book fails, that book stays as it was and Sift goes on with the rest.
 
-From the shell: `sift --auto *.epub` cleans each file to `name.fixed.epub` the same way
-(`--format kepub` to choose the format).
+From the shell, `sift --auto *.epub` does the same and saves each file as `name.fixed.epub`. Add
+`--format kepub` to choose the format.
 
 ### Update from a newer download
 
-A web novel keeps growing: you clean 866 chapters, and a month later the site has 900. Download
-the new copy and press `d` on the cleaned book in the library (or run
-`sift new.epub --update old.fixed.epub`). Sift scans the download and, for every paragraph it
-has seen before, does exactly what you did last time: the fixes you ticked, typed or left alone.
-Only findings in new or changed text are left for review, the cleaned book's title, authors,
-series and cover are kept, and the result takes the cleaned book's place (which moves to `old/`).
+Web novels keep growing. Say you cleaned a book with 866 chapters, and a month later the site has
+900. Download the new copy, highlight the cleaned book in the library and press `d` (or run
+`sift new.epub --update old.fixed.epub`).
 
-This reads the change log of the last clean: in `old/` (library) or `changes/` (one file).
-Logs record a short fingerprint of each paragraph; a library log from before that is read
-together with the original beside it in `old/`.
+Sift scans the download and compares it with your last clean. For every paragraph it has seen
+before, it makes the same choice you made last time: the fixes you ticked, the ones you typed,
+and the ones you left unticked. You only review findings in new or changed text. The result
+keeps the cleaned book's title, authors, series and cover, and takes its place in the library.
+The previous cleaned book moves to `old/`.
+
+For this, Sift reads the change log of your last clean, in `old/` (library) or `changes/` (one
+file). Each log stores a short fingerprint of every paragraph, and that is how Sift recognises
+the paragraphs it has seen. Older library logs have no fingerprints. For those, Sift reads the
+original book next to the log in `old/` instead.
 
 ### Rename from metadata
 
-Press `n` and type a pattern; a live preview shows each new name.
+Press `n` and type a pattern. A live preview shows the new name of each book.
 
 ```
 {author} - {series} {index} - {title}    ->  Gu Zhen Ren - Reverend Insanity 01 - Vol. 1.epub
-{title}[ by {author}]                    ->  Shadow Slave.epub (no author: the [part] is left out)
+{title}[ by {author}]                    ->  Shadow Slave.epub (no author, so "[ by {author}]" is dropped)
 ```
 
-Fields: `{title}`, `{author}`, `{authors}`, `{series}`, `{index}` (zero-padded), `{year}`.
-A part between " - " with no value is left out, and so is `[text]` when a field in it is empty.
-Website names are dropped from titles, and characters that are not allowed in file names are
-replaced. Names never overwrite another file. The original in `old/` is renamed to match. Tick
-"rename after cleaning" to do this automatically.
+The fields are `{title}`, `{author}`, `{authors}`, `{series}`, `{index}` (the number in the
+series, with a leading zero) and `{year}`. Parts that would be empty are dropped: a part between
+" - " with no value, and a `[text]` part whose field is empty. Sift also removes website names
+from titles, and replaces characters that file names can't contain. If the new name already
+belongs to another file, Sift adds a number, as in `Book (2).epub`. The original in `old/` is
+renamed to match. Tick "rename after cleaning" to rename each book when you clean it.
 
 ### Settings (`s`)
 
-Saved in `~/.config/sift/settings.json` and used to pre-fill every dialog and for unattended
-cleaning: output format (or ask), repair page structure, copy to Kobo, send as KEPUB, eject, folder on the Kobo,
-rename pattern and rename after cleaning, spelling on or off, language, the jargon threshold,
-remembering scans, and the colour theme. Command-line options always win.
+Your settings are saved in `~/.config/sift/settings.json`. Sift uses them to fill in every
+dialog, and for unattended cleaning. They cover the output format (or asking each time), page
+structure repair, copying to the Kobo, sending as KEPUB, ejecting, the folder on the Kobo, the
+rename pattern and renaming after cleaning, spelling on or off, the language, the jargon
+threshold, saving scans, and the colour theme. Options you give on the command line take priority
+over your settings.
 
 ### Themes
 
-The default is **galaxy**. Sift comes with five dark themes from
+The default theme is **galaxy**. Sift comes with five dark themes from
 [Posting](https://posting.sh), listed first: **galaxy** (purple and pink on deep blue),
 **lantern** (warm amber), **aurora** (mint and violet), **midnight-ember** (orange on near
 black) and **neon-reef** (teal and coral). Textual's 21 built-in themes (nord, gruvbox, dracula,
 catppuccin, solarized, the light ones...) are there too.
 
-Pick a theme in Settings (`s`): the screen changes as you browse the list, and Cancel puts the
-old one back. A theme chosen with Ctrl+P > "Change theme" is remembered too.
+Pick a theme in Settings (`s`). The screen changes as you move through the list, so you can see
+each theme, and Cancel brings back the one you had. A theme you pick with Ctrl+P > "Change theme"
+is saved too.
 
-Make your own in `~/.config/sift/themes.toml` (Settings > **Create example** writes a
-starter file with two themes):
+To make your own, write it in `~/.config/sift/themes.toml`. Settings > **Create example** writes
+a starter file with two themes:
 
 ```toml
 [sepia]
@@ -417,38 +496,42 @@ sift-flagged = "#8b6508" # report-only findings (default: warning)
 sift-count = "#704214"   # counts in the issue tree (default: accent)
 ```
 
-Colours: `primary`, `secondary`, `accent`, `foreground`, `background`, `surface`, `panel`,
-`boost`, `success`, `warning`, `error`. After editing, press **Reload** in Settings.
-`sift --themes` lists every theme and points out mistakes in the file;
-`sift --theme nord` uses one for a single run without saving it.
+The colours you can set are `primary`, `secondary`, `accent`, `foreground`, `background`,
+`surface`, `panel`, `boost`, `success`, `warning` and `error`. After editing the file, press
+**Reload** in Settings. `sift --themes` lists every theme and points out mistakes in the file.
+`sift --theme nord` uses a theme for one run without saving it.
 
 ### HTML chapters
 
-EPUB chapters should be XHTML (strict: every tag closed), but some books, often scraped ones,
-contain loose HTML (`<br>`, `<p>` without `</p>`, `&nbsp;`). Sift reads those chapters too
-and checks them like any other. A chapter you don't change is copied exactly as it was. A
-changed one is written the way the book says it is and the way your output needs it:
+EPUB chapters are supposed to be XHTML, a strict form of HTML in which every tag must be closed.
+Some books, often scraped ones, contain loose HTML instead, with things like `<br>`, a `<p>`
+without its `</p>`, or `&nbsp;`. Sift reads these chapters and checks them like any other. A
+chapter you don't change is copied exactly as it was. A chapter you do change is written in the
+format the book declares for it, adjusted for your output format:
 
 | The book declares the chapter as | EPUB output | KEPUB output |
 | --- | --- | --- |
-| XHTML (`application/xhtml+xml`, the usual case) | XHTML: the broken chapter is now valid | XHTML |
+| XHTML (`application/xhtml+xml`, the usual case) | XHTML (a broken chapter comes out valid) | XHTML |
 | HTML (`text/html`) | HTML, like the original | XHTML, declared as XHTML (Kobo needs it) |
 
-File names never change (a `.html` chapter stays `.html`), so links keep working. Ticking
-"Also repair page structure" rewrites every HTML chapter as XHTML, changed or not.
+File names stay the same (a `.html` chapter keeps its `.html` name), so links between chapters
+keep working. Ticking "Also repair page structure" rewrites every HTML chapter as XHTML, whether
+you changed it or not.
 
 ### Saved scans
 
-The first scan of a big book takes a while (about a minute for 5 million words). Sift
-saves it, so reopening the same book takes seconds and keeps your selections and typed fixes.
-A changed book, other scan settings, or a new Sift version means a fresh scan. Scans are kept
-in `~/.cache/sift/scans` (the newest 30). `--no-cache` scans again, `--clear-cache` deletes
-them all, and the settings screen can turn this off.
+The first scan of a big book takes a while, about a minute for 5 million words. Sift saves the
+result, so opening the same book again takes seconds, and your ticks and typed fixes are still
+there. Sift scans from scratch when the book has changed, when you use other scan settings, or
+after you update Sift. Saved scans are kept in `~/.cache/sift/scans`, up to the 30 most recent.
+`--no-cache` scans again, `--clear-cache` deletes them all, and you can turn saving off in
+Settings.
 
 ### Split into volumes
 
-Huge web novels are slow on an e-reader. Press `v` in the library to split one into volumes.
-The dialog lists every chapter with its number; type one volume per line:
+Very long web novels are slow to open and page through on an e-reader. Press `v` in the library
+to split one into volumes. The dialog lists every chapter with its number. Type one volume per
+line:
 
 ```
 1-500: Demon Never Changes      a range, with an optional volume name
@@ -456,20 +539,25 @@ The dialog lists every chapter with its number; type one volume per line:
 1001-                           from chapter 1001 to the end
 ```
 
-Or `every 500` for equal volumes. Pressing Enter on a chapter in the list adds its number for you,
-and a live preview shows each volume, or what is wrong with the ranges. Gaps are allowed (you get
-a warning), so you can also pull out just the chapters you want.
+You can also type `every 500` to get volumes of 500 chapters each. Pressing Enter on a chapter
+in the list types its number for you. A live preview shows each volume, or explains what is wrong
+with the ranges. Gaps between ranges are allowed (with a warning), so you can also pull out just
+the chapters you want.
 
-- Chapter numbers come from the chapter titles ("Chapter 12", "12: Title") when the book numbers
-  them consistently; otherwise chapters are numbered 1, 2, 3 by position. `--chapters` shows which.
-- The cover and other pages before chapter 1 go into every volume. Unnumbered pages after that
-  (side stories) stay with the chapter before them.
-- Each volume gets its own title (pattern `{title} Vol. {n}`, also `{first}`, `{last}`, `{name}`),
-  the book's title as its series, the volume number, and its own identifier, so readers keep them
-  apart. Tables of contents, links between chapters and unused images are tidied up.
-- In the library the volumes (`Book Vol. 1.epub`...) replace the book, which moves to `old/`.
+- Sift takes chapter numbers from the chapter titles ("Chapter 12", "12: Title") when the book
+  numbers its chapters consistently. Otherwise it numbers them 1, 2, 3 in reading order.
+  `--chapters` shows which numbering it used.
+- The cover and any other pages before chapter 1 go into every volume. Unnumbered pages after
+  that, such as side stories, stay with the chapter just before them.
+- Each volume gets its own title, from the pattern `{title} Vol. {n}` (you can also use
+  `{first}`, `{last}` and `{name}`). The book's title becomes the series name, and each volume
+  gets its number in the series and its own identifier, so e-readers treat the volumes as separate
+  books. Sift also updates each volume's table of contents and the links between chapters, and
+  drops images a volume doesn't use.
+- In the library, the volumes (`Book Vol. 1.epub` and so on) take the book's place, and the book
+  moves to `old/`.
 
-From the shell (writes the volumes next to the book and leaves it unchanged):
+From the shell, the volumes are written next to the book, and the book stays as it is:
 
 ```bash
 sift book.epub --chapters                       # list chapters and their numbers
@@ -479,34 +567,46 @@ sift book.epub --split "every 400" --split-title "{title} Part {n}"
 
 ### Send to Kobo
 
-Plug in your Kobo and tap **Connect** on it. Then either:
+Plug in your Kobo and tap **Connect** on its screen. There are two ways to send books:
 
-- press `k` in the library: choose **Send as KEPUB** (recommended) or **Send as EPUB**, with
-  "Eject the Kobo when done" ticked by default; or
-- tick **Copy to (your Kobo) and eject it** in the final dialog after reviewing fixes (or in the
-  `b` dialog). It appears only when a Kobo is connected. With "Send as KEPUB" on in Settings (the
-  default) the box says **as KEPUB**, and the Kobo gets a KEPUB even if you saved an EPUB.
+- Press `k` in the library and choose **Send as KEPUB** (recommended) or **Send as EPUB**.
+  "Eject the Kobo when done" is ticked to begin with.
+- Tick **Copy to (your Kobo) and eject it** in the final dialog after reviewing fixes, or in the
+  `b` dialog. The box appears while a Kobo is connected. With "Send as KEPUB" on in Settings (it
+  is on by default), the box says **as KEPUB**, and the Kobo gets a KEPUB copy even if you saved
+  the book as EPUB.
 
-Characters the Kobo's FAT storage can't hold (`: ? * " < > |`) are left out of the name on the
-device, so `Re:Zero.epub` arrives as `Re-Zero.epub`.
-If the book is already on the Kobo (same file name, any folder), that copy is replaced in place,
-so your reading position is kept. A file with the same name whose title, authors or series place
-say it is a different book ("Volume 1.epub" of another series) is left alone, and the new book
-gets a name of its own. A copy under another file name but with the same title and authors
-(and the same place in a series) is replaced too, unless you have started reading it or Sift can't tell:
-then both stay and Sift tells you. This is the one time Sift deletes a file you already had: an unread
-second copy of the book, on the Kobo only. Books without a real title or author are never matched, and
-a book already stored on the Kobo is never overwritten or deleted. Other books go to the **Folder on the
-Kobo** from Settings (the top of the drive if empty), named by your rename pattern if you set one. The Kobo is found
-by the hidden `.kobo` folder on the drive (Linux, macOS and Windows); ejecting uses `udisksctl`,
-`gio` or `umount` on Linux, `diskutil` on macOS and Explorer on Windows. If your Kobo is mounted
-somewhere unusual, set `SIFT_KOBO=/path/to/kobo`.
+The Kobo's storage uses the FAT file system, which can't store some characters in file names
+(`: ? * " < > |`). Sift replaces them in the name it uses on the Kobo, so `Re:Zero.epub` arrives
+as `Re-Zero.epub`.
+
+When the book is already on the Kobo, Sift replaces that copy in place, which keeps your reading
+position. It decides like this:
+
+1. A file with the same name, in any folder on the Kobo, is replaced. If its title, authors or
+   place in a series show that it is a different book ("Volume 1.epub" from another series), it
+   stays, and the new book gets a name of its own.
+2. A file with a different name but the same title, authors and place in a series is the same
+   book under another name. Sift replaces it with the new copy, as long as you haven't started
+   reading it. If you have, or if Sift can't tell, both stay and Sift tells you. This is the one case where Sift
+   deletes a file you already had: an unread second copy of the same book, on the Kobo.
+3. Books without a real title or author are only matched by file name. If the book you are
+   sending is itself stored on the Kobo, Sift leaves that file as it is.
+
+New books go into the **Folder on the Kobo** from Settings (or the top of the drive if that
+setting is empty), named with your rename pattern if you have one.
+
+Sift finds the Kobo by looking for the hidden `.kobo` folder on a connected drive, on Linux,
+macOS and Windows. To eject it, Sift uses `udisksctl`, `gio` or `umount` on Linux, `diskutil` on
+macOS and Explorer on Windows. If your Kobo is mounted somewhere unusual, set
+`SIFT_KOBO=/path/to/kobo`.
 
 ### Fonts for your Kobo (`f`)
 
-Press `f`, choose the folder where you keep fonts (remembered), and pick a family. Sift reads
-`.ttf`, `.otf`, `.woff` and `.woff2` files, including inside `.zip` downloads from Google Fonts or
-a foundry, and groups them by family. The right side lists the fonts already on the Kobo.
+Press `f`, choose the folder where you keep fonts (Sift remembers it), and pick a font family.
+Sift reads `.ttf`, `.otf`, `.woff` and `.woff2` files, also inside `.zip` downloads from Google
+Fonts or a type foundry, and groups them into families. The right side of the screen lists the
+fonts already on the Kobo.
 
 | Key | Action |
 | --- | --- |
@@ -514,22 +614,26 @@ a foundry, and groups them by family. The right side lists the fonts already on 
 | `d` | Remove the highlighted family from the Kobo (asks first) |
 | `c` / `r` | Change the fonts folder / read everything again |
 
-What it does for you:
+What Sift does when it installs a family:
 
-- **Picks the four styles a Kobo uses** (Regular, Italic, Bold, Bold Italic), choosing weight 400
-  and 700 from families with many weights, and never passing Regular off as Bold.
-- **Variable fonts** (one file for every weight, common on Google Fonts) are turned into those
-  four static files, which the Kobo needs.
-- **The Kobo fix** (on by default; a checkbox, and in Settings):
-  - adds an old-style `kern` table: Kobo's KEPUB renderer ignores modern (GPOS) kerning, so
-    without it letters like "AV" or "To" sit too far apart in KEPUB books. Up to 10,000 pairs,
-    plain letters and punctuation first;
-  - names the family "KF ..." (the convention from the ebook-fonts project), so fixed fonts
-    never clash with the originals or the Kobo's own fonts;
-  - spells out numbers in the name ("Source Serif 4" becomes "KF Source Serif Four"), because
-    the Kobo hides fonts with digits in their name.
-- Files go to the `fonts` folder on the Kobo (created if needed). An older version of the same
-  family is replaced; restart the Kobo after replacing a font so it notices.
+- **It picks the four styles a Kobo uses:** Regular, Italic, Bold and Bold Italic. In a family
+  with many weights it takes weight 400 for Regular and 700 for Bold. The Bold slots only get
+  fonts that really are bold.
+- **It turns variable fonts into static ones.** A variable font is a single file that holds every
+  weight, and Google Fonts has many of them. The Kobo needs a separate file for each style, so
+  Sift makes the four files from the variable one.
+- **It applies the Kobo fix** (on by default; there is a checkbox for it, and a setting):
+  - It adds an old-style `kern` table. Kerning is the small spacing adjustment between letter
+    pairs such as "AV" or "To". Modern fonts keep it in a table called GPOS, which the Kobo's
+    KEPUB renderer ignores, so those letters sit too far apart in KEPUB books. Sift copies up to
+    10,000 pairs into a `kern` table, plain letters and punctuation first.
+  - It renames the family to "KF ..." (a convention from the ebook-fonts project). The fixed
+    fonts can then sit next to the originals and the Kobo's own fonts without a name clash.
+  - It spells out numbers in the name ("Source Serif 4" becomes "KF Source Serif Four"),
+    because the Kobo hides fonts with digits in their name.
+- The fonts go to the `fonts` folder on the Kobo, which Sift creates if needed. An older version
+  of the same family is replaced. Restart the Kobo after replacing a font so it picks up the new
+  files.
 
 From the shell:
 
@@ -543,13 +647,17 @@ sift --kobo-fonts                                 # what's on the Kobo
 
 ### The review screen
 
-The left box lists what was found, by section and then by check, each line starting with its
-count ("15,155× Ellipsis normalization"). Groups with fixes ticked come first, then the
-suggestions. Opening a group lists every place, named by chapter ("Ch. 12 ¶4"). The right box
-previews the highlighted change in its paragraph. The line above the footer shows how many
-fixes will be applied. A book that uses straight quotes gets one line for changing them all to
-curly quotes instead of one line per quote; a chapter that misspells on purpose (a narrator
-like Charlie in Flowers for Algernon) gets one group for its words.
+The left box lists everything Sift found, grouped first by section and then by check. Each line
+starts with a count, as in "15,155× Ellipsis normalization". Groups with ticked fixes come first,
+then the suggestions. Open a group to see every place it occurs, named by chapter and paragraph
+("Ch. 12 ¶4"). The right box previews the highlighted change inside its paragraph, with the text
+it removes and the text it adds in their own colours. The line above the footer counts the fixes
+that will be applied.
+
+Two kinds of finding are gathered into one line each to keep the list short. A book that uses
+straight quotes gets a single line that changes them all to curly quotes. A chapter that
+misspells words on purpose (a narrator like Charlie in Flowers for Algernon) gets one group for
+all of its words, so you can deal with them in one step.
 
 | Key | Action |
 | --- | --- |
@@ -561,20 +669,23 @@ like Charlie in Flowers for Algernon) gets one group for its words.
 | `m` | Edit the book's metadata (saved with the fixes) |
 | Ctrl+A or Apply | Choose EPUB or KEPUB; optionally repair page structure and copy to your Kobo |
 | `?` | Help: how the review works and every key |
-| `q` or Quit | Leave without changing the book (asks first if you changed any ticks) |
+| `q` or Quit | Leave the book as it was (asks first if you changed any ticks) |
+
+![The Apply dialog: save the cleaned book as EPUB or as KEPUB for a Kobo](assets/screenshots/apply.svg)
 
 ## Development
 
 ```bash
 uv sync --all-extras          # exact versions from uv.lock (or: pip install -e ".[dev,hunspell]")
-uv run pytest                 # about 400 tests, under a minute (tests/README.md is the test plan)
+uv run pytest                 # about 500 tests, under a minute (tests/README.md is the test plan)
 uv run ruff check . && uv run ruff format .
+uv run python assets/screenshots/make_screenshots.py   # redo the screenshots above (a made-up library)
 ```
 
-With Nix, `nix develop` (or `direnv allow`) gives Python with every dependency, pytest, ruff,
-epubcheck, kepubify and a `sift` that runs the code in `src/`; `nix flake check` builds the
-package, runs the tests and lints. [CLAUDE.md](CLAUDE.md) has the module layout, the rules for
-changes and the details that surprise people.
+With Nix, `nix develop` (or `direnv allow`) gives you a shell with Python and every dependency,
+pytest, ruff, epubcheck, kepubify, and a `sift` command that runs the code in `src/`. `nix flake
+check` builds the package, runs the tests and lints the code. [CLAUDE.md](CLAUDE.md) describes the
+module layout, the rules for changes, and the details that tend to surprise people.
 
 ### How it works
 
@@ -587,17 +698,22 @@ apply_fixes()     apply.py    text edits, then zero-width stripping, then block 
 write_epub()      writer.py   or make_kepub() in kepub.py; writes a temp file, validates, renames
 ```
 
-`session.py` holds every step except the review as plain functions (cleaning, metadata, splitting,
-sending to the Kobo, batches), so the command line, the library app and the tests run the same code.
-They return `Report`s (a message and its level) rather than printing.
+`session.py` holds every step except the review itself (cleaning, metadata, splitting, sending to
+the Kobo, batches) as plain functions. The command line, the library app and the tests all call
+these same functions. Each one returns a `Report`, which is a message with its level, and the
+caller decides how to show it.
 
-The key idea is the text map. HTML splits text across nodes (`<p>He said <em>no</em> twice.</p>`
-is `p.text`, `em.text` and `em.tail`); `book.py` joins them into one string per paragraph and
-records which node owns each piece. Checkers search that string and return offsets; `apply.py`
-maps each changed character back to its node, so the markup itself never changes. When two
-findings overlap, the checker with the higher `priority` wins (a "misspelling" inside a
-watermark that is about to be deleted is dropped). Anything that might be deliberate starts
-unticked, and `--auto` applies exactly what the review would pre-select.
+The key idea is the text map. In HTML, the text of one paragraph is often spread over several
+nodes. For example, `<p>He said <em>no</em> twice.</p>` keeps "He said " in `p.text`, "no" in
+`em.text` and " twice." in `em.tail`. `book.py` joins these pieces into one string per paragraph
+and records which node each piece came from. Checkers search that plain string and report each
+problem as character offsets. `apply.py` then writes every changed character back into the node
+it came from, so the tags around the text stay exactly as they were.
+
+When two findings overlap, the checker with the higher `priority` wins. For example, a
+"misspelling" inside a watermark that is about to be deleted is dropped. Fixes that might be
+deliberate start unticked, and `--auto` applies exactly the fixes the review screen would have
+ticked.
 
 ### Adding a checker
 
@@ -616,16 +732,17 @@ class SpaceBeforePercent(RegexChecker):
         return "", "space before %"  # (replacement, group key[, default])
 ```
 
-`RegexChecker` runs `rx` over `para.visible` (the text without stray zero-width characters).
-For anything more complex, subclass `Checker` and yield `Finding`s from `check(para)`; use
-`prepare(book, cfg)` for whole-book statistics. Set `default_selected = False` if the fix could
-be deliberate, and `languages = {"en"}` if it only makes sense in some languages. Every new
-check needs a test that it finds the problem and a red herring it must leave alone.
+`RegexChecker` runs `rx` over `para.visible`, which is the paragraph's text with stray zero-width
+characters taken out. For anything more complex, subclass `Checker` and yield `Finding`s from
+`check(para)`, and use `prepare(book, cfg)` for statistics about the whole book. Set
+`default_selected = False` if the fix could be deliberate, so it starts unticked, and
+`languages = {"en"}` if it only makes sense in some languages. Every new check needs two tests:
+one that it finds the problem, and a "red herring", similar text that it must leave as it is.
 
 ### Testing against real books
 
-Real books always find new cases, so compare the report before and after a change, and check
-the output with EPUBCheck:
+Real books always turn up cases the tests missed. So compare Sift's report on a few real books
+before and after a change, and check the output with EPUBCheck:
 
 ```bash
 git stash && sift book.epub --report-only > before.txt && git stash pop
@@ -634,32 +751,42 @@ diff before.txt after.txt                 # every difference should be intended
 java -jar epubcheck.jar book.fixed.epub   # must not add errors
 ```
 
-When a real book shows a false positive, copy the smallest piece of text that triggers it into
-a sample in `tests/support/samples.py` and add a test that it is not flagged.
+When a real book shows a false positive (something flagged that isn't a mistake), copy the
+smallest piece of text that triggers it into a sample in `tests/support/samples.py`, and add a
+test that checks it stays unflagged.
 
 ### Security
 
-Books come from the internet, so Sift treats them as untrusted:
+Books come from the internet, so Sift treats every book as untrusted input that may have been
+built to cause harm:
 
-- Every XML parse uses `book.xml_parser()`: no entity expansion, DTD loading or network
-  (CVE-2026-41066), and unknown entities are read as text, so "billion laughs" can't expand.
-  Loose-HTML chapters use lxml's HTML parser with network access off and are rebuilt element
-  by element.
-- Nothing is extracted to disk (so `../../.bashrc` paths are harmless), books that expand past
-  1.5 GB are refused, DRM-encrypted books are refused, and font files over 30 MB are skipped.
-- Installed font file names keep only letters, digits, `-` and `_`.
-- Outputs go to temp files first and originals move to `old/`; nothing is overwritten.
-- Rules that can backtrack for ages, like `(a+)+`, get a warning.
+- **XML tricks.** Every XML parse goes through `book.xml_parser()`, which turns off entity
+  expansion, DTD loading and network access. (CVE-2026-41066 showed that lxml's defaults could
+  read local files.) Unknown entities are read as plain text, so a "billion laughs" file, whose
+  entities expand into each other until memory runs out, has nothing to expand. Loose-HTML
+  chapters are read with lxml's HTML parser with network access off, and rebuilt element by
+  element.
+- **ZIP tricks.** Sift reads the files inside a book straight into memory and writes nothing to
+  disk, so a path like `../../.bashrc` inside a book has nowhere to go. Books that would expand
+  to more than 1.5 GB are refused, and so are DRM-encrypted books. Font files over 30 MB are
+  skipped.
+- **Font names.** The file names of installed fonts keep only letters, digits, `-` and `_`.
+- **Your files.** Output is written to a temp file first and then moved into place, and
+  originals move to `old/`.
+- **Slow rules.** Rules that can take a very long time to match, like `(a+)+`, get a warning.
 
-`tests/security/test_untrusted_books.py` checks the parser settings with booby-trapped books.
+`tests/security/test_untrusted_books.py` checks these parser settings against booby-trapped books.
 
-Each dependency minimum in `pyproject.toml` is the oldest release with no known vulnerability,
-with the CVE in a comment, so don't lower one without checking. Transitive packages that matter
-(pygments, markdown-it-py, the grammar extra's network stack) get floors too, because pip keeps
-an old installed copy unless something asks for newer. Development and CI use `uv.lock` (exact,
-hashed versions); CI runs pip-audit on every push and every Monday, Dependabot opens update
-pull requests, and a weekly job moves `flake.lock` to the newest nixpkgs. GitHub Actions are
-pinned to commit hashes.
+Each minimum version in `pyproject.toml` is a security floor: the oldest release with no known
+vulnerability, with the CVE in a comment. Check before lowering one. A few packages Sift doesn't
+import itself get floors too (pygments, markdown-it-py, and the grammar extra's network stack).
+pip keeps an old copy that is already installed unless something asks for a newer one, and the
+floor is that request.
+
+Development and CI use `uv.lock`, which pins exact versions with hashes. CI runs pip-audit on
+every push and every Monday. Dependabot opens pull requests for updates, and a weekly job moves
+`flake.lock` to the newest nixpkgs. GitHub Actions are pinned to commit hashes, so a moved tag
+can't change what runs.
 
 ```bash
 uv export --locked --all-extras --no-emit-project --format requirements-txt > locked.txt
@@ -667,15 +794,17 @@ uvx pip-audit -r locked.txt --require-hashes --disable-pip   # audit the locked 
 uv lock --upgrade && uv run pytest                           # move everything to the newest
 ```
 
-After a new CVE: raise the minimum in `pyproject.toml` (with the CVE in a comment) and run
-`uv lock`; add the package to the matching list in `flake.nix` if it isn't there; run the tests
-and `nix flake check`. That check fails when nixpkgs has anything older than a floor; until
-nixpkgs catches up, add a `securityUpdates` entry in `flake.nix` (see the urllib3 one), which
-switches itself off once nixpkgs has the fix.
+When a new CVE comes out:
 
-kepubify, EPUBCheck and Java are separate programs: keep them updated with your package manager.
-`--lt-public` sends text to languagetool.org; use `--lt-remote` with your own server for
-private books.
+1. Raise the minimum in `pyproject.toml`, with the CVE in a comment, and run `uv lock`.
+2. If `flake.nix` doesn't list the package yet, add it to the matching list there.
+3. Run the tests and `nix flake check`. That check fails when nixpkgs has a version older than a
+   floor. Until nixpkgs catches up, add a `securityUpdates` entry in `flake.nix` (the urllib3 and
+   lxml entries show how). Each entry switches itself off once nixpkgs has the fix.
+
+kepubify, EPUBCheck and Java are separate programs, so keep them updated with your package
+manager. `--lt-public` sends your book's text to languagetool.org. For private books, use
+`--lt-remote` with your own server.
 
 ## Credits
 

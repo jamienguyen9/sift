@@ -1,9 +1,11 @@
 # Sift test plan
 
-How the tests are organised, what each level proves, and where a new test goes.
+This page explains how the tests are organised, what each level of tests proves, and where a new
+test goes.
 
-Tests are grouped by **level** first, then by **feature**. The top folder is also a pytest marker, set
-automatically by `conftest.py`. A test outside these folders stops the run with an error.
+Tests are grouped by **level** first, then by **feature**. Each top folder is also a pytest marker,
+which `conftest.py` sets automatically, so you can run one level with `-m`. A test placed outside
+these folders stops the run with an error.
 
 | Level | Folder | What it proves | Run it |
 | --- | --- | --- | --- |
@@ -51,33 +53,39 @@ Take the first answer that fits:
 4. Does it press keys or run `cli.main`? `system/ui/` or `system/cli/`.
 5. Otherwise, `component/`, in the file for its feature.
 
-File names say what is covered, and must be unique across all folders: pytest imports them by name.
+File names say what is covered. They must be unique across all folders, because pytest imports test
+modules by name.
 
 ## Rules every test follows
 
-- **Red herrings:** every new detection rule also tests text that must *not* be flagged. A bad fix is worse
-  than a missed one, so these matter as much as the positive case.
-- **Isolation:** `conftest.py` points settings and saved scans at a temp folder for every test. Nothing touches
-  the real `~/.config` or `~/.cache`.
-- **No real devices:** `conftest.py` points `SIFT_KOBO` at an empty temp folder for every test, so a Kobo plugged
-  in while the tests run is never seen (it used to get test books). Kobo tests point it at a temp folder containing
-  `.kobo/`, and replace `eject`.
-- **Same result on every computer:** tests use the built-in KEPUB converter even where kepubify is installed.
-  A test marked `needs_kepubify` runs the real tool, and is skipped where it is missing (the Nix check has it).
-- **No clock limits, no sleeps:** a speed test compares the odd input with the same text in ordinary paragraphs,
-  timed together (`support/timing.py`), so a slow or busy machine can't fail it. A test that must act mid-job
-  holds the job with an event (`hold` in `robustness/test_edge_cases.py`) instead of sleeping and hoping.
-- **Any order:** pytest-randomly runs the tests in a new order every time (`-p no:randomly` turns it off;
-  `--randomly-seed=N` repeats an order). CI fails below 88% line and branch coverage.
+- **Red herrings:** each new detection rule also gets a test with similar text that should stay unflagged.
+  A wrong fix does more harm than a missed one, so these tests matter as much as the ones that find the problem.
+- **Isolation:** `conftest.py` points settings and saved scans at a temp folder for every test, so the tests
+  leave your real `~/.config` and `~/.cache` as they are.
+- **No real devices:** `conftest.py` points `SIFT_KOBO` at an empty temp folder for every test, so the tests
+  can't see a Kobo that happens to be plugged in. (Before this, a connected Kobo received test books.) Kobo
+  tests point it at a temp folder that contains `.kobo/`, and swap `eject` for a stand-in.
+- **Same result on every computer:** tests use the built-in KEPUB converter even where kepubify is installed,
+  so the results don't depend on what else is on the machine. Tests marked `needs_kepubify` run the real tool,
+  and are skipped where it is missing (the Nix check has it).
+- **No clock limits, no sleeps:** a speed test times the odd input together with the same text in ordinary
+  paragraphs, and compares the two (`support/timing.py`). A slow or busy machine slows both by the same amount,
+  so it can't fail the test. A test that must act in the middle of a job holds the job with an event (`hold` in
+  `robustness/test_edge_cases.py`) and lets it go when ready. Waiting a fixed time would pass or fail by luck.
+- **Any order:** pytest-randomly runs the tests in a new order every time, which shows when one test depends on
+  another. `-p no:randomly` turns it off, and `--randomly-seed=N` repeats an order. CI fails below 88% line and
+  branch coverage.
 - **Test data is built in the test:** `support/samples.py` makes small books, `support/font_samples.py` makes tiny
-  fonts, and `support/uihelp.py` drives the screens. No test needs a book or system font on disk.
+  fonts, and `support/uihelp.py` drives the screens. The tests need no book or system font on disk.
 
-## What these tests do not cover
+## What to check by hand
 
-Check these by hand before a release:
+The tests can't reach these, so check them by hand before a release:
 
 - **A real Kobo:** how the device opens a file, shows covers, keeps reading positions and handles FAT file names.
 - **Full-length books:** the regression samples are short extracts. Compare `--report-only` before and after on
   real books, and run EPUBCheck on the output (see `CLAUDE.md`).
-- **Grammar checks:** `component/detection/test_grammar.py` tests result mapping only, not a running LanguageTool.
-- **Windows and macOS:** CI runs on Linux, so their mount and eject paths are only tested with stand-ins.
+- **Grammar checks:** `component/detection/test_grammar.py` checks how LanguageTool's results become findings,
+  using prepared results. A real LanguageTool server is only tried by hand.
+- **Windows and macOS:** CI runs on Linux, so the Kobo mount and eject code for these systems is only tested
+  with stand-ins.
