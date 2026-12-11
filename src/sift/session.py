@@ -227,8 +227,16 @@ def scan_book(
     return s
 
 
+def cleaned(log: Path) -> bool:
+    """A change log from a clean (a metadata edit or a split writes one without "applied")."""
+    try:
+        return isinstance(json.loads(log.read_text("utf-8")).get("applied"), list)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def find_log(previous: Path) -> Optional[Path]:
-    """The newest change log for a cleaned book: changes/ beside it (one-file mode), old/ beside it
+    """The newest change log of a clean of this book: changes/ beside it (one-file mode), old/ beside it
     (library mode, named after the original), or the .changes.json itself."""
     if previous.name.endswith(".changes.json"):
         return previous if previous.is_file() else None
@@ -238,8 +246,8 @@ def find_log(previous: Path) -> Optional[Path]:
     for folder in (previous.parent / CHANGES_DIR, previous.parent / OLD_DIR):
         if folder.is_dir():
             found += [f for f in folder.glob("*.changes.json") if names.fullmatch(book_stem(f.name[:-13]))]
-    logs = [f for f in found if f.is_file()]
-    return max(logs, key=lambda f: f.stat().st_mtime) if logs else None
+    logs = sorted({f for f in found if f.is_file()}, key=lambda f: f.stat().st_mtime, reverse=True)
+    return next((f for f in logs if cleaned(f)), None)  # a later title edit's log has no decisions
 
 
 def update_from(s: Scanned, previous: Path) -> Report:

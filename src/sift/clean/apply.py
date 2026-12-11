@@ -151,6 +151,8 @@ def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
         ids = {el.get("id") for el in doc.tree.getroot().iter() if el.get("id")}
         k = 0
         for i in sorted(items, key=lambda i: (i.para.index, i.f.start)):
+            if doc.tree.getroot() not in i.para.block.iterancestors():  # (a removed one keeps its getroottree)
+                continue  # its paragraph was removed too (a weaker check's pick): the note goes with it
             spot = _take_mark(i.para.block)
             if spot is None or body is None:
                 skipped.append(f"{doc.href} ¶{i.para.index + 1}: translator's note kept in the text")

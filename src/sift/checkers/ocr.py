@@ -350,7 +350,7 @@ class LostText(Checker):
         if self.gaps and "  " in t:
             for m in GAP_RX.finditer(t):
                 yield self._note(para, m.start(1), m.end(1), f"nothing after “{m.group(0).strip()}”")
-        for m in BEFORE_STOP_RX.finditer(t):
+        for m in BEFORE_STOP_RX.finditer(t) if any(f" {c}" in t for c in ",.!?;:") else ():
             if not para.touches_virtual(m.start(1), m.end(1) + 1) and t[m.end(1) : m.end(1) + 3] != ", ,":
                 yield self._note(para, m.start(1), m.end(1), f"nothing after “{m.group(0).strip()}”")
 

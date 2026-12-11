@@ -313,6 +313,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
         ids = {i.id for i in s.issues if i.default and i.fixable}
         skipped, unused = session.skipped_ids(s.issues, a.skip or [])
         ids -= skipped
+        s.replayed -= skipped  # --skip beats the last clean's picks too
         for pattern in unused:
             print(f"warning: --skip {pattern} matched nothing in {src.name}", file=sys.stderr)
         if not ids and not (s.markup and d.repair_markup):

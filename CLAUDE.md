@@ -262,6 +262,9 @@ New modules must be imported in `checkers/__init__.py`.
 - The nixpkgs overlay attribute is `sift-epub`, because nixpkgs already has an unrelated `sift`.
 - `flake.nix` reads minimum versions from pyproject.toml for its `security-floors` check; a
   nixpkgs that lags behind a fix gets a `securityUpdates` entry (see the urllib3 one).
+- An element removed from an lxml tree still answers `getroottree()` with its old document: test
+  `root in el.iterancestors()` to know whether it is still in the page (`apply.add_footnotes` does).
+- The nav page goes in every volume (`EpubBook.nav_href`), even when the spine lists it after the last chapter.
 - Splitting works on whole files: a volume never cuts a file in half. `build_volume` starts from
   `EpubBook.clone()`, which copies the file's original bytes, not unsaved edits.
 - The library runs splits and Kobo copies in a background thread (`run_worker(thread=True)`),

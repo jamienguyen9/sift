@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 
 import pytest
@@ -120,3 +121,27 @@ def test_findings_the_last_clean_never_offered_come_up_for_review(tmp_path):
     s = session.scan_book(make_toc_epub(tmp_path / "new.epub", NEW), ScanOptions(no_spelling=True, update=str(out)))
     review = {i.para.text for gs in s.sections.values() for g in gs for i in g.issues}
     assert review == {"He waited... and waited.", "Dawn came... at last."}
+
+
+def test_skip_also_leaves_out_fixes_repeated_from_the_last_clean(tmp_path):
+    out = first_clean(tmp_path)
+    new = make_toc_epub(tmp_path / "new.epub", NEW)
+    assert cli.main([str(new), "--auto", "--no-spelling", "--update", str(out), "--skip", "ellipsis"]) == 0
+    got = texts(tmp_path / "new.fixed.epub")
+    assert "He waited... and waited." in got and "The wind... howled." in got  # picked last time, skipped now
+
+
+def test_a_later_metadata_edit_does_not_hide_the_clean_log(tmp_path):
+    """Library mode: clean, then change the title. The newest log in old/ has no decisions."""
+    out = first_clean(tmp_path)
+    lib = tmp_path / "lib"
+    (lib / "old").mkdir(parents=True)
+    shutil.copy(out, lib / "Book.epub")
+    clean_log = lib / "old" / "Book.epub.changes.json"
+    shutil.copy(session.log_path(out), clean_log)
+    meta_log = lib / "old" / "Book (2).epub.changes.json"
+    meta_log.write_text(json.dumps({"metadata": ["title: A -> B"]}), "utf-8")
+    os.utime(clean_log, (1, 1))  # older than the metadata log
+    assert session.find_log(lib / "Book.epub") == clean_log
+    meta_log.write_text("{not json", "utf-8")  # a damaged log is passed over too
+    assert session.find_log(lib / "Book.epub") == clean_log

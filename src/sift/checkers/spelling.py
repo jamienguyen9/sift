@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import bisect
+import itertools
 import re
 from collections import Counter, defaultdict
 from functools import partial
@@ -376,7 +378,19 @@ class Spelling(Checker):
             yield Finding(s, e, r, key or word.lower(), msg, default=default)
 
 
-NAME_RX = re.compile(r"(?<![^\W\d_])[A-Z][a-z]+(?![^\W\d_])")  # 'Rudger', also in "Rudger's"
+WORDS_RX = re.compile(r"\b[A-Za-z][a-z]*\b")  # 'Rudger' and 'then', also in "Rudger's" (\b: 3x a lookbehind)
+PARA_SEP = "\x00\n"  # between paragraphs of the joined text: found with rfind, and a line start for at_sentence_start
+
+
+def mid_sentence_share(text: str, starts: list[int], sample: int = 200) -> float:
+    """How often a word is not the first of its sentence, from up to `sample` uses spread over the book."""
+    picked = starts[:: max(1, len(starts) // sample)]
+    return sum(not at_sentence_start(text, i) for i in picked) / len(picked)
+
+
+def words_rx(words) -> re.Pattern:
+    """Any of these words, whole (longest first, so 'Leona' isn't read as 'Leon')."""
+    return re.compile(r"\b(?:" + "|".join(sorted(words, key=len, reverse=True)) + r")\b")
 
 
 def names_by_gap(names: dict[str, int]) -> dict[tuple[int, str], list[str]]:
@@ -417,9 +431,12 @@ class NameVariants(RegexChecker):
 
     def prepare(self, book, cfg):
         self.pairs: dict[str, str] = {}
-        self.rx = None
-        text = "\n".join(p.text for p in book.paragraphs())
-        counts = Counter(NAME_RX.findall(text))
+        self.rx: Optional[re.Pattern] = None
+        self.hits: set[int] = set()  # ids of the paragraphs holding a rare spelling: check() skips the rest
+        paras = list(book.paragraphs())
+        text = PARA_SEP.join(p.text for p in paras)
+        self.words = Counter(WORDS_RX.findall(text))  # one pass, both cases ('Rose' and 'rose')
+        self.counts = counts = Counter({w: n for w, n in self.words.items() if w[0].isupper() and len(w) > 1})
         common = {w: n for w, n in counts.items() if n >= self.MIN_COMMON}
         if not common:
             return
@@ -432,39 +449,34 @@ class NameVariants(RegexChecker):
             if near:
                 self.pairs[rare] = max(near, key=counts.__getitem__)
         if self.pairs:
-            self._drop_unlikely(book, text, counts)
-        self.counts = counts
+            self._drop_unlikely(text, paras)
         if self.pairs:
-            self.rx = re.compile(
-                r"(?<![^\W\d_])(?:" + "|".join(sorted(self.pairs, key=len, reverse=True)) + r")(?![^\W\d_])"
-            )
+            self.rx = words_rx(self.pairs)
 
-    def _drop_unlikely(self, book, text: str, counts: Counter[str]) -> None:
+    def _drop_unlikely(self, text: str, paras: list[Paragraph]) -> None:
         """Keep a pair only if both are names (capitalised, also mid-sentence) and never meet in one paragraph."""
-        words = {w.lower() for pair in self.pairs.items() for w in pair}
-        lower = Counter(re.findall(r"(?<![^\W\d_])(?:" + "|".join(words) + r")(?![^\W\d_])", text))
+        lower, counts = self.words, self.counts
         self.pairs = {
             r: c for r, c in self.pairs.items() if not lower[r.lower()] and lower[c.lower()] < 0.2 * counts[c]
         }
-        if not self.pairs:
-            return
-        mid: Counter[str] = Counter()  # a name turns up mid-sentence; 'Hmm', 'Ugh', 'Clank' start their lines
-        usual = set(self.pairs.values())
-        for m in re.finditer(r"(?<![^\W\d_])(?:" + "|".join(usual) + r")(?![^\W\d_])", text):
-            mid[m.group()] += not at_sentence_start(text, m.start())
-        self.pairs = {r: c for r, c in self.pairs.items() if mid[c] >= 0.3 * counts[c]}
-        if not self.pairs:
-            return
-        rare_rx = re.compile(r"(?<![^\W\d_])(?:" + "|".join(self.pairs) + r")(?![^\W\d_])")
-        together = set()
-        for p in book.paragraphs():
-            for r in set(rare_rx.findall(p.text)):
-                if re.search(r"(?<![^\W\d_])" + self.pairs[r] + r"(?![^\W\d_])", p.text):
-                    together.add(r)  # 'Leo and Leon': two people
-        self.pairs = {r: c for r, c in self.pairs.items() if r not in together}
+        at: dict[str, list[int]] = defaultdict(list)  # a name turns up mid-sentence; 'Hmm', 'Clank' start lines
+        for m in words_rx(set(self.pairs.values())).finditer(text) if self.pairs else ():
+            at[m.group()].append(m.start())
+        mid = {c: mid_sentence_share(text, where) for c, where in at.items()}
+        self.pairs = {r: c for r, c in self.pairs.items() if mid.get(c, 0) >= 0.3}
+        starts = list(itertools.accumulate((len(p.text) + len(PARA_SEP) for p in paras[:-1]), initial=0))
+        found: dict[str, list[Paragraph]] = defaultdict(list)
+        for m in words_rx(self.pairs).finditer(text) if self.pairs else ():  # rare: few matches
+            found[m.group()].append(paras[bisect.bisect_right(starts, m.start()) - 1])
+        for rare, where in found.items():
+            usual = re.compile(rf"\b{self.pairs[rare]}\b")
+            if any(usual.search(p.text) for p in where):
+                del self.pairs[rare]  # 'Leo and Leon' in one paragraph: two people
+            else:
+                self.hits.update(id(p) for p in where)
 
     def check(self, para):
-        if self.rx is not None:
+        if self.rx is not None and id(para) in self.hits:
             yield from super().check(para)
 
     def fix(self, m, para):

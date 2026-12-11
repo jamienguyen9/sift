@@ -3,11 +3,13 @@ each with a red herring."""
 
 from __future__ import annotations
 
+import re
 import zipfile
 
 from samples import TITLE_LINES, found, make_toc_epub
 from sift.checkers.boilerplate import TranslatorNote
 from sift.clean.apply import apply_fixes
+from sift.clean.issues import Finding, Issue, Op
 from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
@@ -121,6 +123,7 @@ NOTES = [
     "<p>He summoned a spirit.</p><p>TLN: spirit summoning and familiar summoning are different subjects.</p>"
     # red herrings: the story's own notes and an author's note
     "<p>(Note: the door was locked.) She left a note: back soon.</p><p>(A/N: thanks for reading!)</p>"
+    "<p>TN-42 raised its arm and began.</p><p>The robot (TN-7) froze again.</p>"
 ]
 
 
@@ -140,6 +143,7 @@ def test_translator_notes_become_footnotes(tmp_path):
     assert '<a href="#sift-tnref2">2.</a> a family-run group (like a zaibatsu)</p></aside>' in c0
     assert c0.count('epub:type="footnote"') == 3
     assert "(Note: the door was locked.)" in c0 and "(A/N: thanks for reading!)" in c0
+    assert "<p>TN-42 raised its arm and began.</p><p>The robot (TN-7) froze again.</p>" in c0
     again, left = scan_book(tmp_path / "out.epub")
     assert not [(i.checker.id, i.f.group) for i in ticked(left)]
     assert not found(left, "translator_note")  # the footnotes are not notes to move again
@@ -170,3 +174,17 @@ def test_removing_a_translator_note_wins_and_epub2_gets_plain_links(tmp_path):
     assert (
         '<div id="sift-tn1" class="footnote"><p><a href="#sift-tnref1">1.</a> Oppa means older brother</p></div>' in c0
     )
+
+
+def test_a_note_in_a_removed_paragraph_leaves_no_footnote_behind(tmp_path):
+    """A weaker check's 'remove this paragraph' survives the scan beside a note in it: no dangling links."""
+    book, issues = scan_book(make_toc_epub(tmp_path / "n.epub", NOTES))
+    note = next(i for i in found(issues, "translator_note", key=TranslatorNote.MOVE) if "Oppa" in i.para.text)
+    gone = Issue(-1, note.checker, note.para, Finding(0, len(note.para.text), None, "x", op=Op.REMOVE_BLOCK), "", True)
+    apply_fixes([*ticked(issues), gone], book)
+    write_epub(book, tmp_path / "out.epub")
+    with zipfile.ZipFile(tmp_path / "out.epub") as z:
+        c0 = z.read("OEBPS/Text/c0.xhtml").decode()
+    assert "Oppa" not in c0 and c0.count('epub:type="footnote"') == 2
+    refs = re.findall(r'href="#(sift-tn(?:ref)?\d+)"', c0)
+    assert refs and all(f'id="{r}"' in c0 for r in refs)  # every link has its target
