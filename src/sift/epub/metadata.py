@@ -59,6 +59,7 @@ class BookMeta:
     identifier: str = ""  # shown only
     cover: str = ""  # current cover file inside the book, shown only
     new_cover: Optional[Path] = None  # image file to use as the new cover
+    cover_data: Optional[bytes] = None  # or these image bytes, if they differ (a cleaned copy's cover, --update)
 
 
 # Reading
@@ -296,6 +297,8 @@ def validate(meta: BookMeta, old: Optional[BookMeta] = None) -> None:
         if not meta.new_cover.is_file():
             raise MetadataError(f"Cover image not found: {meta.new_cover}")
         image_type(meta.new_cover.read_bytes()[:8])
+    if meta.cover_data is not None:
+        image_type(meta.cover_data[:8])
 
 
 # Writing
@@ -423,8 +426,7 @@ def _replace_references(book: EpubBook, old: str, new: str) -> None:
                     doc.dirty = True
 
 
-def _set_cover(book: EpubBook, image: Path, epub3: bool) -> None:
-    data = image.read_bytes()
+def _set_cover(book: EpubBook, data: bytes, epub3: bool) -> None:
     media_type, ext = image_type(data[:8])
     root = book.opf_doc().tree.getroot()
     md, manifest = _metadata(book), root.find(f"{OPF}manifest")
@@ -495,8 +497,11 @@ def apply_metadata(book: EpubBook, meta: BookMeta) -> list[str]:
     ):
         _set_series(md, root, meta.series.strip(), meta.series_index.strip() if meta.series.strip() else "", epub3)
     if meta.new_cover is not None:
-        _set_cover(book, meta.new_cover, epub3)
+        _set_cover(book, meta.new_cover.read_bytes(), epub3)
         changes.append(f"cover: {old.cover or '(none)'} → {meta.new_cover.name}")
+    elif meta.cover_data is not None and meta.cover_data != book.data.get(old.cover):
+        _set_cover(book, meta.cover_data, epub3)
+        changes.append(f"cover: {old.cover or '(none)'} → the cover of the cleaned copy")
     if changes:
         if epub3:
             _touch_modified(md)

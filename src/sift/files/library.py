@@ -82,7 +82,7 @@ def list_books(folder: Path) -> list[BookFile]:
 
 
 # Book metadata remembered between runs: opening every book's ZIP took about 4 ms per book on each start.
-_SAVED_FIELDS = [f.name for f in fields(BookMeta) if f.name != "new_cover"]
+_SAVED_FIELDS = [f.name for f in fields(BookMeta) if f.name not in ("new_cover", "cover_data")]
 
 
 def _listing_file(folder: Path) -> Path:

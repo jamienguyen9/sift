@@ -297,8 +297,8 @@ A web novel keeps growing: you clean 866 chapters, and a month later the site ha
 the new copy and press `d` on the cleaned book in the library (or run
 `sift new.epub --update old.fixed.epub`). Sift scans the download and, for every paragraph it
 has seen before, does exactly what you did last time: the fixes you ticked, typed or left alone.
-Only findings in new or changed text are left for review, the cleaned book's title, authors and
-series are kept, and the result takes the cleaned book's place (which moves to `old/`).
+Only findings in new or changed text are left for review, the cleaned book's title, authors,
+series and cover are kept, and the result takes the cleaned book's place (which moves to `old/`).
 
 This reads the change log of the last clean: in `old/` (library) or `changes/` (one file).
 Logs record a short fingerprint of each paragraph; a library log from before that is read

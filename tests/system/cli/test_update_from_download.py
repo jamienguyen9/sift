@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from samples import make_toc_epub
+from samples import PNG, make_toc_epub
 from sift import cli, session
 from sift.common.errors import EpubError
 from sift.epub.book import EpubBook
@@ -23,7 +23,7 @@ NEW = OLD + ["<h1>Chapter 3</h1><p>Dawn came... at last.</p><p>She sighed... the
 OPTS = ScanOptions(no_spelling=True)
 
 
-def first_clean(tmp_path):
+def first_clean(tmp_path, cover=None):
     """Clean the first download: one ellipsis left as it was (unticked), one typed by hand, a title set."""
     s = session.scan_book(make_toc_epub(tmp_path / "old.epub", OLD), OPTS)
     dots = {i.para.text: i for i in s.issues if i.checker.id == "ellipsis"}
@@ -31,6 +31,7 @@ def first_clean(tmp_path):
     typed.custom = " -"
     s.meta_edit = read_metadata(s.book)
     s.meta_edit.title = "The Wind Book"
+    s.meta_edit.new_cover = cover
     out = tmp_path / "old.fixed.epub"
     chosen = {i.id for i in s.issues if i.default and i.fixable} - {keep.id}
     outcome = session.apply_and_write(s, (chosen, "epub", False), out)
@@ -145,3 +146,21 @@ def test_a_later_metadata_edit_does_not_hide_the_clean_log(tmp_path):
     assert session.find_log(lib / "Book.epub") == clean_log
     meta_log.write_text("{not json", "utf-8")  # a damaged log is passed over too
     assert session.find_log(lib / "Book.epub") == clean_log
+
+
+def cover_of(path):
+    book = EpubBook(path)
+    return book.data[read_metadata(book).cover]
+
+
+def test_a_cover_you_chose_is_kept_and_a_matching_one_left_alone(tmp_path):
+    (tmp_path / "art.png").write_bytes(PNG)
+    out = first_clean(tmp_path, cover=tmp_path / "art.png")
+    new = session.scan_book(make_toc_epub(tmp_path / "new.epub", NEW), ScanOptions(no_spelling=True, update=str(out)))
+    outcome = session.apply_and_write(new, (set(), "epub", False), tmp_path / "new.fixed.epub")
+    assert cover_of(tmp_path / "new.fixed.epub") == PNG
+    assert any(c.startswith("cover:") for c in outcome.meta_changes)
+
+    again = session.scan_book(tmp_path / "new.fixed.epub", ScanOptions(no_spelling=True, update=str(out)))
+    outcome = session.apply_and_write(again, (set(), "epub", False), tmp_path / "again.epub")
+    assert cover_of(tmp_path / "again.epub") == PNG and not outcome.meta_changes  # same cover: nothing to do

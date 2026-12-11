@@ -259,8 +259,9 @@ def update_from(s: Scanned, previous: Path) -> Report:
     try:
         decisions = load_decisions(log, s.cfg.base_lang)
         if not previous.name.endswith(".changes.json"):
-            s.meta_edit = read_metadata(EpubBook(previous))  # titles and authors you set by hand
-            s.meta_edit.new_cover = None
+            cleaned = EpubBook(previous)
+            s.meta_edit = read_metadata(cleaned)  # titles, authors and the cover you set by hand
+            s.meta_edit.cover_data = cleaned.data.get(s.meta_edit.cover) if s.meta_edit.cover else None
     except (EpubError, MetadataError) as e:
         return Report(f"Cannot update from {shown_name(previous)}: {e}", "error")
     if not decisions.seen & {para_hash(p.text) for p in s.book.paragraphs()}:  # story text, not a title
