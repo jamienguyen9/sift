@@ -91,6 +91,7 @@ tests/                by test level, then feature (README.md there is the test p
                       robustness/, security/, regression/. Each folder is a pytest marker (pytest -m system).
                       Test module names must stay unique. Helpers: conftest.py, support/ (samples.py,
                       font_samples.py, uihelp.py)
+assets/             the logo (sift.svg, PNG sizes) and the launcher's desktop entry
 flake.nix           Nix package (+ sift-full with grammar), dev shell, overlay, checks
 uv.lock             exact, hashed versions for development and CI (regenerate with `uv lock`)
 .github/            CI (tests, lint, pip-audit, nix), Dependabot, weekly flake.lock update
@@ -101,7 +102,8 @@ uv.lock             exact, hashed versions for development and CI (regenerate wi
 `flake.nix` reads the version from pyproject.toml. When you add a Python dependency, add it to
 the matching list in `flake.nix` too (`deps`, `hunspellDeps`, `grammarDeps`, `devDeps`), using
 the nixpkgs attribute name (e.g. `pyspellchecker`, `language-tool-python`). New files outside
-`src/`, `tests/`, `README.md` and `pyproject.toml` are not part of the Nix build source.
+`src/`, `tests/`, `assets/`, `README.md` and `pyproject.toml` are not part of the Nix build source.
+The package installs `assets/` as the launcher icon and desktop entry (`sift-epub`, see `postInstall`).
 Flakes only see files tracked by git: `git add` new files before `nix build`.
 
 ## Rules for changes

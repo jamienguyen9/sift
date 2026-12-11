@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/sift.svg" alt="Sift logo: a purple S on a book cover, ending in a bookmark ribbon" width="160">
+</p>
+
 # Sift
 
 Find and fix text problems in EPUB files, review every change in a terminal UI, then export a
@@ -65,10 +69,11 @@ nix develop                              # dev shell: python, pytest, ruff, epub
 ```
 
 The package includes the Hunspell dictionary and puts kepubify on its PATH, so KEPUB output uses
-kepubify automatically. The build runs the test suite. For NixOS or home-manager, add
-`sift.overlays.default` to `nixpkgs.overlays` and install `pkgs.sift-epub` (or
-`pkgs.sift-epub-full`). The overlay uses `sift-epub` because nixpkgs already has a `pkgs.sift`, an
-unrelated grep tool.
+kepubify automatically. It also adds Sift, with its icon, to your desktop's app launcher: it opens
+in a terminal, in library mode, or on the EPUB you open with it. The build runs the test suite.
+For NixOS or home-manager, add `sift.overlays.default` to `nixpkgs.overlays` and install
+`pkgs.sift-epub` (or `pkgs.sift-epub-full`). The overlay uses `sift-epub` because nixpkgs already
+has a `pkgs.sift`, an unrelated grep tool.
 
 ### Same command name as the grep tool
 
@@ -84,6 +89,64 @@ installed, whichever comes first on your PATH wins. `python -m sift` always runs
   built-in converter is used.
 
 ## Use
+
+### Map of the app
+
+Every screen and action, laid out like a folder tree: each level is a screen or dialog opened
+from the one above, with its key in brackets. Esc closes any dialog or stops a scan.
+`sift book.epub` skips the library and opens the review screen for that book.
+
+```text
+sift (library: the books in your folder)
+├── Clean the highlighted book (Enter)
+│   └── Review screen
+│       ├── Move, open a group (arrows, Enter)
+│       ├── Tick or untick a fix or group (x / Space)
+│       ├── Tick all / none in this section (a / n)
+│       ├── Type your own fix (e)
+│       ├── Ignore a spelling (i)
+│       ├── Edit metadata (m)
+│       ├── Help (?)
+│       ├── Leave without changing the book (q)
+│       └── Apply (Ctrl+A)
+│           ├── Also repair page structure (tick box)
+│           ├── Copy to your Kobo (tick box, when one is connected)
+│           └── Save as EPUB or KEPUB (buttons)
+├── Mark or unmark a book (Space)
+├── Mark all books shown (a)
+├── Clean the marked books, no review (b)
+│   └── Clean as EPUB or KEPUB, repair page structure (buttons, tick box)
+├── Update from a newer download (d)
+│   └── Pick the file, then review only the new text
+├── Edit metadata (m)
+│   └── Save (Ctrl+S)
+├── Split into volumes (v)
+│   ├── Add the highlighted chapter to the ranges (Enter)
+│   └── Split (Ctrl+S)
+├── Send to Kobo (k)
+│   └── Send as KEPUB or EPUB, eject when done (buttons, tick box)
+├── Rename files from metadata (n)
+├── Fonts for your Kobo (f)
+│   ├── Install on the Kobo (i)
+│   ├── Remove from the Kobo (d)
+│   ├── Choose the fonts folder (c)
+│   └── Reload (r)
+├── Your rules (u)
+│   ├── Count matches in the book (Ctrl+T)
+│   └── Save (Ctrl+S)
+├── Search (/)
+├── Sort (o)
+├── Refresh the list (r)
+├── Choose another books folder (c)
+├── Settings (s)
+│   ├── Theme, output format, Kobo folder, rename pattern, language
+│   ├── Clear saved scans (button)
+│   └── Save (Ctrl+S)
+├── Messages shown so far (l)
+├── Help (?)
+├── Command palette: every action by name (Ctrl+P)
+└── Quit (q)
+```
 
 ### Library mode: `sift`
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sift
+GenericName=EPUB Cleaner
+Comment=Find and fix text problems in EPUB files
+Exec=sift %f
+Icon=sift-epub
+Terminal=true
+Categories=Office;
+MimeType=application/epub+zip;
+Keywords=epub;ebook;kepub;kobo;
