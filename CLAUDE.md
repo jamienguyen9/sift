@@ -119,8 +119,9 @@ Flakes only see files tracked by git: `git add` new files before `nix build`.
    and skip work early (see `Spelling.prepare` and `InjectedWatermark.check` for examples).
 7. **Never overwrite or delete a user's file.** `writer.output_path` refuses to write over the
    input; library mode moves originals to `old/` with unique names and rolls back on errors.
-8. **Tests never touch the real config or cache.** `conftest.py` points `XDG_CONFIG_HOME` and
-   `XDG_CACHE_HOME` at temp folders.
+8. **Tests never touch the real config, cache or Kobo.** `conftest.py` points `XDG_CONFIG_HOME`,
+   `XDG_CACHE_HOME` and `SIFT_KOBO` at temp folders, and hides kepubify (`needs_kepubify` tests use it).
+   No clock limits or sleeps: compare timings (`tests/support/timing.py`), hold jobs with events.
 9. **Every XML parse of book content uses `book.xml_parser()`.** Never call `etree.fromstring`
    or `etree.parse` without it: lxml's defaults have allowed local file reads (CVE-2026-41066).
 10. **Dependency minimums are security floors.** Read `~/Notes/Sift/Development/Security.md` before changing one.

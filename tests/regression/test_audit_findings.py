@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 import zipfile
 from pathlib import Path
 
@@ -26,6 +25,7 @@ from sift.epub.metadata import apply_metadata, peek_metadata, read_metadata, wit
 from sift.epub.writer import write_epub
 from sift.files.library import final_name, list_books, write_in_place
 from sift.files.rename import rename_book
+from timing import assert_no_slower, timed
 
 
 def load(path: Path) -> EpubBook:
@@ -221,9 +221,11 @@ def test_one_huge_paragraph_is_checked_in_linear_time(tmp_path):
     line = 'He said , "It was the the end ."Then www.site.com/x. Mr. Smith walked , quickly'
     body = "<p>" + "<br/>".join(f"{line} {k}." for k in range(4000)) + "</p>"  # about 400 KB
     book = load(make_epub(tmp_path / "huge.epub", ch1=HEAD + body + TAIL))
-    start = time.perf_counter()
-    issues = scan(book, Config(lang="en", spelling=False))
-    assert time.perf_counter() - start < 10  # was minutes: each match searched all text before it
+    split = "".join(f"<p>{line} {k}.</p>" for k in range(4000))  # the same text in ordinary paragraphs
+    split_book = load(make_epub(tmp_path / "split.epub", ch1=HEAD + split + TAIL))
+    usual, _ = timed(lambda: scan(split_book, Config(lang="en", spelling=False)))
+    odd, issues = timed(lambda: scan(book, Config(lang="en", spelling=False)))
+    assert_no_slower(odd, usual)  # was minutes: each match searched all text before it
     assert len(found(issues, "space_before")) >= 8000 and len(found(issues, "repeat")) == 4000
 
 

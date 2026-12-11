@@ -131,6 +131,18 @@ def test_kepubify_output_gets_normal_permissions(tmp_path, monkeypatch):
     assert out.stat().st_mode & 0o777 == plain.stat().st_mode & 0o777
 
 
+@pytest.mark.needs_kepubify
+def test_real_kepubify_makes_a_kobo_book(tmp_path):
+    book = EpubBook(make_epub(tmp_path / "b.epub"))
+    book.load("en")
+    out = tmp_path / "b.kepub.epub"
+    assert make_kepub(book, out).tool == "kepubify"
+    with zipfile.ZipFile(out) as z:
+        assert z.testzip() is None and z.namelist()[0] == "mimetype"
+        pages = [z.read(n) for n in z.namelist() if n.endswith(".xhtml")]
+    assert any(b"koboSpan" in p for p in pages)  # Kobo's sentence spans: page turns and highlights work
+
+
 def test_blank_page_is_left_out_when_a_cover_comes_first(tmp_path, monkeypatch):
     from sift.epub import kepub
 

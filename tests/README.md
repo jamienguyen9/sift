@@ -59,7 +59,16 @@ File names say what is covered, and must be unique across all folders: pytest im
   than a missed one, so these matter as much as the positive case.
 - **Isolation:** `conftest.py` points settings and saved scans at a temp folder for every test. Nothing touches
   the real `~/.config` or `~/.cache`.
-- **No real devices:** Kobo tests use a temp folder containing `.kobo/` (`SIFT_KOBO`), and replace `eject`.
+- **No real devices:** `conftest.py` points `SIFT_KOBO` at an empty temp folder for every test, so a Kobo plugged
+  in while the tests run is never seen (it used to get test books). Kobo tests point it at a temp folder containing
+  `.kobo/`, and replace `eject`.
+- **Same result on every computer:** tests use the built-in KEPUB converter even where kepubify is installed.
+  A test marked `needs_kepubify` runs the real tool, and is skipped where it is missing (the Nix check has it).
+- **No clock limits, no sleeps:** a speed test compares the odd input with the same text in ordinary paragraphs,
+  timed together (`support/timing.py`), so a slow or busy machine can't fail it. A test that must act mid-job
+  holds the job with an event (`hold` in `robustness/test_edge_cases.py`) instead of sleeping and hoping.
+- **Any order:** pytest-randomly runs the tests in a new order every time (`-p no:randomly` turns it off;
+  `--randomly-seed=N` repeats an order). CI fails below 88% line and branch coverage.
 - **Test data is built in the test:** `support/samples.py` makes small books, `support/font_samples.py` makes tiny
   fonts, and `support/uihelp.py` drives the screens. No test needs a book or system font on disk.
 

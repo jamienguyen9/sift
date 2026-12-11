@@ -29,27 +29,39 @@ def other_process(code: str) -> subprocess.Popen:
         *(p for p in sys.path if p),
     ]  # keep our dependencies (Nix finds them via the path)
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(path)}
-    return subprocess.Popen([sys.executable, "-c", textwrap.dedent(code)], env=env, stdout=subprocess.PIPE, text=True)
+    return subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent(code)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
 
 
 def test_another_process_waits_for_the_lock(tmp_path):
     holder = other_process(
         f"""
-        import time
+        import sys
         from pathlib import Path
         from sift.files.locks import folder_lock
         with folder_lock(Path({str(tmp_path)!r})):
             print("locked", flush=True)
-            time.sleep(1.5)
+            sys.stdin.readline()  # holds the lock until the test says so
         """
     )
     assert holder.stdout.readline().strip() == "locked"
     with pytest.raises(FolderBusy):
         with folder_lock(tmp_path, wait=0.2):
             pass
-    start = time.monotonic()
-    with folder_lock(tmp_path, wait=10):  # gets its turn once the other window is done
-        assert time.monotonic() - start > 0.5
+    got = threading.Event()
+
+    def take_turn():
+        with folder_lock(tmp_path, wait=30):
+            got.set()
+
+    waiter = threading.Thread(target=take_turn)
+    waiter.start()
+    assert not got.wait(0.3)  # still the other window's turn (a lock never hands over early)
+    holder.stdin.write("done\n")
+    holder.stdin.close()
+    assert got.wait(30)  # gets its turn once the other window is done
+    waiter.join(timeout=5)
     holder.wait(timeout=10)
 
 

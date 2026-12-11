@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from samples import MARKUP_CH, RI, make_epub, make_web_epub
 from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
+from sift.device.kobo import KOBO_ENV
 from sift.epub.book import EpubBook
 
 LEVELS = {"component", "system", "robustness", "security", "regression"}
@@ -29,6 +31,25 @@ def isolated_config(tmp_path, monkeypatch):
     """Point settings, ignore lists and saved scans at temp folders (never ~/.config or ~/.cache)."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+
+@pytest.fixture(autouse=True)
+def no_real_kobo(tmp_path, monkeypatch):
+    """Look for a Kobo only in an empty folder: a plugged-in reader must never get test books.
+    Kobo tests set SIFT_KOBO to their own fake device."""
+    monkeypatch.setenv(KOBO_ENV, str(tmp_path / "not-a-kobo"))
+
+
+@pytest.fixture(autouse=True)
+def no_kepubify(request, monkeypatch):
+    """Use the built-in KEPUB converter, so results don't depend on what this computer has installed.
+    Tests marked needs_kepubify use the real tool, and are skipped where it is missing."""
+    real = shutil.which
+    if request.node.get_closest_marker("needs_kepubify"):
+        if not real("kepubify"):
+            pytest.skip("kepubify is not installed")
+        return
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **kw: None if name == "kepubify" else real(name, *a, **kw))
 
 
 @pytest.fixture()
