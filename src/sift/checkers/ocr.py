@@ -9,7 +9,7 @@ from collections import Counter
 from sift.checkers.base import OCR, Checker, RegexChecker, register
 from sift.checkers.hidden_text import zero_width_spam
 from sift.clean.issues import Finding, Op
-from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url
+from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url, squash
 from sift.epub.xmlutil import local, special_context
 
 MOJIBAKE_RX = re.compile("[À-ï][\u0080-\u009f]|[ÂÃ][\u00a0-¿]|(?:[Ð-ï][¡-¿]){2,}")
@@ -317,3 +317,43 @@ class BrokenParagraph(Checker):
             op=Op.MERGE_NEXT,
             default=tail,
         )
+
+
+# Words the site dropped (often terms in <angle brackets>, read as HTML tags): 'the , , , and',
+# 'one of the  that', 'logged off the .'. Sift can't restore them; it shows where to look.
+EMPTY_LIST_RX = re.compile(r"(?<=\w)(?: ,){2,}")
+LOST_AFTER = r"(?:the|a|an|of|to|my|his|her|their|our|your|its|this|these|those|in|on|with|from|by|called|named)"
+GAP_RX = re.compile(r"(?i)(?<![\w'’])" + LOST_AFTER + r"(  +)(?=[a-z])")
+BEFORE_STOP_RX = re.compile(r"(?i)(?<![\w'’])(?:the|a|an|my|his|her|their|our|your|its)( +)(?=[,.!?;:](?:\s|$))")
+
+
+@register
+class LostText(Checker):
+    """Gaps where the website dropped words. A note, never a fix: compare with another copy."""
+
+    id, section, title, languages = "lost_text", OCR, "Words missing (dropped by the website)", {"en"}
+    default_selected = False
+    KEY = "words missing here: sites drop terms written like <this>"
+
+    def prepare(self, book, cfg):
+        size = doubles = 0
+        for p in book.paragraphs():
+            size += len(p.text)
+            doubles += p.text.count("  ")
+        self.gaps = doubles < 20 or doubles * 12_000 < size  # few, or under 1 per ~2000 words: not typewriter
+
+    def check(self, para):
+        t = para.text
+        if ", ," in t:
+            for m in EMPTY_LIST_RX.finditer(t):
+                yield self._note(para, m.start(), m.end(), "a list with its words missing")
+        if self.gaps and "  " in t:
+            for m in GAP_RX.finditer(t):
+                yield self._note(para, m.start(1), m.end(1), f"nothing after “{m.group(0).strip()}”")
+        for m in BEFORE_STOP_RX.finditer(t):
+            if not para.touches_virtual(m.start(1), m.end(1) + 1) and t[m.end(1) : m.end(1) + 3] != ", ,":
+                yield self._note(para, m.start(1), m.end(1), f"nothing after “{m.group(0).strip()}”")
+
+    def _note(self, para, s: int, e: int, what: str) -> Finding:
+        around = squash(para.text[max(0, s - 40) : e + 30])
+        return Finding(s, e, None, self.KEY, f"{what}: “…{around}…”. Compare with the source", op=Op.NOTE)

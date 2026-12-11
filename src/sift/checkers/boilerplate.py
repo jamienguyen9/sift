@@ -53,6 +53,20 @@ PROMO_LINK_RX = re.compile(
 )
 
 
+# '(T/N: Oppa means older brother)', '[TL Note: …]', or a line 'TLN: …' of its own
+NOTE_LABEL = r"(?:t/n|tn|tln|tl\s?note|translator'?s?\s+note)\s*[:：.\-]\s*"
+INLINE_NOTE_RX = re.compile(
+    r"(?i)(?P<lead>\s*)[(\[]\s*" + NOTE_LABEL + r"(?P<body>(?:[^()\[\]]|\([^()]*\)){1,600}?)\s*[)\]](?P<trail>\s*)"
+)
+LINE_NOTE_RX = re.compile(r"(?i)^\s*[(\[]?\s*" + NOTE_LABEL + r"(?P<body>.+?)\s*[)\]]?\s*$")
+
+
+def note_body(text: str) -> str:
+    """The words of a translator's note, without its brackets and 'T/N:' label."""
+    m = INLINE_NOTE_RX.fullmatch(text) or LINE_NOTE_RX.match(text)
+    return squash(m.group("body")) if m else squash(text)
+
+
 NAV_JUNK_RX = re.compile(
     r"(?i)^[-=*~_.:|<>()\[\]\s\u2013\u2014]*(?:comments?|report chapter|next chapter|previous chapter|"
     r"prev chapter|chapter list|advertisements?|sponsored content|add to library|bookmark|read more)"
@@ -219,3 +233,34 @@ class AdPage(Checker):
         if next(p for p in para.doc.paragraphs if not p.meta) is para:
             msg = f"{para.doc.label} only advertises an app or site; removing it also removes it from the contents"
             yield Finding(0, len(para.text), None, "advertises an app or site, nothing else", msg, op=Op.REMOVE_DOC)
+
+
+@register
+class TranslatorNote(Checker):
+    """'(T/N: …)' inside the story: moved to a footnote at the chapter end, or (if picked) removed."""
+
+    id, section, title, priority = "translator_note", INJECT, "Translator's note", 35
+    MOVE, CUT = "translator's note → footnote at the end of the chapter", "translator's note: remove it"
+
+    def check(self, para):
+        t = para.text
+        low = t.lower()
+        if not ("n:" in low or "note" in low or "n -" in low or "n." in low) or para.block.getparent() is None:
+            return
+        if local(para.block.getparent().tag) == "aside" or para.block.get("id", "").startswith("sift-tn"):
+            return  # our own footnote
+        line = LINE_NOTE_RX.match(t)
+        if line and not para.virtual:
+            body = squash(line.group("body"))
+            yield Finding(0, len(t), "", self.MOVE, f"“{body}” becomes a footnote", op=Op.FOOTNOTE)
+            op = Op.REMOVE_BLOCK if removable(para.block) else Op.REPLACE
+            yield Finding(0, len(t), None if op == Op.REMOVE_BLOCK else "", self.CUT, f"“{body}”", op=op, default=False)
+            return
+        for m in INLINE_NOTE_RX.finditer(t):
+            s = m.start()  # 'word (T/N: …) next' -> 'word next'; at the start the space after goes
+            e = m.end() - len(m.group("trail")) if m.group("lead") else m.end()
+            if para.touches_virtual(s, e):
+                continue
+            body = squash(m.group("body"))
+            yield Finding(s, e, "", self.MOVE, f"“{body}” becomes a footnote", op=Op.FOOTNOTE)
+            yield Finding(s, e, "", self.CUT, f"“{body}”", default=False)

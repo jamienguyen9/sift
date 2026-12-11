@@ -13,18 +13,24 @@ unless you choose the optional page-structure repair at the end.
 
 - **Scraper junk:** site watermarks (even disguised ones), per-chapter site footers, "COMMENT"
   buttons, translator credit lines, zero-width fingerprint characters, lookalike letters.
+  Translator's notes ("(T/N: …)") become footnotes at the end of their chapter, or go if you pick that.
 - **Whitespace:** stray spaces at paragraph start/end, double spaces, odd non-breaking spaces,
   empty paragraphs.
 - **Typography:** space before punctuation, missing space after it, repeated words, ellipses,
   dashes, straight vs curly quotes.
 - **Conversion leftovers:** broken line-end hyphenation, ligatures, garbled encodings (mojibake),
-  OCR letter swaps (`lsland` to `Island`), paragraphs split mid-sentence.
+  OCR letter swaps (`lsland` to `Island`), paragraphs split mid-sentence, and a note where the
+  website dropped words ("the , , , and that I mentioned": terms written like `<this>` vanish).
 - **Titles & chapters:** website names in the book title ("Shadow Slave Novel Chapters | Light
   Novel World" becomes "Shadow Slave"), `<unknown>` authors, chapter titles shown twice,
-  contents labels that don't match their chapter ("1: Dawn" vs "Chapter 1: Dawn"), notes like
+  contents labels that don't match their chapter ("1: Dawn" vs "Chapter 1: Dawn"), a bare
+  "Chapter 12" heading with the real title on the line under it (WebToEpub; the heading and the
+  contents become "Chapter 12: Dawn"), notes like
   "[Correct title]", doubled separators, duplicate chapters, and gaps in chapter numbers.
-- **Spelling:** offline, and it learns names, sounds and jargon from the book itself.
-- **Grammar (optional):** through LanguageTool.
+- **Spelling:** offline, and it learns names, sounds and jargon from the book itself. A name
+  spelled two ways ("Ludger" twice, "Rudger" 18,000 times) is listed with both counts.
+- **Grammar (optional):** through LanguageTool. Only a few sure fixes start ticked ("casted",
+  "didn't had"); comma-style rules are left out.
 - **Page structure (optional, last step):** invalid tags (`<strike>`, `<center>`, `<font>`, a site's own `<subtxt>`),
   attributes and dead links, contents entries for files the book lacks, invalid toc.ncx ids, and
   chapters written as loose HTML instead of XHTML (see [HTML chapters](#html-chapters)).

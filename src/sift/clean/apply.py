@@ -7,11 +7,14 @@ from typing import Iterable, Optional
 
 from lxml import etree
 
-from sift.clean.issues import Issue, Op
+from sift.clean.issues import TEXT_OPS, Issue, Op
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
 from sift.epub.xmlutil import local, removable, seg_get, seg_set
+
+NOTE_MARK = "\ue000"  # private use: where a footnote reference goes, for the moment between two steps
+OPS_NS = "http://www.idpf.org/2007/ops"
 
 
 def apply_text_edits(para: Paragraph, items: list[Issue], skipped: list[str]) -> list[Issue]:
@@ -27,6 +30,8 @@ def apply_text_edits(para: Paragraph, items: list[Issue], skipped: list[str]) ->
     # From the end backwards, so text before `floor` is still exactly as scanned
     for it in sorted(items, key=lambda i: (i.f.start, i.f.end), reverse=True):
         s, e, rep = it.f.start, it.f.end, NOT_XML.sub("", it.replacement or "")  # typed or rule text
+        if it.f.op == Op.FOOTNOTE and it.custom is None:
+            rep = NOTE_MARK  # add_footnotes puts the note's number here
         if e > floor or text[s:e] != it.original or not all(real(o) for o in owners[s:e]):
             skipped.append(f"{para.doc.href} ¶{para.index + 1}: overlapping edit skipped ({it.f.group})")
             continue
@@ -124,6 +129,90 @@ def merge_next(para: Paragraph) -> bool:
     return True
 
 
+def remove_title_line(heading: Paragraph) -> bool:
+    """Remove the line under a heading that took its title (Op.RETITLE). True if it is gone."""
+    paras = heading.doc.paragraphs
+    line = paras[heading.index + 1].block if heading.index + 1 < len(paras) else None
+    if line is None or line.getparent() is None:
+        return True  # already removed by another fix
+    return line is heading.block.getnext() and remove_block(line)
+
+
+def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
+    """Put each cut note at the end of its chapter, numbered, linked both ways from where it was."""
+    from sift.checkers.boilerplate import note_body  # checkers sit above apply
+
+    by_doc: dict[int, list[Issue]] = defaultdict(list)
+    for i in notes:
+        by_doc[id(i.para.doc)].append(i)
+    for items in by_doc.values():
+        doc = items[0].para.doc
+        body = next(doc.tree.getroot().iter("{*}body"), None)
+        ids = {el.get("id") for el in doc.tree.getroot().iter() if el.get("id")}
+        k = 0
+        for i in sorted(items, key=lambda i: (i.para.index, i.f.start)):
+            spot = _take_mark(i.para.block)
+            if spot is None or body is None:
+                skipped.append(f"{doc.href} ¶{i.para.index + 1}: translator's note kept in the text")
+                continue
+            k += 1
+            while f"sift-tn{k}" in ids or f"sift-tnref{k}" in ids:
+                k += 1
+            html5 = epub3 and not doc.html
+            ref = _note_ref(i.para, spot, k, html5)
+            attrib = {"id": f"sift-tn{k}", "class": "footnote"}
+            note = _make(body, "aside", "footnote", **attrib) if html5 else _make(body, "div", **attrib)
+            p = _make(note, "p")
+            back = _make(p, "a", href=f"#{ref}")
+            back.text, back.tail = f"{k}.", " " + note_body(i.original)
+            body.append(note)
+
+
+def _make(parent: etree._Element, tag: str, epub_type: str = "", **attrib: str) -> etree._Element:
+    """A new child of parent in parent's namespace; epub_type sets epub:type (EPUB 3)."""
+    ns = etree.QName(parent).namespace
+    el = etree.SubElement(
+        parent, f"{{{ns}}}{tag}" if ns else tag, attrib, nsmap={"epub": OPS_NS} if epub_type else None
+    )
+    if epub_type:
+        el.set(f"{{{OPS_NS}}}type", epub_type)
+    return el
+
+
+def _take_mark(block: etree._Element) -> Optional[tuple[etree._Element, str, int]]:
+    """Find and remove NOTE_MARK under block: (element, 'text' or 'tail', offset)."""
+    for el in block.iter():
+        for attr in ("text", "tail") if el is not block else ("text",):
+            v = getattr(el, attr)
+            if v and NOTE_MARK in v:
+                k = v.index(NOTE_MARK)
+                setattr(el, attr, v[:k] + v[k + 1 :])
+                return el, attr, k
+    return None
+
+
+def _note_ref(para: Paragraph, spot: tuple[etree._Element, str, int], k: int, epub3: bool) -> str:
+    """A superscript link to note k where the mark was; a note that was a whole paragraph is
+    removed and its link goes at the end of the paragraph before it. Returns the link's id."""
+    el, attr, at = spot
+    block = para.block
+    prev = block.getprevious()
+    if not "".join(block.itertext()).strip() and prev is not None and removable(block) and local(prev.tag) == "p":
+        remove_block(block)
+        el, attr, at = prev, "text", len(prev.text or "")
+        if len(prev):
+            el, attr, at = prev[-1], "tail", len(prev[-1].tail or "")
+    v = getattr(el, attr) or ""
+    setattr(el, attr, v[:at])
+    parent, place = (el, 0) if attr == "text" else (el.getparent(), el.getparent().index(el) + 1)
+    sup = _make(parent, "sup")
+    parent.insert(place, sup)  # moves it from the end to the mark
+    sup.tail = v[at:] or None
+    a = _make(sup, "a", "noteref" if epub3 else "", href=f"#sift-tn{k}", id=f"sift-tnref{k}")
+    a.text = str(k)
+    return a.get("id")
+
+
 def remove_block(el: etree._Element) -> bool:
     """Delete a block element, keeping any text after it."""
     parent = el.getparent()
@@ -183,7 +272,7 @@ def _curl_inside(edit: Issue, quote, text: str) -> Issue:
     """Curl a quote inside another fix ('"Damnation.â€™' -> '“Damnation.’') when that fix keeps
     the text before it as it was; else leave the fix alone."""
     rep, s = edit.f.replacement, edit.f.start
-    if edit.custom is not None or edit.f.op != Op.REPLACE or rep is None or quote.end - quote.start != 1:
+    if edit.custom is not None or edit.f.op not in TEXT_OPS or rep is None or quote.end - quote.start != 1:
         return edit
     o = quote.start - s
     if rep[:o] != text[s : quote.start] or rep[o : o + 1] != text[quote.start]:
@@ -199,10 +288,12 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
     structural: list[Issue] = []
     applied: list[Issue] = []
     skipped: list[str] = []
+    issues = [i for i in issues if i.fixable]
+    cut = {(id(i.para), i.f.start, i.f.end) for i in issues if i.f.op in (Op.REPLACE, Op.REMOVE_BLOCK)}
     for i in issues:
-        if not i.fixable:
-            continue
-        if i.f.op == Op.REPLACE:
+        if i.f.op == Op.FOOTNOTE and (id(i.para), i.f.start, i.f.end) in cut:
+            continue  # removing the note was picked too: that wins
+        if i.f.op in TEXT_OPS:
             by_para.setdefault(id(i.para), (i.para, []))[1].append(i)
         else:
             structural.append(i)
@@ -257,6 +348,12 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
             applied.append(i)
         else:
             skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
+    notes = [i for i in applied if i.f.op == Op.FOOTNOTE]
+    if notes:
+        add_footnotes(notes, book is not None and book.epub_version.startswith("3"), skipped)
+    for i in sorted((i for i in applied if i.f.op == Op.RETITLE), key=lambda i: i.para.index, reverse=True):
+        if not remove_title_line(i.para):  # last: another fix may already have removed that line
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 2}: title line kept (it changed)")
     if docs and book is None:
         skipped.extend(f"{i.para.doc.href}: chapter not removed (no book given)" for i in docs)
     elif docs:

@@ -15,7 +15,7 @@ from sift.epub.book import Paragraph
 
 @register
 class Grammar(Checker):
-    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks."""
+    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks. Only SAFE_RULES are ticked."""
 
     id, section, title, default_selected = "grammar", GRAMMAR, "Grammar", False
     # Rules that repeat other checkers or misfire on fiction.
@@ -39,6 +39,25 @@ class Grammar(Checker):
         "WORD_CONTAINS_UNDERSCORE",
     }
     NOISY_CATEGORIES = {"TYPOS", "CASING", "STYLE", "REDUNDANCY", "TYPOGRAPHY"}
+    # Style, not errors: commas in compound sentences, 'Yes Yes', 'Heh heh', 'couldn't not know', 'mid-air'.
+    STYLE_RULES = {
+        "COMMA_COMPOUND_SENTENCE",
+        "COMMA_COMPOUND_SENTENCE_2",
+        "SENT_START_CONJUNCTIVE_LINKING_ADVERB_COMMA",
+        "MISSING_COMMA_AFTER_INTRODUCTORY_PHRASE",
+        "PRP_COMMA",
+        "FINAL_ADVERB_COMMA",
+        "NEITHER_NOR_SUPERFLUOUS_COMMA",
+        "THE_JJR_THE_MORE_COMMA",
+        "NO_COMMA_BEFORE_INDIRECT_QUESTION",
+        "OK_OK_COMMA",
+        "UH_UH_COMMA",
+        "INTERJECTIONS_PUNCTUATION",
+        "DOUBLE_NEGATIVE",
+    }
+    STYLE_PREFIXES = ("EN_COMPOUNDS_",)
+    # One wrong verb form, right on real books: 'casted', 'didn't had', 'did she left', 'didn't knew'.
+    SAFE_RULES = {"CASTED", "DID_BASEFORM", "DID_PAST", "AUXILIARY_DO_WITH_INCORRECT_VERB_FORM"}
 
     def prepare(self, book, cfg):
         self.results: dict[int, list[Finding]] = defaultdict(list)
@@ -108,6 +127,8 @@ class Grammar(Checker):
         cat = (getattr(m, "category", "") or "").upper()
         if rule in self.NOISY or (cat in self.NOISY_CATEGORIES and not (cat == "TYPOS" and cfg.lt_spelling)):
             return
+        if rule in self.STYLE_RULES or (rule or "").startswith(self.STYLE_PREFIXES):
+            return
         if m.offset is None or length is None:
             return
         k = bisect.bisect_right(starts, m.offset) - 1
@@ -130,9 +151,9 @@ class Grammar(Checker):
         ):
             return  # names tripping case/agreement rules
         reps = list(getattr(m, "replacements", None) or [])
-        self.results[id(p)].append(
-            Finding(s, s + length, reps[0] if reps else None, f"{rule}: “{orig}”", m.message or "")
-        )
+        rep = reps[0] if reps else None
+        safe = rule in self.SAFE_RULES and rep is not None and orig.isalpha() and rep.isalpha()  # one word for one
+        self.results[id(p)].append(Finding(s, s + length, rep, f"{rule}: “{orig}”", m.message or "", default=safe))
 
     def check(self, para):
         yield from self.results.get(id(para), [])

@@ -14,7 +14,7 @@ from textual.widgets import Footer, Static, Tree
 from textual.widgets.tree import TreeNode
 
 from sift.checkers.spelling import ignore_form
-from sift.clean.issues import Issue, IssueGroup, Op
+from sift.clean.issues import TEXT_OPS, Issue, IssueGroup, Op
 from sift.common.filenames import shown_name, with_format
 from sift.device.kobo import find_kobo
 from sift.epub.metadata import BookMeta, read_metadata
@@ -323,7 +323,7 @@ class ReviewScreen(Screen[ReviewResult]):
     def action_edit(self) -> None:
         """e: type your own replacement text."""
         ref = self._cursor_ref()
-        targets = [i for i in self._target_issues(ref) if i.f.op == Op.REPLACE] if ref else []
+        targets = [i for i in self._target_issues(ref) if i.f.op in TEXT_OPS] if ref else []
         if not targets or (ref.group and ref.group.ignored):
             self.notify("Highlight a group or one place with a text fix to edit it.", severity="warning")
             return

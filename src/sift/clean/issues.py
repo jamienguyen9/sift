@@ -18,6 +18,8 @@ class Op(StrEnum):
     """What applying a Finding does. A StrEnum, so saved scans and "replace" == Op.REPLACE still work."""
 
     REPLACE = "replace"  # change text[start:end] to the replacement (None: report only)
+    RETITLE = "retitle"  # a replace on a heading, then its old title line (the next paragraph) goes
+    FOOTNOTE = "footnote"  # cut text[start:end] (a translator's note) and add it as a footnote there
     MERGE_NEXT = "merge_next"  # join the paragraph with the next one
     REMOVE_BLOCK = "remove_block"  # delete the paragraph's block (only if xmlutil.removable allows it)
     STRIP_INVISIBLE = "strip_invisible"  # drop stray zero-width characters from the paragraph
@@ -37,6 +39,9 @@ class Finding(NamedTuple):
     message: str = ""
     op: str = Op.REPLACE  # an Op value; scan() rejects anything else
     default: Optional[bool] = None
+
+
+TEXT_OPS = frozenset({Op.REPLACE, Op.RETITLE, Op.FOOTNOTE})  # ops whose edit is text[start:end] -> replacement
 
 
 STRUCTURAL = frozenset(
@@ -69,7 +74,7 @@ class Issue:
         if self.f.op == Op.MERGE_NEXT:
             rest = self.para.doc.paragraphs[self.para.index + 1].text[:width]
             return f"…{t[-width:]} [joins the next paragraph] {rest}…".replace(V_BREAK, " ")
-        fix = self.replacement if self.f.op == Op.REPLACE else None
+        fix = self.replacement if self.f.op in TEXT_OPS else None
         change = self.original if fix is None else f"{self.original} → {fix}"
         text = ("…" if s > width else "") + t[max(0, s - width) : s] + f"[{change}]" + t[e : e + width]
         return (text + ("…" if e + width < len(t) else "")).replace(V_BREAK, " ")
@@ -79,7 +84,7 @@ class Issue:
         """True if applying this issue would change the book."""
         if self.f.op in STRUCTURAL:
             return True
-        return self.f.op == Op.REPLACE and self.replacement is not None
+        return self.f.op in TEXT_OPS and self.replacement is not None
 
 
 @dataclass
