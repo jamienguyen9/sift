@@ -1,5 +1,5 @@
 """Colour themes: Posting's five (galaxy is the default), Textual's, and yours from ~/.config/sift/themes.toml
-(format: see EXAMPLE and the README). Every app calls setup_theme() when it starts; the
+(format: see EXAMPLE and the wiki's Settings and Themes page). Every app calls setup_theme() when it starts; the
 chosen theme is saved in settings.json."""
 
 from __future__ import annotations
