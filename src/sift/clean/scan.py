@@ -18,8 +18,8 @@ WINDOW = 64  # longer high-priority spans (whole-paragraph removals) are few and
 
 
 class Spans:
-    """A paragraph's high-priority spans (priority, start, end, op), found by position: checking every
-    finding against all of them was quadratic in one-paragraph chapters."""
+    """A paragraph's high-priority spans (priority, start, end, op), looked up by position.
+    Checking every finding against all of them was far too slow on one-paragraph chapters."""
 
     def __init__(self, spans: list[tuple[int, int, int, str]]) -> None:
         self.short = sorted((x for x in spans if x[2] - x[1] <= WINDOW), key=lambda x: x[1])
@@ -27,7 +27,7 @@ class Spans:
         self.long = [x for x in spans if x[2] - x[1] > WINDOW]
 
     def near(self, start: int, end: int) -> Iterator[tuple[int, int, int, str]]:
-        """Every span that may overlap [start, end); a superset (callers test overlap themselves)."""
+        """Spans that may overlap [start, end). Can include a few that don't: callers check for themselves."""
         yield from self.short[bisect.bisect_left(self.starts, start - WINDOW) : bisect.bisect_left(self.starts, end)]
         yield from self.long
 
@@ -74,8 +74,8 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                         p > c.priority
                         and f.start <= e
                         and s < max(f.end, f.start + 1)
-                        # stripping invisible characters and removing the paragraph only yield to removing
-                        # it: a stronger fix inside ('l'm' -> 'I'm' in a repeated title) must not keep it
+                        # "strip invisible" and "remove paragraph" only give way to removing the paragraph:
+                        # a fix inside it ('l'm' -> 'I'm' in a repeated title) must not block them
                         and (f.op not in (Op.STRIP_INVISIBLE, Op.REMOVE_BLOCK) or op == Op.REMOVE_BLOCK)
                         for p, s, e, op in strong.near(f.start, max(f.end, f.start + 1))
                     )
@@ -97,7 +97,7 @@ def group_issues(issues: list[Issue]) -> dict[str, list[IssueGroup]]:
     sections: dict[str, list[IssueGroup]] = defaultdict(list)
     # Groups with ticked fixes first, then suggestions, biggest first: '1,412x invisible
     # source whitespace' must not push the real fixes off the screen.
-    ticked = {k: any(i.default and i.fixable for i in g.issues) for k, g in groups.items()}
+    ticked = {k: any(i.ticked for i in g.issues) for k, g in groups.items()}
     for k, g in sorted(groups.items(), key=lambda kg: (not ticked[kg[0]], -len(kg[1].issues))):
         sections[g.checker.section].append(g)
     order = {s: k for k, s in enumerate(SECTION_ORDER)}

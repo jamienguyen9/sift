@@ -50,7 +50,7 @@ def test_a_newer_download_repeats_every_choice_and_reviews_only_new_text(tmp_pat
     s = session.scan_book(make_toc_epub(tmp_path / "new.epub", NEW), ScanOptions(no_spelling=True, update=str(out)))
     review = [i for gs in s.sections.values() for g in gs for i in g.issues]
     assert {i.para.text for i in review} == {"Dawn came... at last."}  # a sentence seen before is decided
-    assert "Repeated" in s.notes[-1].text and "1 finding(s) in new or changed text" in s.notes[-1].text
+    assert "Repeated" in s.notes[-1].text and "1 finding in new or changed text" in s.notes[-1].text
     chosen = {i.id for i in review if i.default and i.fixable}
     outcome = session.apply_and_write(s, (chosen, "epub", False), tmp_path / "new.fixed.epub")
     got = texts(tmp_path / "new.fixed.epub")

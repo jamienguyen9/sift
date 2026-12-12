@@ -75,7 +75,7 @@ async def test_review_labels_counts_first_and_checks_grouped(scanned):
             n = sum(len(g.issues) for g in c.data.groups)
             assert str(c.label).split("× ")[0].split()[-1] == f"{n:,}"  # count right after the mark
         total = str(screen.query_one("#total", Static).render())
-        assert f"{len(app.selected):,} fix(es) will be applied" in total
+        assert f"{len(app.selected):,} fixes will be applied" in total
 
 
 async def test_quit_asks_only_after_changes(scanned):

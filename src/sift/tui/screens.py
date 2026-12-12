@@ -11,6 +11,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label
 
+from sift.common.textutil import plural
 from sift.files.settings import Defaults
 from sift.tui.widgets import Button, Checkbox
 
@@ -19,6 +20,15 @@ DIALOG_CSS = """
 #dialog Horizontal { height: auto; align-horizontal: center; margin-top: 1; }
 #dialog Button { margin: 0 1; }
 """
+
+
+def format_buttons(d: Defaults, epub: str, kepub: str) -> tuple[Button, Button]:
+    """The EPUB and KEPUB buttons. Only your usual format gets the accent colour, so it stands out."""
+    usual = "kepub" if d.format == "kepub" else "epub"
+    return (
+        Button(epub, id="epub", variant="primary" if usual == "epub" else "default"),
+        Button(kepub, id="kepub", variant="primary" if usual == "kepub" else "default"),
+    )
 
 
 def kobo_label(kobo_name: str, d: Defaults) -> Text:
@@ -49,7 +59,7 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog", classes="modal-body") as box:
             box.border_title = "Apply"
-            yield Label(f"Apply {self.n:,} selected fix(es). Save the book as:")
+            yield Label(f"Apply {plural(self.n, 'selected fix', 'selected fixes')}. Save the book as:")
             yield Label("  EPUB: works on every reader.", classes="hint")
             yield Label("  KEPUB: Kobo's own format: faster, with reading stats.", classes="hint")
             if self.markup:
@@ -64,8 +74,7 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
                     kobo_label(self.kobo_name, self.defaults), value=self.defaults.send_to_kobo, id="send-kobo"
                 )
             with Horizontal():
-                yield Button("EPUB", id="epub", variant="primary")
-                yield Button("KEPUB (Kobo)", id="kepub", variant="warning")
+                yield from format_buttons(self.defaults, "EPUB", "KEPUB (Kobo)")
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
@@ -75,12 +84,13 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Close with (format, repair markup, send to Kobo) or None."""
         event.stop()
-        if event.button.id == "cancel":
+        fmt = event.button.id
+        if fmt is None or fmt == "cancel":
             self.dismiss(None)
             return
         repair = bool(self.markup) and self.query_one("#repair", Checkbox).value
         send = bool(self.kobo_name) and self.query_one("#send-kobo", Checkbox).value
-        self.dismiss((event.button.id, repair, send))
+        self.dismiss((fmt, repair, send))
 
     def action_cancel(self) -> None:
         """Esc: close without choosing."""

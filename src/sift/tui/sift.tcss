@@ -43,8 +43,9 @@ AppHeader {
   }
 }
 
-/* Dialogs */
+/* Dialogs: never wider than the terminal (80 columns cut off a 90-wide one) */
 .modal-body {
+  max-width: 100%;
   background: $background;
   padding: 1 2;
   border: wide $background-lighten-2;

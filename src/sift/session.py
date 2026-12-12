@@ -22,7 +22,7 @@ from sift.clean.spell import SpellBackend
 from sift.common.config import Config, default_ignore_file, legacy_ignore_file, read_words
 from sift.common.errors import EpubError
 from sift.common.filenames import book_stem, fmt_of, shown_name, side_file, with_format
-from sift.common.textutil import normalize_lang
+from sift.common.textutil import normalize_lang, plural
 from sift.device.kobo import Kobo, eject, find_kobo, send
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
@@ -108,6 +108,10 @@ class Scanned:
     markup_fixes: list[MarkupFix] = field(default_factory=list)  # what markup sums up
     replayed: set[int] = field(default_factory=set)  # picks repeated from the last clean (update_from)
 
+    def ticked_ids(self) -> set[int]:
+        """Ids of the fixes picked by default."""
+        return {i.id for i in self.issues if i.ticked}
+
     def stats(self) -> str:
         """'24450 issues in 251 groups, 2338 documents, 5023973 words (language: en-US)'."""
         groups = sum(len(g) for g in self.sections.values())
@@ -151,6 +155,7 @@ class BatchRequest:
     repair: bool  # also repair page structure
     send_kobo: bool  # copy the results to the Kobo, then eject it
     rename: bool  # rename the results with the saved pattern
+    skip: list[str] = field(default_factory=list)  # leave these fixes out, like --skip
 
 
 # Scanning
@@ -270,8 +275,8 @@ def update_from(s: Scanned, previous: Path) -> Report:
     s.replayed, new = replay(s.issues, decisions)
     s.sections = group_issues(new)
     return Report(
-        f"Repeated {len(s.replayed)} fix(es) from the last clean ({log.name}); "
-        f"{len(new)} finding(s) in new or changed text to review."
+        f"Repeated {plural(len(s.replayed), 'fix', 'fixes')} from the last clean ({log.name}); "
+        f"{plural(len(new), 'finding')} in new or changed text to review."
     )
 
 
@@ -286,6 +291,17 @@ def skipped_ids(issues: list[Issue], patterns: list[str]) -> tuple[set[int], lis
         if not hits:
             unused.append(pattern)
     return ids, unused
+
+
+def auto_choice(s: Scanned, fmt: str, repair: bool, skip: list[str]) -> tuple[Optional[Choice], list[str]]:
+    """What an unattended clean applies: the default fixes minus skip. Returns (the choice, or None
+    if there is nothing to do; skip patterns that matched nothing)."""
+    skipped, unused = skipped_ids(s.issues, skip)
+    s.replayed -= skipped  # skip beats the last clean's picks too
+    ids = s.ticked_ids() - skipped
+    if not ids and not (s.markup and repair):
+        return None, unused
+    return (ids, fmt, repair), unused
 
 
 def pending_markup(s: Scanned, chosen: set[int]) -> str:
@@ -324,7 +340,7 @@ def save_review(s: Scanned, r: ReviewResult, opts: ScanOptions) -> list[Report]:
             )
     except OSError as e:
         return [Report(f"warning: could not save ignore list: {e}", "warning")]
-    return [Report(f"Added {len(r.new_ignores)} word(s) to {path}")]
+    return [Report(f"Added {plural(len(r.new_ignores), 'word')} to {path}")]
 
 
 # Writing
@@ -400,11 +416,11 @@ def write_log(path: Path, outcome: Outcome) -> Optional[str]:
 
 
 def summary(outcome: Outcome) -> str:
-    """'Applied 12 fix(es) and 3 page-structure repair(s)'."""
-    extra = f" and {len(outcome.markup_fixes)} page-structure repair(s)" if outcome.markup_fixes else ""
+    """'Applied 12 fixes and 3 page-structure repairs'."""
+    extra = f" and {plural(len(outcome.markup_fixes), 'page-structure repair')}" if outcome.markup_fixes else ""
     if outcome.meta_changes:
-        extra += f" and {len(outcome.meta_changes)} metadata change(s)"
-    return f"Applied {len(outcome.applied)} fix(es){extra}"
+        extra += f" and {plural(len(outcome.meta_changes), 'metadata change')}"
+    return f"Applied {plural(len(outcome.applied), 'fix', 'fixes')}{extra}"
 
 
 def write_in_library(src: Path, s: Scanned, choice: Choice, defaults: Optional[Defaults] = None) -> Report:
@@ -457,7 +473,7 @@ def save_metadata_in_library(path: Path, book: EpubBook, meta: BookMeta, stamp: 
     except (MetadataError, EpubError, OSError) as e:
         return Report(f"Not saved: {e}", "error")
     warning = write_change_log(side_file(archived, ".changes.json"), {"metadata": changes})
-    text = f"Saved {with_format(final)} ({len(changes)} change(s)). Previous version in {OLD_DIR}/."
+    text = f"Saved {with_format(final)} ({plural(len(changes), 'change')}). Previous version in {OLD_DIR}/."
     return Report(f"{text} ({warning})", "warning") if warning else Report(text)
 
 
@@ -540,6 +556,23 @@ def send_to_kobo(path: Path, defaults: Optional[Defaults] = None) -> Report:
     return Report(f"{sent.text} {note.text}", note.level if note.level != "information" else sent.level)
 
 
+def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Progress = no_progress) -> list[Report]:
+    """Copy each book to the connected Kobo (one failing doesn't stop the rest), then eject it once
+    if your settings say so. A stop between copies leaves the Kobo connected."""
+    reports, copied = [], False
+    for path in paths:
+        try:
+            progress(f"Copying {shown_name(path)} to the Kobo", 0, 0)
+        except Cancelled:
+            reports.append(Report("Stopped before copying the rest to the Kobo; it was not ejected.", "warning"))
+            return reports
+        report = copy_to_kobo(path, as_kepub, d)
+        reports.append(report)
+        copied = copied or not report.failed
+    note = eject_kobo(d) if copied else None  # once, even if the last copy failed
+    return reports + ([note] if note is not None else [])
+
+
 def send_books(paths: list[Path], kobo: Kobo, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
     """Copy several books to kobo (one failing doesn't stop the rest), then eject it if asked."""
     sent, notes, problems = [], [], []
@@ -597,7 +630,7 @@ def run_batch(
         try:
             final = _batch_one(src, k, n, req, opts, d, progress, lines, counts)
         except Cancelled:  # raised only from progress calls, before anything is written
-            lines.append(f"Stopped: {n - k + 1} book(s) left untouched.")
+            lines.append(f"Stopped: {plural(n - k + 1, 'book')} left untouched.")
             counts["stopped"] = n - k + 1
             break
         except Exception as e:  # one odd book must not stop the rest (its original is untouched)
@@ -608,20 +641,7 @@ def run_batch(
             finals.append(final)
     if req.send_kobo and finals:
         lines.append("")
-        copied, as_kepub = False, kobo_wants_kepub(defaults=d)
-        for f in finals:
-            try:
-                progress(f"Copying {shown_name(f)} to the Kobo", 0, 0)
-            except Cancelled:
-                lines.append("Stopped before copying the rest to the Kobo; it was not ejected.")
-                break
-            report = copy_to_kobo(f, as_kepub, d)
-            copied = copied or not report.failed
-            lines.append(report.text)
-        else:
-            note = eject_kobo(d) if copied else None  # once, even if the last copy failed
-            if note is not None:
-                lines.append(note.text)
+        lines.extend(r.text for r in copy_then_eject(finals, kobo_wants_kepub(defaults=d), d, progress))
     total = ", ".join(f"{n} {what}" for what, n in counts.items() if n)
     return f"Batch done: {total}.", lines
 
@@ -647,10 +667,10 @@ def _batch_one(
         lines.append(f"FAILED  {shown_name(src)}: could not open it ({e})")
         counts["failed"] += 1
         return None
-    ids = {i.id for i in s.issues if i.default and i.fixable}
+    choice, unused = auto_choice(s, req.fmt, req.repair, req.skip)
+    lines.extend(f"        --skip {p} matched nothing here" for p in unused)
     final = src
-    if ids or (s.markup and req.repair):
-        choice = (ids, req.fmt, req.repair)
+    if choice is not None:
         book_progress("Writing", 0, 0)  # the last point where a stop is safe
         try:
             final, archived, other, outcome = write_in_place(

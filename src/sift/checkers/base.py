@@ -40,8 +40,8 @@ def register(cls: type[Checker]) -> type[Checker]:
 
 
 class RegexChecker(Checker):
-    """Regex-driven checker; fix(m, para) returns (replacement, group[, default]) or None.
-    It matches on para.visible (stray zero-width characters left out): fix() reads m.string."""
+    """A checker built on one regex. fix(m, para) returns (replacement, group[, default]), or None to skip.
+    Matches run on para.visible (stray zero-width characters left out), so fix() should read m.string."""
 
     rx: re.Pattern
     sees_hidden = False  # True: match on the raw text (checks that look for invisible characters)

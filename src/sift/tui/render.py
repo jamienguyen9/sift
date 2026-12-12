@@ -18,9 +18,23 @@ class NodeRef:
 
     kind: str  # section | checker | group | issue
     section: str = ""
-    group: Optional[IssueGroup] = None
-    issue: Optional[Issue] = None
+    grp: Optional[IssueGroup] = None  # for a group or issue node
+    iss: Optional[Issue] = None  # for an issue node
     groups: list[IssueGroup] = field(default_factory=list)  # for a check with several groups
+
+    @property
+    def group(self) -> IssueGroup:
+        """The group of a group or issue node."""
+        if self.grp is None:
+            raise ValueError(f"a {self.kind} node has no group")
+        return self.grp
+
+    @property
+    def issue(self) -> Issue:
+        """The issue of an issue node."""
+        if self.iss is None:
+            raise ValueError(f"a {self.kind} node has no issue")
+        return self.iss
 
 
 def vis(s: str) -> str:

@@ -12,7 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Label, TextArea
 
 from sift.epub.metadata import AUTHOR_SEP, BookMeta, MetadataError, validate, with_changes
-from sift.tui.help import SiftApp
+from sift.tui.base import SiftApp
 from sift.tui.paths import PathSuggester
 from sift.tui.theme import setup_theme
 from sift.tui.widgets import Button
@@ -42,14 +42,14 @@ class MetadataScreen(ModalScreen[Optional[BookMeta]]):
     """Edit a book's metadata. Closes with the new BookMeta, or None if cancelled."""
 
     DEFAULT_CSS = """
-    MetadataScreen { align: center middle; }
-    #meta-dialog { width: 90; height: 90%; padding: 0 1; }
+    MetadataScreen { align: center top; }
+    #meta-dialog { width: 90; height: 1fr; max-height: 40; margin: 2 0 1 0; padding: 0 1; }
     #meta-form { height: 1fr; }
-    MetadataScreen .row { height: auto; margin-top: 1; }
+    MetadataScreen .row { height: auto; }
     MetadataScreen .row Label.name { width: 15; }
     MetadataScreen .row Input { width: 1fr; }
     MetadataScreen .hint { padding-left: 15; }
-    #description { height: 6; width: 1fr; background: $surface; }
+    #description { height: 4; width: 1fr; background: $surface; }
     #meta-error { color: $error; height: auto; }
     #meta-buttons { height: auto; margin-top: 1; align-horizontal: right; }
     #meta-buttons Button { margin-left: 1; }

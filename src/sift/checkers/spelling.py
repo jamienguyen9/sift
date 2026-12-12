@@ -191,8 +191,8 @@ class Spelling(Checker):
         return self.names.get(best[0], best[0]) if best else None
 
     def _fine_words(self, raw_counts: Counter[str], skip: dict[str, bool]) -> set[str]:
-        """Plain words that never need stats: too short, ALL CAPS, MixedCase or known.
-        _candidate and _static_skip pass over these whatever surrounds them."""
+        """Words that never need counting: too short, ALL CAPS, MixedCase or known.
+        _candidate and _static_skip skip these wherever they appear."""
         fine = set()
         for w in raw_counts:
             if not (w.isascii() and w.isalpha()):
@@ -214,6 +214,18 @@ class Spelling(Checker):
         if not self.enabled:
             return
         self.spell, self.ignore = cfg.spell, cfg.ignore
+        raw_counts = self._count_words(book)
+        stats, doc_words, doc_unknown = self._word_stats(book, raw_counts)
+        for lw, st in stats.items():
+            self._judge(lw, st, cfg)
+        docs = self._misspelled_on_purpose(doc_words, doc_unknown)
+        # their words are deliberate wherever they appear (the narrator slips back later)
+        self.on_purpose = {lw for h in docs for lw in doc_unknown[h] if lw in self.flag and not self.flag[lw][3]}
+        shorts = [d.short for d in book.docs if d.href in docs]
+        self.on_purpose_key = f"misspelled on purpose, as in {shorts[0]}" if shorts else ""
+
+    def _count_words(self, book) -> Counter[str]:
+        """Count every word (as written), and learn the book's names. Returns the raw counts."""
         raw_counts: Counter[str] = Counter()
         for p in book.paragraphs():
             raw_counts.update(WORD_RX.findall(p.text))
@@ -226,6 +238,10 @@ class Spelling(Checker):
             for w, c in raw_counts.items()
             if c >= 20 and w[:1].isupper() and w[1:].islower() and c >= 0.8 * self.book_lower[w.lower()]
         }
+        return raw_counts
+
+    def _word_stats(self, book, raw_counts: Counter[str]):
+        """How each unknown word is used, plus words and unknown words per chapter (the hot loop)."""
         # Per word: [total, mid-sentence, mid-sentence capitalized, italic/foreign,
         #            after a title like 'Mr.', used like a sound ('Guh.'), joins the word beside it]
         stats: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0, 0, 0])
@@ -277,62 +293,60 @@ class Spelling(Checker):
                 if self._joins_neighbour(p.text, last, s, c[2]):
                     st[6] += 1
             doc_words[p.doc.href] += n
-        for lw, (tot, mid, caps, styled, titled, sound, joined) in stats.items():
-            if sound / tot >= 0.5:
-                continue  # interjection/onomatopoeia: 'Guh.', 'Piak piak!'
-            if titled or (mid and caps / mid >= 0.5) or (not mid and tot >= 2):
-                # A name. Skip it, unless it is a rare near-copy of a common name (a typo).
-                plural = lw[:-1] in self.names or (lw.endswith("es") and lw[:-2] in self.names)
-                if tot <= 2 and lw not in self.names and not plural:  # 'the Morettis' is no typo
-                    near = [n for n in edits1(lw) if n in self.names]
-                    if near:
-                        best = max(near, key=lambda n: self.book_lower[n])
-                        name = self.names[best]
-                        self.flag[lw] = (
-                            name,
-                            f"seen {tot}×; looks like a misspelling of the name “{name}” "
-                            f"(used {self.book_lower[best]}×)",
-                            None,
-                            False,
-                        )
-                continue
-            if styled == tot:
-                continue  # always italic / other lang: foreign word, ship, title
-            dict_sug = partial(self.spell.suggest, lw)  # cached per word; often not needed at all
-            ocr_sug, swap = self._ocr_suggest(lw)
-            if not ocr_sug and self._derivable(lw, dict_sug):
-                continue  # 'bloodred', 'datapad', 'spasming', 'unmoored'
-            book_sug = self._book_suggest(lw, tot)
-            sug = ocr_sug or book_sug or dict_sug() or self._split(lw)
-            from_book = sug is not None and sug == book_sug
-            if (
-                cfg.spell_freq_ignore
-                and tot >= cfg.spell_freq_ignore
-                and not from_book
-                and self.book_lower.get((sug or "").lower(), 0) < 10 * tot
-            ):
-                continue  # recurring term the book never 'corrects': jargon
-            hint = f"seen {tot}×"
-            if from_book:
-                hint += f"; the book uses “{sug}” {self.book_lower[sug.lower()]}×"
-            elif mid:
-                hint += f", lowercase mid-sentence {mid - caps}/{mid}"
-            else:
-                hint += ", only at a sentence start (could be a name)"
-            if joined:  # replacing the fragment alone can't mend it: 'b orn' is not 'b om'
-                self.flag[lw] = (None, hint + "; may be part of a word split by a space", None, False)
-                continue
-            if ocr_sug and sug == ocr_sug and swap in ("rn read as m", "m read as rn") and mid and not caps:
-                # 'indiscemibly': an unknown word one rn/m misreading away from a real one, seen in
-                # lowercase mid-sentence ('Comy tun lareon!' at a sentence start could be anything)
-                self.flag[lw] = (sug, hint + f"; likely an OCR misreading ({swap})", None, True)
-                continue
-            self.flag[lw] = (sug, hint, None, False)
-        docs = self._misspelled_on_purpose(doc_words, doc_unknown)
-        # their words are deliberate wherever they appear (the narrator slips back later)
-        self.on_purpose = {lw for h in docs for lw in doc_unknown[h] if lw in self.flag and not self.flag[lw][3]}
-        shorts = [d.short for d in book.docs if d.href in docs]
-        self.on_purpose_key = f"misspelled on purpose, as in {shorts[0]}" if shorts else ""
+        return stats, doc_words, doc_unknown
+
+    def _judge(self, lw: str, st: list[int], cfg) -> None:
+        """Decide whether one unknown word is flagged, with what suggestion and hint (in self.flag)."""
+        tot, mid, caps, styled, titled, sound, joined = st
+        if sound / tot >= 0.5:
+            return  # interjection/onomatopoeia: 'Guh.', 'Piak piak!'
+        if titled or (mid and caps / mid >= 0.5) or (not mid and tot >= 2):
+            # A name. Skip it, unless it is a rare near-copy of a common name (a typo).
+            plural = lw[:-1] in self.names or (lw.endswith("es") and lw[:-2] in self.names)
+            if tot <= 2 and lw not in self.names and not plural:  # 'the Morettis' is no typo
+                near = [n for n in edits1(lw) if n in self.names]
+                if near:
+                    best = max(near, key=lambda n: self.book_lower[n])
+                    name = self.names[best]
+                    self.flag[lw] = (
+                        name,
+                        f"seen {tot}×; looks like a misspelling of the name “{name}” (used {self.book_lower[best]}×)",
+                        None,
+                        False,
+                    )
+            return
+        if styled == tot:
+            return  # always italic / other lang: foreign word, ship, title
+        dict_sug = partial(self.spell.suggest, lw)  # cached per word; often not needed at all
+        ocr_sug, swap = self._ocr_suggest(lw)
+        if not ocr_sug and self._derivable(lw, dict_sug):
+            return  # 'bloodred', 'datapad', 'spasming', 'unmoored'
+        book_sug = self._book_suggest(lw, tot)
+        sug = ocr_sug or book_sug or dict_sug() or self._split(lw)
+        from_book = sug is not None and sug == book_sug
+        if (
+            cfg.spell_freq_ignore
+            and tot >= cfg.spell_freq_ignore
+            and not from_book
+            and self.book_lower.get((sug or "").lower(), 0) < 10 * tot
+        ):
+            return  # recurring term the book never 'corrects': jargon
+        hint = f"seen {tot}×"
+        if from_book and sug:
+            hint += f"; the book uses “{sug}” {self.book_lower[sug.lower()]}×"
+        elif mid:
+            hint += f", lowercase mid-sentence {mid - caps}/{mid}"
+        else:
+            hint += ", only at a sentence start (could be a name)"
+        if joined:  # replacing the fragment alone can't mend it: 'b orn' is not 'b om'
+            self.flag[lw] = (None, hint + "; may be part of a word split by a space", None, False)
+            return
+        if ocr_sug and sug == ocr_sug and swap in ("rn read as m", "m read as rn") and mid and not caps:
+            # 'indiscemibly': an unknown word one rn/m misreading away from a real one, seen in
+            # lowercase mid-sentence ('Comy tun lareon!' at a sentence start could be anything)
+            self.flag[lw] = (sug, hint + f"; likely an OCR misreading ({swap})", None, True)
+            return
+        self.flag[lw] = (sug, hint, None, False)
 
     def _misspelled_on_purpose(self, doc_words: Counter[str], doc_unknown: dict[str, Counter[str]]) -> set[str]:
         """Chapters with far more unknown words than the rest of the book: a narrator who spells
@@ -378,8 +392,8 @@ class Spelling(Checker):
             yield Finding(s, e, r, key or word.lower(), msg, default=default)
 
 
-WORDS_RX = re.compile(r"\b[A-Za-z][a-z]*\b")  # 'Rudger' and 'then', also in "Rudger's" (\b: 3x a lookbehind)
-PARA_SEP = "\x00\n"  # between paragraphs of the joined text: found with rfind, and a line start for at_sentence_start
+WORDS_RX = re.compile(r"\b[A-Za-z][a-z]*\b")  # 'Rudger', 'then', "Rudger's" (\b: 3x faster than a lookbehind)
+PARA_SEP = "\x00\n"  # joins paragraphs: rfind finds it, and at_sentence_start sees a new line
 
 
 def mid_sentence_share(text: str, starts: list[int], sample: int = 200) -> float:
@@ -431,7 +445,6 @@ class NameVariants(RegexChecker):
 
     def prepare(self, book, cfg):
         self.pairs: dict[str, str] = {}
-        self.rx: Optional[re.Pattern] = None
         self.hits: set[int] = set()  # ids of the paragraphs holding a rare spelling: check() skips the rest
         paras = list(book.paragraphs())
         text = PARA_SEP.join(p.text for p in paras)
@@ -476,7 +489,7 @@ class NameVariants(RegexChecker):
                 self.hits.update(id(p) for p in where)
 
     def check(self, para):
-        if self.rx is not None and id(para) in self.hits:
+        if id(para) in self.hits:  # only filled when there are pairs (and so self.rx)
             yield from super().check(para)
 
     def fix(self, m, para):

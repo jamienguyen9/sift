@@ -75,7 +75,7 @@ def parse_html(raw: bytes) -> etree._ElementTree:
         new.text = _clean(old.text)
         for child in old:
             if isinstance(child, etree._Comment):
-                c = etree.Comment(_clean(child.text or "").replace("--", "- -").rstrip("-"))
+                c = etree.Comment((_clean(child.text) or "").replace("--", "- -").rstrip("-"))
                 c.tail = _clean(child.tail)
                 new.append(c)
                 continue

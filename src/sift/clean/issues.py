@@ -86,6 +86,11 @@ class Issue:
             return True
         return self.f.op in TEXT_OPS and self.replacement is not None
 
+    @property
+    def ticked(self) -> bool:
+        """True if this fix is picked unless you untick it (the review's start, --auto's choice)."""
+        return self.default and self.fixable
+
 
 @dataclass
 class IssueGroup:

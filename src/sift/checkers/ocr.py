@@ -111,7 +111,7 @@ class BrokenHyphenation(RegexChecker):
         raw: Counter[str] = Counter()
         splits: list[str] = []  # 'be- tween' style matches, judged once all words are counted
         for p in book.paragraphs():
-            raw.update(self.WORD.findall(p.text))  # counted in C; lowercased once per distinct word below
+            raw.update(self.WORD.findall(p.text))  # Counter is fast; each distinct word is lowercased once below
             t = p.visible[0]
             if "- " in t or "-\u00a0" in t or "-\t" in t or "-\r" in t or "-\n" in t:
                 splits.extend((m.group(1) + m.group(2)).lower() for m in self.rx.finditer(t))

@@ -9,6 +9,11 @@ from typing import Optional
 from sift.common.constants import V_BREAK, V_OBJECT
 
 
+def plural(n: int, word: str, many: str = "") -> str:
+    """'1 fix', '12 fixes': n and the word in the right form (many defaults to word + 's')."""
+    return f"{n:,} {word if n == 1 else many or word + 's'}"
+
+
 def normalize_lang(tag: str) -> str:
     """'en_US' / 'EN-us' / ' en ' -> 'en-US' / 'en'; '' if unusable."""
     parts = [p for p in re.split(r"[-_\s]+", tag.strip()) if p]
@@ -23,7 +28,7 @@ def fold(s: str) -> str:
 
 
 def osa(a: str, b: str) -> int:
-    """Optimal-string-alignment edit distance (Levenshtein + adjacent transpositions)."""
+    """How many one-letter edits turn a into b: add, remove, change, or swap two neighbours."""
     if a == b:
         return 0
     d = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
@@ -168,9 +173,10 @@ def _skeleton_table() -> dict[int, str]:
 
 
 def _char_class(codes: set[int]) -> re.Pattern:
-    """A [...] of these characters, as ranges. Characters past U+FFFF are matched by their whole
+    """A regex [...] class of these characters, as ranges. Characters past U+FFFF are matched by their whole
     blocks: re checks those one by one, and 1,000 of them made every search slow."""
-    bmp, runs = sorted(c for c in codes if c <= 0xFFFF), []
+    bmp = sorted(c for c in codes if c <= 0xFFFF)
+    runs: list[list[int]] = []
     for c in bmp:
         if runs and c == runs[-1][1] + 1:
             runs[-1][1] = c
@@ -187,8 +193,8 @@ _UNEVEN_RX = _char_class({k for k, v in _SKELETON.items() if len(v) != 1})  # of
 
 
 def detection_view(text: str) -> tuple[str, Optional[list[int]]]:
-    """Text with lookalike letters made plain and invisibles dropped, for finding site names,
-    plus the map to original offsets (None = identity). Common text skips all of it."""
+    """Text with lookalike letters made plain and invisible ones dropped, for finding site names,
+    plus a map back to the original offsets (None if nothing moved). Plain text skips all this."""
     if not _DISGUISE_RX.search(text):
         return text, None
     view = text.translate(_SKELETON)
@@ -245,7 +251,7 @@ def visible_text(text: str) -> tuple[str, Optional[list[int]]]:
 
 
 def span_back(keep: Optional[list[int]], s: int, e: int, n: int) -> tuple[int, int]:
-    """[s, e) in visible_text's text as offsets in the original (n = its length)."""
+    """Turn [s, e) in visible_text's output back into offsets in the original text (n = its length)."""
     if keep is None:
         return s, e
     start = keep[s] if s < len(keep) else n
@@ -254,7 +260,7 @@ def span_back(keep: Optional[list[int]], s: int, e: int, n: int) -> tuple[int, i
 
 _SPACES_RX = re.compile(r"\s+")
 URL_TAIL_RX = re.compile(r"(?:https?://|www\.)\S*$")
-LOOKBACK = 256  # how far back to look for a URL or a word: keeps long paragraphs linear
+LOOKBACK = 256  # how far back to look for a URL or a word: keeps huge paragraphs fast
 
 
 def squash(text: str) -> str:

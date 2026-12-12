@@ -190,8 +190,8 @@ def plan_volumes(spec: str, contents: Contents) -> tuple[list[Volume], list[str]
         size = int(every.group(1))
         if size < 1:
             raise SplitError("Use a volume size of at least 1 chapter.")
-        vols = [Volume(k + 1, chapters[i : i + size]) for k, i in enumerate(range(0, len(chapters), size))]
-        return vols, ([] if len(vols) > 1 else ["This makes a single volume with every chapter."])
+        even = [Volume(k + 1, chapters[i : i + size]) for k, i in enumerate(range(0, len(chapters), size))]
+        return even, ([] if len(even) > 1 else ["This makes a single volume with every chapter."])
     vols: list[Volume] = []
     used: set[int] = set()
     last_num = chapters[-1].number

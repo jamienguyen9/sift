@@ -115,7 +115,7 @@ def _drop_unused_images(book: EpubBook, manifest: etree._Element, opf_dir: str) 
         if mt.startswith("image/") and mt != "image/svg+xml":
             continue
         path = resolve(opf_dir, it.get("href", ""))
-        for m in REF_RX.finditer(book.data.get(path, b"")):
+        for m in REF_RX.finditer(book.data.get(path, b"") if path else b""):
             refs.add(posixpath.basename(unquote(m.group(1).decode("utf-8", "replace")).split("#")[0]))
     unused = set()
     for it in list(manifest.findall(f"{OPF}item")):

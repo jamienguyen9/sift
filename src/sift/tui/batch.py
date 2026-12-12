@@ -13,9 +13,10 @@ from textual.screen import ModalScreen
 from textual.widgets import Label, Static
 
 from sift.common.filenames import with_format
+from sift.common.textutil import plural
 from sift.files.settings import Defaults
 from sift.session import BatchRequest
-from sift.tui.screens import DIALOG_CSS, kobo_label
+from sift.tui.screens import DIALOG_CSS, format_buttons, kobo_label
 from sift.tui.widgets import Button, Checkbox
 
 
@@ -37,7 +38,7 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             names.append(f"... and {len(self.paths) - self.SHOW} more")
         with Vertical(id="dialog", classes="modal-body") as box:
             box.border_title = "Clean marked books"
-            yield Label(f"Clean {len(self.paths)} book(s) with the default fixes, without reviewing them?")
+            yield Label(f"Clean {plural(len(self.paths), 'book')} with the default fixes, without reviewing them?")
             yield Label(Text("\n".join(f"  {n}" for n in names)), classes="note")
             yield Label(
                 "Uses the fixes that are on by default in the review screen\n"
@@ -51,8 +52,7 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             if self.kobo_name:
                 yield Checkbox(kobo_label(self.kobo_name, d), value=d.send_to_kobo, id="send-kobo")
             with Horizontal():
-                yield Button("Clean as EPUB", id="epub", variant="primary")
-                yield Button("Clean as KEPUB", id="kepub", variant="warning")
+                yield from format_buttons(d, "Clean as EPUB", "Clean as KEPUB")
                 yield Button("Cancel", id="cancel")
 
     def on_mount(self) -> None:
@@ -64,13 +64,12 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        if event.button.id == "cancel":
+        fmt = event.button.id
+        if fmt is None or fmt == "cancel":
             self.dismiss(None)
             return
         self.dismiss(
-            BatchRequest(
-                self.paths, event.button.id, self._ticked("repair"), self._ticked("send-kobo"), self._ticked("rename")
-            )
+            BatchRequest(self.paths, fmt, self._ticked("repair"), self._ticked("send-kobo"), self._ticked("rename"))
         )
 
     def action_cancel(self) -> None:

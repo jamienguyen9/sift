@@ -58,6 +58,7 @@
         ps.pytest-xdist
         ps.pytest-cov
         ps.pytest-randomly
+        ps.mypy
       ];
 
       # Security fixes nixpkgs lacks yet; each switches itself off once nixpkgs catches up.

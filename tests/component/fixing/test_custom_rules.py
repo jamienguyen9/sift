@@ -6,6 +6,7 @@ import pytest
 
 from samples import HEAD, TAIL, found, make_epub
 from sift import cli
+from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
 from sift.clean.cache import scan_key
 from sift.clean.rules import EXAMPLE, Rule, parse_rules, try_rules
@@ -196,3 +197,9 @@ def test_nested_repeats_get_a_warning(find, slow, capsys, tmp_path):
     path.write_text(f"[[rule]]\nfind = '{find}'\nregex = true\n")
     assert cli.main([str(src), "--test-rules", "--rules", str(path)]) == 0
     assert ("can make matching take hours" in capsys.readouterr().err) == slow
+
+
+def test_the_slow_pattern_check_still_has_pythons_regex_parser():
+    # it uses a private part of Python (re._parser); a release that moves it must fail here, not go quiet
+    assert rules_module.sre_parse is not None
+    assert rules_module.nested_repeat("(a+)+") and not rules_module.nested_repeat("a+b+")

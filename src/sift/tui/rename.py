@@ -13,6 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Static
 
 from sift.common.filenames import book_stem, shown_name
+from sift.common.textutil import plural
 from sift.files.rename import EXAMPLE, FIELDS, RenameError, check_pattern, new_name
 from sift.files.settings import Defaults
 from sift.tui.theme import style
@@ -41,7 +42,7 @@ class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):
     def compose(self) -> ComposeResult:
         with Vertical(id="rename", classes="modal-body") as box:
             box.border_title = "Rename from metadata"
-            yield Label(f"{len(self.paths)} book(s). Pattern:")
+            yield Label(f"{plural(len(self.paths), 'book')}. Pattern:")
             yield Input(value=self.defaults.rename_pattern or EXAMPLE, id="pattern")
             yield Static(
                 Text(

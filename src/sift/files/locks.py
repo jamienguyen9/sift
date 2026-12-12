@@ -46,7 +46,7 @@ _held: dict[str, list] = {}  # lock file -> [thread lock, open file, depth]
 @contextmanager
 def folder_lock(folder: Path, wait: float = WAIT) -> Iterator[None]:
     """Hold while changing files in folder (moving to old/, renaming, swapping in a book).
-    Re-entrant in one thread; other threads and other Sift processes wait their turn."""
+    The same thread may take it again; other threads and Sift windows wait their turn."""
     path = state_dir("locks") / f"{_folder_key(folder)}.lock"
     with _guard:
         entry = _held.setdefault(str(path), [threading.RLock(), None, 0])

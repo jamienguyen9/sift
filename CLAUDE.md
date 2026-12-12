@@ -26,6 +26,7 @@ pytest -n auto                           # the same in parallel (~12 s on 12 cor
 pytest -m system                         # one test level (see tests/README.md)
 pytest -k watermark                      # tests matching a name
 ruff check . --fix && ruff format .      # lint + format (line length 120)
+mypy                                     # type check (src/, settings in pyproject.toml; CI runs it)
 sift book.epub --report-only             # try it on a real book without the UI
 sift book.epub --report-only --context   # the same, with examples and each check's name
 sift book.epub --auto --skip 'repeat:was was' --to-kobo   # unattended, minus some fixes, then copy
@@ -61,6 +62,8 @@ src/sift/
     issues.py         Finding, Issue, IssueGroup
     scan.py           run checkers, group results
     apply.py          apply selected issues to the lxml trees
+    headings.py       chapter headings and contents labels (title checks and apply.py share them)
+    notes.py          translator's notes '(T/N: ...)' (found by boilerplate, made footnotes by apply.py)
     markup.py         optional page-structure repair (offered in the final dialog)
     spell.py          dictionaries (pyspellchecker, optional Hunspell)
     rules.py          your rules (rules.toml): parse, match (zero-width tolerant), try, report
@@ -80,8 +83,8 @@ src/sift/
                       (checkers/rules.py turns your rules into findings)
   tui/                library.py (LibraryApp: book browser, runs the whole clean flow in-app),
                       review.py (ReviewScreen), app.py (FixerApp: ReviewScreen alone, one-file mode),
-                      progress.py (WorkScreen: background job + progress bar), help.py (SiftApp base,
-                      ? help, Ctrl+P actions), widgets.py (AppHeader, compact Button),
+                      progress.py (WorkScreen: background job + progress bar), base.py (SiftApp: what
+                      every app shares), help.py (? help, Ctrl+P actions), widgets.py (AppHeader, compact Button),
                       sift.tcss (the shared Posting-style look), theme.py (our themes, themes.toml,
                       colour roles for Rich text), metadata.py, split.py, kobo.py, batch.py,
                       rename.py, settings.py, fonts.py, rules.py (editors and dialogs),
@@ -163,7 +166,9 @@ New modules must be imported in `checkers/__init__.py`.
   `Progress` callback `(stage, done, total)`, so session.py never imports Textual. A `WorkScreen`
   dismisses itself when its worker succeeds, never from inside the thread.
 - Every flow both front ends offer (clean, metadata, split, Kobo, batch) lives in `session.py`; screens
-  and `cli.py` only ask and show. Session functions return `Report`s: show `report.text` with
+  and `cli.py` only ask and show. Unattended cleans pick fixes with `session.auto_choice` (default ticks
+  minus skip patterns) and copy to the Kobo with `session.copy_then_eject`, in `--auto` and library batches.
+  Session functions return `Report`s: show `report.text` with
   `severity=report.level`, never decide severity from the wording. They take `Defaults` as an argument
   (the library passes its own copy; `None` reads settings.json), and `device/` never reads settings.
 - The CLI runs one mode per run (`cli.MODES`); two at once exit 2 before anything is read or written.
@@ -172,7 +177,7 @@ New modules must be imported in `checkers/__init__.py`.
 - Footers must fit 80 columns: `sift.tcss` gives `Footer` no scrollbar (one row of scrollbar hid every
   key), so a footer too wide is cut off at the right. Hide secondary keys with `show=False`.
 - Use `tui.widgets.Checkbox`, not Textual's: it draws its X only when ticked (Textual's only changes colour).
-- Every app subclasses `SiftApp` (tui/help.py), which loads `sift.tcss`. App CSS outranks a
+- Every app subclasses `SiftApp` (tui/base.py), which loads `sift.tcss`. App CSS outranks a
   widget's `DEFAULT_CSS`, so screen-specific rules go in the screen's `DEFAULT_CSS` with a screen
   or id selector. Boxes use `classes="section"` with a `border_title`; dialogs use
   `classes="modal-body"`.

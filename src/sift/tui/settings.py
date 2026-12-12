@@ -13,7 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Select
 
 from sift.clean.cache import cache_dir, clear_cache
-from sift.common.textutil import normalize_lang
+from sift.common.textutil import normalize_lang, plural
 from sift.device.kobo import clean_folder
 from sift.files.rename import RenameError, check_pattern
 from sift.files.settings import Defaults, settings_file
@@ -47,7 +47,7 @@ def _cache_size() -> str:
         size = sum(f.stat().st_size for f in files)
     except OSError:  # a scan deleted meanwhile, or an unreadable folder
         return "unknown"
-    return f"{len(files)} saved scan(s), {size / 1_000_000:.1f} MB"
+    return f"{plural(len(files), 'saved scan')}, {size / 1_000_000:.1f} MB"
 
 
 class SettingsScreen(ModalScreen[Optional[Defaults]]):
@@ -200,7 +200,7 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         elif event.button.id == "clear-cache":
             n = clear_cache()
             self.query_one("#cache-size", Label).update(_cache_size())
-            self.notify(f"Deleted {n} saved scan(s).")
+            self.notify(f"Deleted {plural(n, 'saved scan')}.")
         elif event.button.id == "save":
             self.action_save()
         else:

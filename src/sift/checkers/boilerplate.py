@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 
 from sift.checkers.base import INJECT, Checker, register
 from sift.clean.issues import Finding, Op
+from sift.clean.notes import INLINE_NOTE_RX, LINE_NOTE_RX
 from sift.common.textutil import squash
 from sift.epub.xmlutil import local, removable
 
@@ -51,20 +52,6 @@ PROMO_LINK_RX = re.compile(
     r"(?i)^\W*(?:join\s+(?:us\s+on\s+|our\s+|my\s+|the\s+)?)?(?:discord|patreon|ko-?fi|paypal)"
     r"(?:\s+(?:link|server|invite|page))?\s*[:：]\s*\S+$"
 )
-
-
-# '(T/N: Oppa means older brother)', '[TL Note: …]', or a line 'TLN: …' of its own
-NOTE_LABEL = r"(?:t/n|tn|tln|tl\s?note|translator'?s?\s+note)\s*(?:[:：]|[.\-](?=\s))\s*"  # 'TN-42' is a name
-INLINE_NOTE_RX = re.compile(
-    r"(?i)(?P<lead>\s*)[(\[]\s*" + NOTE_LABEL + r"(?P<body>(?:[^()\[\]]|\([^()]*\)){1,600}?)\s*[)\]](?P<trail>\s*)"
-)
-LINE_NOTE_RX = re.compile(r"(?i)^\s*[(\[]?\s*" + NOTE_LABEL + r"(?P<body>.+?)\s*[)\]]?\s*$")
-
-
-def note_body(text: str) -> str:
-    """The words of a translator's note, without its brackets and 'T/N:' label."""
-    m = INLINE_NOTE_RX.fullmatch(text) or LINE_NOTE_RX.match(text)
-    return squash(m.group("body")) if m else squash(text)
 
 
 NAV_JUNK_RX = re.compile(
