@@ -5,8 +5,9 @@ chosen theme is saved in settings.json."""
 from __future__ import annotations
 
 import tomllib
+import weakref
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from textual.app import App
 from textual.color import Color, ColorParseError
@@ -16,8 +17,10 @@ from sift.common.config import config_dir
 from sift.files.settings import load_defaults, save_defaults
 
 DEFAULT_THEME = "galaxy"
-COLOR_KEYS = ("primary", "secondary", "accent", "foreground", "background", "surface", "panel")
-COLOR_KEYS += ("boost", "success", "warning", "error")
+COLOR_KEYS = (
+    *("primary", "secondary", "accent", "foreground", "background", "surface", "panel"),
+    *("boost", "success", "warning", "error"),
+)
 
 # Colours used outside CSS (previews, counts): a theme variable of the same name, else this colour.
 ROLES = {
@@ -28,9 +31,10 @@ ROLES = {
 }
 STYLES: dict[str, str] = {}  # role -> Rich style string for the current theme
 OVERRIDE: Optional[str] = None  # --theme NAME for this run only (not saved)
+STARTUP: weakref.WeakKeyDictionary[App, str] = weakref.WeakKeyDictionary()  # set while starting: not a pick to save
 
 
-def _posting(name: str, background: str, primary: str, foreground: str = "", **colors: str) -> Theme:
+def _posting(name: str, background: str, primary: str, foreground: str = "", **colors: Any) -> Theme:
     """A theme from Posting (posting.sh), with Posting's tweaks to Textual's inputs and footer."""
     return Theme(
         name=name,
@@ -177,7 +181,7 @@ def load_user_themes(path: Optional[Path] = None) -> tuple[list[Theme], list[str
                 raise ValueError(f"unknown setting(s): {', '.join(sorted(unknown))}")
             if "primary" not in table:
                 raise ValueError('needs at least primary = "#rrggbb"')
-            colors = {k: _color(table[k], k) for k in COLOR_KEYS if k in table}
+            colors: dict[str, Any] = {k: _color(table[k], k) for k in COLOR_KEYS if k in table}
             dark = table.get("dark", True)
             if not isinstance(dark, bool):
                 raise ValueError("dark must be true or false")
@@ -216,12 +220,11 @@ def setup_theme(app: App) -> list[str]:
     for theme in OUR_THEMES + user:
         app.register_theme(theme)
     wanted = OVERRIDE or load_defaults().theme
-    app._sift_startup = wanted  # changing to this is setup, not a pick to remember
     if wanted not in app.available_themes:
         problems.append(f'Theme "{wanted}" not found; using {DEFAULT_THEME}.')
-        wanted = app._sift_startup = DEFAULT_THEME
-    if app.theme == wanted:  # no change, so no signal will clear the marker
-        app._sift_startup = None
+        wanted = DEFAULT_THEME
+    if app.theme != wanted:  # the change signal clears the marker; no change, no signal
+        STARTUP[app] = wanted
     app.theme = wanted
     update_styles(app.current_theme)
     app.theme_changed_signal.subscribe(app, lambda theme: _theme_changed(app, theme))
@@ -235,8 +238,8 @@ def _theme_changed(app: App, theme: Theme) -> None:
         restyle = getattr(target, "restyle", None)
         if callable(restyle):
             restyle()  # e.g. the review tree, whose labels carry colours
-    if getattr(app, "_sift_startup", None) == theme.name:
-        app._sift_startup = None  # the theme setup chose (maybe a fallback): keep your setting
+    if STARTUP.get(app) == theme.name:
+        del STARTUP[app]  # the theme setup chose (maybe a fallback): keep your setting
         return
     if OVERRIDE is None:
         d = load_defaults()

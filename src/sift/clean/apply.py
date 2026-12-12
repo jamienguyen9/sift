@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Optional, cast
 
 from lxml import etree
 
+from sift.clean.headings import clean_heading, label_target
 from sift.clean.issues import TEXT_OPS, Issue, Op
+from sift.clean.notes import note_body
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
 from sift.epub.xmlutil import local, removable, seg_get, seg_set
+
+if TYPE_CHECKING:
+    from sift.checkers.typography import StraightQuotes
 
 NOTE_MARK = "\ue000"  # private use: where a footnote reference goes, for the moment between two steps
 OPS_NS = "http://www.idpf.org/2007/ops"
 
 
 def apply_text_edits(para: Paragraph, items: list[Issue], skipped: list[str]) -> list[Issue]:
-    """Apply replace-edits in reverse offset order via a per-character owner map."""
-    for s in para.segments:  # re-validate against the live tree
-        if s.attr and seg_get(s.el, s.attr) != para.text[s.start : s.end]:
+    """Apply text edits to one paragraph, last one first, and write each piece back to its own text node."""
+    for seg in para.segments:  # give up if the page text changed since the scan
+        if seg.attr and seg_get(seg.el, seg.attr) != para.text[seg.start : seg.end]:
             skipped.extend(f"{para.doc.href} ¶{para.index + 1}: text changed since scan, skipped" for _ in items)
             return []
     text = para.text
@@ -72,8 +77,6 @@ def apply_text_edits(para: Paragraph, items: list[Issue], skipped: list[str]) ->
 def _sync_labels(applied: list[Issue], book: EpubBook) -> None:
     """Keep contents labels matching their chapter titles after the titles were fixed: a label
     that matched (or was fixed to match) takes the title as it reads now."""
-    from sift.checkers.chapters import clean_heading, label_target  # checkers sit above apply
-
     fixed = {id(i.para) for i in applied if i.checker.id == "toc_label"}
     by_href = {d.href: d for d in book.docs}
     for href in book.toc_docs:
@@ -82,14 +85,15 @@ def _sync_labels(applied: list[Issue], book: EpubBook) -> None:
             if not label.meta or label.role:
                 continue
             heading = label_target(book, label, by_href)
-            segs = [s for s in label.segments if s.attr]
+            segs = [(s.el, s.attr) for s in label.segments if s.attr]
             if heading is None or len(segs) != 1 or not heading.doc.dirty:
                 continue
             if id(label) not in fixed and label.text.strip() != clean_heading(heading.text):
                 continue  # it differed on purpose (or the user left it): leave it
             live = clean_heading("".join(heading.block.itertext()))
-            if live and seg_get(segs[0].el, segs[0].attr) != live:
-                seg_set(segs[0].el, segs[0].attr, live)
+            el, attr = segs[0]
+            if live and seg_get(el, attr) != live:
+                seg_set(el, attr, live)
                 label.doc.dirty = True
 
 
@@ -101,10 +105,8 @@ def _span_like(el: etree._Element, **attrib: str) -> etree._Element:
 
 def merge_next(para: Paragraph) -> bool:
     """Append the next <p>'s content to this one; keep its id as an empty anchor."""
-    cur = para.block
-    nxt = cur.getnext()
-    following = para.doc.paragraphs[para.index + 1].block if para.index + 1 < len(para.doc.paragraphs) else None
-    if nxt is None or nxt is not following:
+    cur, nxt, paras = para.block, para.block.getnext(), para.doc.paragraphs
+    if nxt is None or para.index + 1 >= len(paras) or nxt is not paras[para.index + 1].block:
         return False  # the paragraph checked at scan time is gone (e.g. removed by another fix)
     if cur.getparent() is None or local(nxt.tag) != "p" or (nxt.tail and nxt.tail.strip()):
         return False
@@ -140,8 +142,6 @@ def remove_title_line(heading: Paragraph) -> bool:
 
 def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
     """Put each cut note at the end of its chapter, numbered, linked both ways from where it was."""
-    from sift.checkers.boilerplate import note_body  # checkers sit above apply
-
     by_doc: dict[int, list[Issue]] = defaultdict(list)
     for i in notes:
         by_doc[id(i.para.doc)].append(i)
@@ -151,7 +151,7 @@ def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
         ids = {el.get("id") for el in doc.tree.getroot().iter() if el.get("id")}
         k = 0
         for i in sorted(items, key=lambda i: (i.para.index, i.f.start)):
-            if doc.tree.getroot() not in i.para.block.iterancestors():  # (a removed one keeps its getroottree)
+            if doc.tree.getroot() not in i.para.block.iterancestors():  # still in the page?
                 continue  # its paragraph was removed too (a weaker check's pick): the note goes with it
             spot = _take_mark(i.para.block)
             if spot is None or body is None:
@@ -256,7 +256,7 @@ def _expand_quotes(choice: Issue, book: EpubBook, by_para: dict[int, tuple[Parag
                 if i.checker.id == choice.checker.id and i.custom is None
             }
             picked = range(len(chosen))  # the user's own edits (few); not the conversions added below
-            for f in choice.checker.conversions(para):
+            for f in cast("StraightQuotes", choice.checker).conversions(para):
                 k = same.get((f.start, f.end))
                 if k is not None:
                     chosen[k] = Issue(chosen[k].id, chosen[k].checker, para, f, chosen[k].original, True)
@@ -283,6 +283,27 @@ def _curl_inside(edit: Issue, quote, text: str) -> Issue:
     return Issue(edit.id, edit.checker, edit.para, f, edit.original, edit.default)
 
 
+def _apply_structural(structural: list[Issue], applied: list[Issue], skipped: list[str]) -> None:
+    """Merge or remove whole paragraphs and metadata entries, last first (so paragraph numbers hold)."""
+    order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
+    actions: dict[str, Callable[[Issue], bool]] = {
+        Op.MERGE_NEXT: lambda i: merge_next(i.para),
+        Op.REMOVE_META: lambda i: remove_meta(i.para.block),
+        Op.REMOVE_BLOCK: lambda i: remove_block(i.para.block),
+    }
+    for i in sorted(structural, key=lambda i: (order[i.para.doc.href], i.para.index), reverse=True):
+        action = actions.get(i.f.op)
+        if action is None:  # never guess: an op without a handler changes nothing
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: no way to apply {i.f.op!r}")
+            continue
+        ok = action(i)
+        if ok:
+            i.para.doc.dirty = True
+            applied.append(i)
+        else:
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
+
+
 def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
     """Apply the chosen issues. Returns (applied issues, skip messages).
     Pass book when removing whole chapters: the spine and contents need updating."""
@@ -303,7 +324,7 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
     structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
     if quotes and book is None:
         skipped.append("quotes not converted (no book given)")
-    elif quotes:
+    elif quotes and book is not None:
         _expand_quotes(quotes[0], book, by_para)
     for para, items in by_para.values():
         done = apply_text_edits(para, items, skipped)
@@ -333,23 +354,7 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
         _sync_labels(applied, book)
     docs = [i for i in structural if i.f.op == Op.REMOVE_DOC]
     structural = [i for i in structural if i.f.op != Op.REMOVE_DOC]
-    order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
-    actions = {
-        Op.MERGE_NEXT: lambda i: merge_next(i.para),
-        Op.REMOVE_META: lambda i: remove_meta(i.para.block),
-        Op.REMOVE_BLOCK: lambda i: remove_block(i.para.block),
-    }
-    for i in sorted(structural, key=lambda i: (order[i.para.doc.href], i.para.index), reverse=True):
-        action = actions.get(i.f.op)
-        if action is None:  # never guess: an op without a handler changes nothing
-            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: no way to apply {i.f.op!r}")
-            continue
-        ok = action(i)
-        if ok:
-            i.para.doc.dirty = True
-            applied.append(i)
-        else:
-            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
+    _apply_structural(structural, applied, skipped)
     notes = [i for i in applied if i.f.op == Op.FOOTNOTE]
     if notes:
         add_footnotes(notes, book is not None and book.epub_version.startswith("3"), skipped)
@@ -358,7 +363,7 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
             skipped.append(f"{i.para.doc.href} ¶{i.para.index + 2}: title line kept (it changed)")
     if docs and book is None:
         skipped.extend(f"{i.para.doc.href}: chapter not removed (no book given)" for i in docs)
-    elif docs:
+    elif docs and book is not None:
         remove_documents(book, {i.para.doc.href for i in docs})  # last: other fixes may touch these pages
         applied.extend(docs)
     return applied, skipped

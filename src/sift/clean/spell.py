@@ -188,7 +188,7 @@ class SpellBackend:
                 if not cands:  # 'dessicated': two doubling slips, cheap to try on long words
                     cands = [c for c in doublings(w) if c in freq]
                 return max(cands, key=lambda c: (freq[c], c)) if cands else None
-            return next(iter(hun.suggest(w)), None)
+            return next(iter(hun.suggest(w)), None) if hun is not None else None
 
         name = " + ".join(n for n, ok in (("pyspellchecker", freq), ("hunspell", hun is not None)) if ok)
         return cls(known, suggest, lambda w: freq.get(w, 0), name)

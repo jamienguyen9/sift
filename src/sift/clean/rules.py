@@ -4,16 +4,23 @@ Each [[rule]] is a group in the review ("Your rules"). EXAMPLE below shows every
 from __future__ import annotations
 
 import fnmatch
+import importlib
 import re
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from re import _parser as sre_parse
+from types import ModuleType
 from typing import Collection, Optional
 
 from sift.common.config import config_dir
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.textutil import ZERO_WIDTH_RX
+
+sre_parse: Optional[ModuleType]
+try:
+    sre_parse = importlib.import_module("re._parser")  # private to Python: may move one day
+except ImportError:  # pragma: no cover
+    sre_parse = None
 
 KEYS = {
     "name": str,
@@ -87,7 +94,7 @@ class Rule:
     remove_paragraph: bool = False
     titles: bool = False
     books: list[str] = field(default_factory=list)
-    rx: re.Pattern = field(default=None, repr=False, compare=False)  # type: ignore[assignment]
+    rx: re.Pattern = field(default=re.compile(""), repr=False, compare=False)  # set in __post_init__
     warning: str = field(default="", repr=False, compare=False)  # e.g. a pattern that may be very slow
 
     def __post_init__(self) -> None:
@@ -127,25 +134,27 @@ class Rule:
 def nested_repeat(pattern: str) -> bool:
     """True if a repeated part of the pattern itself repeats freely, the shape that can make
     Python's regex engine backtrack for ages ("catastrophic backtracking")."""
+    if sre_parse is None:
+        return False
     try:
         items = sre_parse.parse(pattern)
     except (re.error, RecursionError):
         return False
-    return _nested(items, False)
+    return _nested(items, False, sre_parse)
 
 
-def _nested(items, inside: bool) -> bool:
+def _nested(items, inside: bool, sp: ModuleType) -> bool:
     for op, av in items:
-        if op in (sre_parse.MAX_REPEAT, sre_parse.MIN_REPEAT):
+        if op in (sp.MAX_REPEAT, sp.MIN_REPEAT):
             low, high, sub = av
-            free = high == sre_parse.MAXREPEAT or high >= 10
-            if (free and inside) or _nested(sub, inside or free):
+            free = high == sp.MAXREPEAT or high >= 10
+            if (free and inside) or _nested(sub, inside or free, sp):
                 return True
-        elif op == sre_parse.SUBPATTERN:
-            if _nested(av[-1], inside):
+        elif op == sp.SUBPATTERN:
+            if _nested(av[-1], inside, sp):
                 return True
-        elif op == sre_parse.BRANCH:
-            if any(_nested(b, inside) for b in av[1]):
+        elif op == sp.BRANCH:
+            if any(_nested(b, inside, sp) for b in av[1]):
                 return True
     return False  # atomic groups and possessive repeats (a++) never backtrack: safe
 
@@ -207,16 +216,15 @@ PARA_JUNK = " \t\u00a0" + V_BREAK + V_OBJECT
 
 
 def matches(rule: Rule, text: str, virtual: Collection[int] = ()) -> list[tuple[int, int, Optional[str]]]:
-    """(start, end, replacement) for each change; remove_paragraph gives one (0, len, None) when
-    the first match covers the whole paragraph. Zero-width characters are skipped while
-    matching, and a deletion takes one space along ("a [TL] b" -> "a b").
-    virtual: offsets of <br>s and images (Paragraph.virtual); a change never includes one."""
+    """(start, end, replacement) for each change, or one (0, len, None) when remove_paragraph matches
+    the whole paragraph. Zero-width characters are ignored, a deletion takes one space with it
+    ("a [TL] b" -> "a b"), and no change covers a <br> or image (offsets in virtual)."""
     keep = [i for i, ch in enumerate(text) if not ZERO_WIDTH_RX.match(ch)]
     if rule.remove_paragraph:
         core = "".join(text[i] for i in keep).strip(PARA_JUNK)
         m = rule.rx.match(core)
         return [(0, len(text), None)] if core and m and m.end() == len(core) else []
-    out = []
+    out: list[tuple[int, int, Optional[str]]] = []
     for run in _runs(keep, virtual):  # each stretch between <br>s matched on its own, like a line
         view = "".join(text[i] for i in run)  # without zero-width characters
         for m in rule.rx.finditer(view):
@@ -234,7 +242,7 @@ def matches(rule: Rule, text: str, virtual: Collection[int] = ()) -> list[tuple[
 
 
 def _runs(keep: list[int], virtual: Collection[int]) -> list[list[int]]:
-    """keep (offsets) cut at the virtual characters, which belong to no run."""
+    """Split the kept offsets into runs at each virtual character (<br>, image), which joins no run."""
     if not virtual:
         return [keep]
     runs: list[list[int]] = [[]]

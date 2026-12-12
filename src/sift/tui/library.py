@@ -15,6 +15,7 @@ from textual.widgets import DataTable, Footer, Input, Static
 
 from sift.common.errors import EpubError
 from sift.common.filenames import fmt_of, shown_name, with_format
+from sift.common.textutil import plural
 from sift.device.kobo import Kobo, find_kobo
 from sift.epub.book import EpubBook
 from sift.epub.metadata import BookMeta, read_metadata
@@ -38,9 +39,10 @@ from sift.session import (
     split_in_library,
     write_in_library,
 )
+from sift.tui.base import SiftApp
 from sift.tui.batch import BatchScreen, ReportScreen
 from sift.tui.fonts import FontsScreen
-from sift.tui.help import SiftApp, show_help
+from sift.tui.help import show_help
 from sift.tui.kobo import KoboScreen, SendChoice
 from sift.tui.metadata import MetadataScreen
 from sift.tui.paths import PathScreen, PathSuggester, home_short  # noqa: F401 (PathScreen used by tests too)
@@ -200,7 +202,7 @@ class LibraryApp(SiftApp[None]):
         """Reload the EPUB list from disk."""
         self.title = "Sift"
         try:
-            self.books = list_books(self.folder)
+            self.books = list_books(self.folder) if self.folder else []
         except OSError as e:  # e.g. the drive with the library was unplugged
             self.books = []
             self.notify(f"Can't read {self.folder}: {e}. Press c to choose another folder.", severity="error")
@@ -287,7 +289,8 @@ class LibraryApp(SiftApp[None]):
         table = self.query_one(BookTable)
         if not table.row_count:
             return None
-        return Path(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        return Path(key) if key else None
 
     def _target(self) -> Optional[Path]:
         """The highlighted book, unless the list is empty or a long job is still running."""
@@ -349,7 +352,7 @@ class LibraryApp(SiftApp[None]):
         if req is None:
             return
         job = WorkScreen(
-            f"Cleaning {len(req.paths)} book(s)",
+            f"Cleaning {plural(len(req.paths), 'book')}",
             lambda progress: run_batch(req, self.options, progress, self.defaults),
             can_stop=True,
         )
@@ -389,7 +392,7 @@ class LibraryApp(SiftApp[None]):
                 done += 1
                 if p in self.marked:
                     self.marked = (self.marked - {p}) | {new}
-        self.notify(f"Renamed {done} book(s)." + (f" Failed: {'; '.join(failed)}" if failed else ""), timeout=8)
+        self.notify(f"Renamed {plural(done, 'book')}." + (f" Failed: {'; '.join(failed)}" if failed else ""), timeout=8)
         self.refresh_list()
 
     def action_rules(self) -> None:
@@ -418,6 +421,8 @@ class LibraryApp(SiftApp[None]):
         if self.busy:
             self.notify("Still working on the last job. Please wait.", severity="warning")
             return
+        if not event.row_key.value:
+            return
         path = Path(event.row_key.value)
         job = WorkScreen(
             f"Opening {shown_name(path)}",
@@ -444,11 +449,12 @@ class LibraryApp(SiftApp[None]):
     def _reviewed(self, path: Path, s: Scanned, r: ReviewResult) -> None:
         for note in save_review(s, r, self.options):
             self.notify(note.text, severity=note.level)
-        if r.choice is None:
+        choice = r.choice
+        if choice is None:
             self.notify(f"{shown_name(path)}: no changes made.")
             return
         job = WorkScreen(
-            f"Saving {shown_name(path)}", lambda progress: write_in_library(path, s, r.choice, self.defaults)
+            f"Saving {shown_name(path)}", lambda progress: write_in_library(path, s, choice, self.defaults)
         )
         self.push_screen(job, lambda result: self._saved(f"Error cleaning {shown_name(path)}", result))
 
@@ -606,7 +612,7 @@ class LibraryApp(SiftApp[None]):
         if choice is None:
             return
         self.busy = True
-        self.notify(f"Copying {len(paths)} book(s) to {kobo.name}...")
+        self.notify(f"Copying {plural(len(paths), 'book')} to {kobo.name}...")
         self.run_worker(lambda: self._send_job(paths, kobo, choice), thread=True, group="jobs")
 
     def _send_job(self, paths: list[Path], kobo: Kobo, choice: SendChoice) -> None:

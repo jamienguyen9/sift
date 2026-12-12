@@ -6,69 +6,27 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
-from typing import Optional
 
 from sift.checkers.base import TITLES, Checker, register
+from sift.clean.headings import (
+    DOUBLE_SEP_RX,
+    HEADINGS,
+    NOTE_RX,
+    chapter_heading,
+    clean_heading,
+    heading_key,
+    is_heading,
+    label_link,
+    one_separator,
+)
 from sift.clean.issues import Finding, Op
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.textutil import DASHES, EM_DASH, EN_DASH, span_back, squash
 from sift.epub.book import Paragraph
 from sift.epub.metadata import clean_title, is_placeholder_author
 from sift.epub.prune import resolve
-from sift.epub.split import chapter_number, read_contents
+from sift.epub.split import read_contents
 from sift.epub.xmlutil import local, removable
-
-HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
-
-# Notes left in chapter titles: "[Correct title]", "(Edited)"
-NOTE_RX = re.compile(
-    r"(?i)\s*[\[(](?:correct(?:ed)?\s+title|title\s+correct(?:ed|ion)?|edited|unedited|fixed|revised|"
-    r"re-?upload(?:ed)?|updated|raw|mtl|machine\s+translat(?:ed|ion)|teaser|draft)[\])]"
-)
-# "Chapter 2255 - : Painful Sale", "Chapter 2257: - Salt Water Liver"
-SEP = "[" + DASHES + ":]"
-DOUBLE_SEP_RX = re.compile(
-    r"(?i)^(\s*(?:(?:chapter|chap|ch\.?|episode)\s*)?\d+)(\s*" + SEP + r")(?:\s*" + SEP + r")+\s*"
-)
-WORDS_RX = re.compile(r"\w+")
-PREFIX_RX = re.compile(r"(?i)^\s*(?:(?:chapter|chap|ch|episode|ep)\.?\s*)?\d+\s*")
-
-
-def heading_key(text: str) -> tuple[Optional[int], str]:
-    """What a heading says, ignoring format: 'Chapter 12 - Dawn!' and '12: dawn' both give (12, 'dawn')."""
-    t = NOTE_RX.sub("", squash(text)).casefold()
-    number = chapter_number(t)
-    if number is not None:
-        t = PREFIX_RX.sub("", t, count=1)
-    return number, " ".join(WORDS_RX.findall(t))
-
-
-def _one_separator(m: re.Match) -> str:
-    """'Chapter 12 - : ' -> 'Chapter 12 - ' and 'Chapter 12: - ' -> 'Chapter 12: ' (keep the first one)."""
-    sep = m.group(2).strip()
-    return m.group(1) + (sep if sep == ":" else " " + sep) + " "
-
-
-def clean_heading(text: str) -> str:
-    """A chapter title without scraper notes, doubled separators or extra spaces."""
-    return NOTE_RX.sub("", DOUBLE_SEP_RX.sub(_one_separator, squash(text))).strip()
-
-
-def chapter_heading(doc) -> Optional[Paragraph]:
-    """The chapter's title heading: a plain heading among its first few paragraphs."""
-    return next((p for p in doc.paragraphs[:5] if _is_heading(p) and not p.virtual), None)
-
-
-def label_target(book, label: Paragraph, by_href: Optional[dict] = None) -> Optional[Paragraph]:
-    """The heading of the chapter a contents label points to (by_href: docs by path, if built)."""
-    href = TocLabel._link(label)
-    target = resolve(posixpath.dirname(label.doc.href), href) if href else None
-    doc = (by_href or {d.href: d for d in book.docs}).get(target)
-    return chapter_heading(doc) if doc is not None else None
-
-
-def _is_heading(para: Paragraph) -> bool:
-    return not para.meta and para.doc.in_spine and local(para.block.tag) in HEADINGS
 
 
 def _first_body(para: Paragraph) -> bool:
@@ -120,14 +78,14 @@ class HeadingCleanup(Checker):
     def check(self, para):
         on_label = para.meta and not para.doc.in_spine and not para.role  # table-of-contents label
         on_title = para.meta and para.doc.in_spine  # the page's <title>
-        if not (_is_heading(para) or on_label or on_title) or len(para.text) > 300:
+        if not (is_heading(para) or on_label or on_title) or len(para.text) > 300:
             return
         text, keep = para.visible  # 'Chapter\u200c 2291: - Title' too
         shown = text.strip()
         m = DOUBLE_SEP_RX.match(text)
         if m:
             s, e = span_back(keep, m.start(), m.end(), len(para.text))
-            yield Finding(s, e, _one_separator(m), "doubled separator after chapter number", f"“{shown}”")
+            yield Finding(s, e, one_separator(m), "doubled separator after chapter number", f"“{shown}”")
         for n in NOTE_RX.finditer(text):
             note = n.group(0).strip()
             s, e = span_back(keep, n.start(), n.end(), len(para.text))
@@ -145,7 +103,7 @@ class RepeatedHeading(Checker):
             return
         if local(para.block.tag) not in HEADINGS | {"p"} or len(para.text) > 200:
             return
-        first = next((p for p in para.doc.paragraphs[: para.index] if _is_heading(p)), None)
+        first = next((p for p in para.doc.paragraphs[: para.index] if is_heading(p)), None)
         if first is None:
             return
         key = heading_key(para.text)
@@ -187,7 +145,7 @@ class TitleLine(Checker):
     id, section, title = "title_line", TITLES, "Chapter title under a bare heading"
 
     def check(self, para):
-        if not _is_heading(para) or len(para.block) or para.virtual:
+        if not is_heading(para) or len(para.block) or para.virtual:
             return
         bare = BARE_RX.match(para.text)
         paras = para.doc.paragraphs
@@ -236,19 +194,10 @@ class TocLabel(Checker):
                 continue
             base = posixpath.dirname(d.href)
             for p in d.paragraphs:
-                href = self._link(p)
+                href = label_link(p)
                 target = resolve(base, href) if href else None
                 if target in headings:
                     self.targets[id(p.block)] = headings[target]
-
-    @staticmethod
-    def _link(p: Paragraph) -> Optional[str]:
-        """The chapter a label points to: <navPoint><navLabel><text> -> <content src>, or <a href>."""
-        if local(p.block.tag) == "a":
-            return p.block.get("href")
-        point = p.block.getparent().getparent() if p.block.getparent() is not None else None
-        content = point.find("{*}content") if point is not None else None
-        return content.get("src") if content is not None else None
 
     def check(self, para):
         heading = self.targets.get(id(para.block)) if para.meta and not para.role else None
@@ -280,7 +229,7 @@ class DuplicateChapter(Checker):
         for d in book.docs:
             if not d.in_spine:
                 continue
-            body = " ".join(p.squashed.casefold() for p in d.paragraphs if not p.meta and not _is_heading(p))
+            body = " ".join(p.squashed.casefold() for p in d.paragraphs if not p.meta and not is_heading(p))
             if len(body) < self.MIN_CHARS:
                 continue
             key = hashlib.blake2b(

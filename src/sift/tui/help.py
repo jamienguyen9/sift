@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from functools import partial
-from pathlib import Path
-from typing import Iterator, TypeVar
+from typing import Iterator
 
 from rich.text import Text
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
@@ -101,61 +99,3 @@ def palette_commands(screen: Screen) -> Iterator[SystemCommand]:
             hint or f"Key: {screen.app.get_key_display(b)}",
             partial(screen.app.run_action, b.action, node),
         )
-
-
-R = TypeVar("R")
-
-
-class SiftApp(App[R]):
-    """Base for Sift's apps: the shared look (sift.tcss), and Sift's actions in Ctrl+P."""
-
-    CSS_PATH = Path(__file__).with_name("sift.tcss")
-    BINDINGS = [
-        Binding("l", "messages", "Messages", show=False, tooltip="every message shown since Sift started"),
-    ]
-    abandoned = False  # quit while a read-only job was stuck: the process must not wait for it
-    LEVELS = {"warning": "Warning: ", "error": "Error: "}  # in words, not just colour
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.history: list[str] = []  # every notification so far, for l
-
-    def get_system_commands(self, screen: Screen) -> Iterator[SystemCommand]:
-        yield from super().get_system_commands(screen)
-        yield from palette_commands(screen)
-
-    async def action_quit(self) -> None:
-        """Ctrl+Q: never leave a save half done. Scans stop first; saves are waited for."""
-        from sift.tui.progress import WorkScreen  # here: progress.py is a screen, help.py a base
-
-        work = next((s for s in self.screen_stack if isinstance(s, WorkScreen)), None)
-        if work is not None and work.can_stop and work.stopping:  # asked twice: the job is stuck
-            self.abandoned = True  # the caller ends the process; this job writes nothing
-            self.exit()
-            return
-        if work is not None and work.can_stop:
-            work.action_stop(quit_after=True)
-            self.notify("Stopping... press Ctrl+Q again to quit right away.")
-            return
-        if work is not None or any(getattr(n, "busy", False) for n in (self, *self.screen_stack)):
-            self.notify("Still saving. Sift can quit once this job is done.", severity="warning")
-            return
-        await super().action_quit()
-
-    def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:  # type: ignore[override]
-        """Messages quote book titles and file names, so "[...]" in them is never markup.
-        Each is also kept, so l can show it again after its toast is gone."""
-        level = self.LEVELS.get(kwargs.get("severity", "information"), "")
-        self.history.append(f"{datetime.now():%H:%M}  {level}{message}")
-        super().notify(message, markup=False, **kwargs)
-
-    def action_messages(self) -> None:
-        """l: every message so far, newest last (toasts vanish after a few seconds)."""
-        from sift.tui.batch import ReportScreen  # here: batch.py's screens build on this module
-        from sift.tui.progress import WorkScreen
-
-        if any(isinstance(s, WorkScreen) for s in self.screen_stack):
-            return  # a job's screen closes itself when done, so nothing may cover it
-        if not isinstance(self.screen, ReportScreen):
-            title = f"Messages ({len(self.history)})" if self.history else "Messages"
-            self.push_screen(ReportScreen(title, self.history or ["No messages yet."]))

@@ -173,7 +173,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
 
 def test_clear_cache(capsys):
     assert cli.main(["--clear-cache"]) == 0
-    assert "Deleted 0 saved scan(s)." in capsys.readouterr().out
+    assert "Deleted 0 saved scans." in capsys.readouterr().out
 
 
 def test_output_options_and_formats(tmp_path, capsys):

@@ -20,7 +20,7 @@ from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
 from sift.common.config import default_ignore_file
 from sift.common.errors import EpubError
 from sift.common.filenames import fmt_of, unique_path
-from sift.common.textutil import normalize_lang
+from sift.common.textutil import normalize_lang, plural
 from sift.device.kobo import eject, find_kobo
 from sift.epub.book import EpubBook
 from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
@@ -77,7 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sift",
         description="Scan, review and fix EPUB files in a terminal UI. Run without a file to browse your library.",
     )
-    ap.add_argument("epub", nargs="*", help="book(s) to clean (leave out to open the library browser)")
+    ap.add_argument("epub", nargs="*", help="books to clean (leave out to open the library browser)")
     ap.add_argument(
         "--auto",
         action="store_true",
@@ -213,7 +213,7 @@ def print_report(book: EpubBook, sections: dict[str, list[IssueGroup]], examples
     for name, gs in sections.items():
         print(f"\n== {name} ==")
         for g in gs:
-            sel = sum(i.default and i.fixable for i in g.issues)
+            sel = sum(i.ticked for i in g.issues)
             mark = "x" if sel == len(g.issues) else "-" if sel else " "
             name = f"({g.checker.id}) " if examples is not None else ""
             print(f"  [{mark}] {name}{g.checker.title}: {g.key} - {g.stats(book)}")
@@ -235,7 +235,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
             print(f"Error: {e}", file=sys.stderr)
             return 1
         print_report(s.book, s.sections, (3 if a.examples is None else a.examples) if a.context else None)
-        markup = session.pending_markup(s, {i.id for i in s.issues if i.default and i.fixable})
+        markup = session.pending_markup(s, s.ticked_ids())
         if markup:  # what is left once the ticked fixes are in
             print(f"\n== Page structure (fixed only when chosen at the end) ==\n{markup}")
         return 0
@@ -310,20 +310,17 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
     try:
         s = scan_book(src, a)
-        ids = {i.id for i in s.issues if i.default and i.fixable}
-        skipped, unused = session.skipped_ids(s.issues, a.skip or [])
-        ids -= skipped
-        s.replayed -= skipped  # --skip beats the last clean's picks too
+        choice, unused = session.auto_choice(s, fmt, d.repair_markup, a.skip or [])
         for pattern in unused:
             print(f"warning: --skip {pattern} matched nothing in {src.name}", file=sys.stderr)
-        if not ids and not (s.markup and d.repair_markup):
+        if choice is None:
             print(f"{src.name}: nothing to fix.")
             finals.append(src)
             return 0
         to_folder = a.output and (a.output.endswith(("/", "\\")) or Path(a.output).expanduser().is_dir())
         out = output_path(src, a.output if a.output and (len(a.epub) == 1 or to_folder) else None, fmt)
         show_backup(backup(out))
-        outcome = apply_and_write(s, (ids, fmt, d.repair_markup), out)
+        outcome = apply_and_write(s, choice, out)
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error with {src.name}: {e}", file=sys.stderr)
         return 1
@@ -350,15 +347,9 @@ def auto_many(a: argparse.Namespace) -> int:
             result = 1
         code = max(code, result)
     if a.to_kobo:
-        copied, as_kepub = False, session.kobo_wants_kepub(a.format)
-        for f in finals:
-            report = session.copy_to_kobo(f, as_kepub)
-            say(report)
-            copied = copied or not report.failed
-            code = max(code, 1) if report.failed else code
-        note = session.eject_kobo() if copied else None  # once, even if the last copy failed
-        if note is not None:
+        for note in session.copy_then_eject(finals, session.kobo_wants_kepub(a.format), load_defaults()):
             say(note)
+            code = max(code, 1) if note.failed else code
     return code
 
 
@@ -396,7 +387,7 @@ def fonts_command(a: argparse.Namespace) -> int:
             if kobo:
                 written, replaced = install(kobo, prepared)
                 where = f"{kobo.name}" + (" (replaced an older version: restart the Kobo)" if replaced else "")
-            else:
+            elif out is not None:
                 out.mkdir(parents=True, exist_ok=True)
                 for name, data in prepared.files.items():
                     unique_path(out / name).write_bytes(data)
@@ -405,7 +396,7 @@ def fonts_command(a: argparse.Namespace) -> int:
             print(f"    could not prepare it: {e}", file=sys.stderr)
             failed += 1
             continue
-        print(f"    -> {prepared.name}: {len(prepared.files)} file(s) to {where}. " + "; ".join(prepared.notes))
+        print(f"    -> {prepared.name}: {plural(len(prepared.files), 'file')} to {where}. " + "; ".join(prepared.notes))
     if kobo and load_defaults().eject:
         print(eject(kobo)[1])
     return 1 if failed else 0
@@ -465,12 +456,15 @@ def test_rules_command(src: Path, a: argparse.Namespace) -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     title = read_metadata(book).title
-    for r in report(rules, title, src.name, book_paragraphs(book)):
-        if not r.applies:
-            print(f"{r.rule.name}: not for this book (books = {r.rule.books})")
+    for rep in report(rules, title, src.name, book_paragraphs(book)):
+        if not rep.applies:
+            print(f"{rep.rule.name}: not for this book (books = {rep.rule.books})")
             continue
-        print(f"{r.rule.name}: {r.count} match(es)" + (" (not ticked by default)" if not r.rule.selected else ""))
-        for ex in r.examples:
+        print(
+            f"{rep.rule.name}: {plural(rep.count, 'match', 'matches')}"
+            + (" (not ticked by default)" if not rep.rule.selected else "")
+        )
+        for ex in rep.examples:
             print(f"    {ex}")
     return 1 if problems else 0
 
@@ -483,7 +477,9 @@ def list_chapters(src: Path) -> int:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     how = "numbers from the chapter titles" if contents.numbered else "numbered by position"
-    print(f"{len(contents.chapters)} chapters ({how}); {len(contents.front)} front-matter file(s) go in every volume.")
+    print(
+        f"{len(contents.chapters)} chapters ({how}); {plural(len(contents.front), 'front-matter file')} in every volume."
+    )
     try:
         for c in contents.chapters:
             print(f"{c.number:>6}  {c.label}")
@@ -552,6 +548,39 @@ def conflicts(a: argparse.Namespace) -> str:
     return ""
 
 
+def usage_problem(a: argparse.Namespace) -> str:
+    """What is wrong with these options for a book run ('' if nothing). Checked before anything is read."""
+    if a.rules and not Path(a.rules).expanduser().is_file():
+        return f"Rules file not found: {a.rules}"
+    if len(a.epub) > 1 and not a.auto:
+        return "To clean several files at once, add --auto (no review screen)."
+    if a.update and (len(a.epub) != 1 or a.meta or a.set or a.chapters or a.split or a.test_rules):
+        return "--update takes one newer download to clean, like: sift new.epub --update old.fixed.epub"
+    if a.update and not Path(a.update).expanduser().exists():
+        return f"File not found: {a.update}"
+    if (a.skip or a.to_kobo) and not a.auto:
+        return "--skip and --to-kobo need --auto (or --to-kobo with --fonts)."
+    if (a.context or a.examples is not None) and not a.report_only:
+        return "--context and --examples need --report-only."
+    if a.examples is not None and not a.context:
+        return "--examples needs --context."
+    if a.auto:
+        if not a.epub:
+            return "--auto needs book files. In the library browser, mark books and press b."
+        missing = [f for f in a.epub if not Path(f).is_file()]
+        return f"File not found: {', '.join(missing)}" if missing else ""
+    if a.epub:
+        src = Path(a.epub[0])
+        if a.split is not None and not a.split.strip():
+            return '--split needs ranges, like --split "1-500, 501-" or --split "every 500"'
+        if (a.chapters or a.split or a.test_rules) and not src.is_file():
+            return f"File not found: {src}"
+        return ""
+    if a.meta or a.set or a.chapters or a.split:
+        return "That option needs a book file. In the library browser use m (metadata) or v (split)."
+    return ""
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """Run the tool. Returns the process exit code."""
     a = build_parser().parse_args(argv)
@@ -564,7 +593,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(failed or "Forgot the saved library folder.", file=sys.stderr if failed else sys.stdout)
         return 1 if failed else 0
     if a.clear_cache:
-        print(f"Deleted {clear_cache()} saved scan(s).")
+        print(f"Deleted {plural(clear_cache(), 'saved scan')}.")
         return 0
     if a.themes:
         return list_themes()
@@ -580,46 +609,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f'Unknown theme "{a.theme}". Run sift --themes to see them all.', file=sys.stderr)
             return 2
         theme.OVERRIDE = a.theme
-    if a.rules and not Path(a.rules).expanduser().is_file():
-        print(f"Rules file not found: {a.rules}", file=sys.stderr)
-        return 2
-    if len(a.epub) > 1 and not a.auto:
-        print("To clean several files at once, add --auto (no review screen).", file=sys.stderr)
-        return 2
-    if a.update and (len(a.epub) != 1 or a.meta or a.set or a.chapters or a.split or a.test_rules):
-        print(
-            "--update takes one newer download to clean, like: sift new.epub --update old.fixed.epub", file=sys.stderr
-        )
-        return 2
-    if a.update and not Path(a.update).expanduser().exists():
-        print(f"File not found: {a.update}", file=sys.stderr)
-        return 2
-    if (a.skip or a.to_kobo) and not a.auto:
-        print("--skip and --to-kobo need --auto (or --to-kobo with --fonts).", file=sys.stderr)
-        return 2
-    if (a.context or a.examples is not None) and not a.report_only:
-        print("--context and --examples need --report-only.", file=sys.stderr)
-        return 2
-    if a.examples is not None and not a.context:
-        print("--examples needs --context.", file=sys.stderr)
+    problem = usage_problem(a)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     if a.auto:
-        if not a.epub:
-            print("--auto needs book files. In the library browser, mark books and press b.", file=sys.stderr)
-            return 2
-        missing = [f for f in a.epub if not Path(f).is_file()]
-        if missing:
-            print(f"File not found: {', '.join(missing)}", file=sys.stderr)
-            return 2
         return auto_many(a)
     if a.epub:
         src = Path(a.epub[0])
-        if a.split is not None and not a.split.strip():
-            print('--split needs ranges, like --split "1-500, 501-" or --split "every 500"', file=sys.stderr)
-            return 2
-        if (a.chapters or a.split or a.test_rules) and not src.is_file():
-            print(f"File not found: {src}", file=sys.stderr)
-            return 2
         if a.chapters:
             return list_chapters(src)
         if a.test_rules:
@@ -629,7 +626,4 @@ def main(argv: Optional[list[str]] = None) -> int:
         if a.meta or a.set:
             return edit_one(src, a)
         return clean_one(src, a)
-    if a.meta or a.set or a.chapters or a.split:
-        print("That option needs a book file. In the library browser use m (metadata) or v (split).", file=sys.stderr)
-        return 2
     return run_library(a)

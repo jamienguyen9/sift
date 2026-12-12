@@ -64,7 +64,7 @@ def test_markup_epub3_keeps_html5_tags(tmp_path):
 
 def test_markup_summary_text():
     fixes = [MarkupFix("a", "k1", ""), MarkupFix("a", "k1", ""), MarkupFix("b", "k2", "")]
-    assert markup_summary(fixes) == "3 problem(s) in 2 chapter(s):\n  • k1 ×2\n  • k2 ×1"
+    assert markup_summary(fixes) == "3 problems in 2 chapters:\n  • k1 ×2\n  • k2 ×1"
     assert markup_summary([]) == ""
 
 

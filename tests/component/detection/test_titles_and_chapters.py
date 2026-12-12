@@ -9,8 +9,8 @@ import pytest
 from lxml import etree
 
 from samples import found, make_messy_epub
-from sift.checkers.chapters import clean_heading, heading_key
 from sift.clean.apply import apply_fixes
+from sift.clean.headings import clean_heading, heading_key
 from sift.clean.scan import scan
 from sift.common.config import Config
 from sift.epub.book import EpubBook

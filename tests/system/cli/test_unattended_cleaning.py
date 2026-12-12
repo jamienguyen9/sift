@@ -7,6 +7,7 @@ import json
 from samples import CH1, make_epub
 from sift import cli, session
 from sift.device.kobo import KOBO_ENV
+from sift.files.settings import Defaults
 from sift.tui.app import FixerApp
 
 
@@ -88,3 +89,22 @@ def test_change_log_goes_in_a_changes_folder_and_never_blocks_the_book(tmp_path,
     out = tmp_path / "out"
     assert cli.main([str(book), "--auto", "--no-spelling", "-o", f"{out}/"]) == 0
     assert (out / "changes" / "b.fixed.epub.changes.json").exists() and not list(out.glob("*.json"))
+
+
+def test_a_stop_between_kobo_copies_leaves_it_connected(tmp_path, monkeypatch):
+    root = tmp_path / "KOBOeReader"
+    (root / ".kobo").mkdir(parents=True)
+    monkeypatch.setenv(KOBO_ENV, str(root))
+    ejected = []
+    monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
+    a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
+    calls = []
+
+    def stop_second(stage, done, total):
+        calls.append(stage)
+        if len(calls) == 2:
+            raise session.Cancelled
+
+    reports = session.copy_then_eject([a, b], False, Defaults(), stop_second)
+    assert [p.name for p in root.glob("*.epub")] == ["a.epub"] and not ejected
+    assert reports[-1].level == "warning" and "not ejected" in reports[-1].text

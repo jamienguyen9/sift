@@ -140,7 +140,7 @@ class Grammar(Checker):
         orig = p.text[s : s + length]
         expected = g("matched_text", "matchedText")
         if isinstance(expected, str) and expected and expected != orig:
-            return  # offsets drifted (e.g. astral chars): don't guess
+            return  # offsets drifted (e.g. emoji, characters past U+FFFF): don't guess
         if (
             any(
                 w[0].isupper() and not at_sentence_start(p.text, s + i)

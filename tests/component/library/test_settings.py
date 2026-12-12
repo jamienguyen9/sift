@@ -6,6 +6,7 @@ import json
 
 from textual.app import App
 
+from sift.common.textutil import plural
 from sift.files.settings import Defaults, load_defaults, save_defaults, settings_file
 
 
@@ -46,3 +47,8 @@ def test_unwritable_settings_are_reported_not_fatal():
     settings_file().mkdir(parents=True)  # a folder where the file should be
     problem = save_defaults(Defaults(theme="nord"))
     assert problem and "Could not save settings" in problem
+
+
+def test_counts_read_as_words():
+    assert plural(1, "fix", "fixes") == "1 fix" and plural(12, "fix", "fixes") == "12 fixes"
+    assert plural(0, "book") == "0 books" and plural(1_234, "book") == "1,234 books"

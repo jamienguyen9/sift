@@ -133,7 +133,7 @@ def test_a_stopped_batch_leaves_the_rest_untouched(tmp_path):
     req = BatchRequest(books, "epub", False, False, False)
     message, lines = run_batch(req, ScanOptions(), progress)
     assert "1 cleaned" in message and "2 stopped" in message
-    assert lines[-1] == "Stopped: 2 book(s) left untouched."
+    assert lines[-1] == "Stopped: 2 books left untouched."
     assert books[0].read_bytes() != before[0]  # finished before the stop: kept
     assert [b.read_bytes() for b in books[1:]] == before[1:]
 

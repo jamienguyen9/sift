@@ -26,6 +26,7 @@ from sift.device.fonts import (
 )
 from sift.device.kobo import Kobo, eject, find_kobo
 from sift.files.settings import Defaults, save_defaults
+from sift.session import Level
 from sift.tui.paths import PathScreen
 from sift.tui.screens import ConfirmScreen
 from sift.tui.widgets import Checkbox
@@ -174,19 +175,19 @@ class FontsScreen(ModalScreen[None]):
     def action_install(self) -> None:
         """i: prepare the highlighted family and copy it to the Kobo."""
         family = self._family()
-        if family is None or not self._can_use_kobo():
+        if family is None or not self._can_use_kobo() or self.kobo is None:
             return
         fix, eject_after = self._remember_options()
         self.busy = True
         self.notify(f"Installing {family.name}...")
-        self._install(family, fix, eject_after)
+        self._install(self.kobo, family, fix, eject_after)
 
     @work(thread=True, exclusive=True, group="fonts")
-    def _install(self, family: FontFamily, fix: bool, eject_after: bool) -> None:
+    def _install(self, kobo: Kobo, family: FontFamily, fix: bool, eject_after: bool) -> None:
         """Runs in the background: variable fonts take a moment to turn into static ones."""
         try:
             prepared = prepare(family, kobo_fix=fix)
-            written, replaced = install(self.kobo, prepared)
+            written, replaced = install(kobo, prepared)
         except (FontError, OSError) as e:
             self.app.call_from_thread(self._done, f"Could not install {family.name}: {e}", "error")
             return
@@ -198,9 +199,9 @@ class FontsScreen(ModalScreen[None]):
         )
         if replaced:
             message += " It replaced an older version: restart the Kobo so it notices."
-        severity = "information"
+        severity: Level = "information"
         if eject_after:
-            ok, note = eject(self.kobo)
+            ok, note = eject(kobo)
             message += " " + note
             severity = "information" if ok else "warning"
         self.app.call_from_thread(self._done, message, severity)
@@ -229,7 +230,7 @@ class FontsScreen(ModalScreen[None]):
             self.notify(f'Removed "{family.name}" from the Kobo.')
         self.action_reload()
 
-    def _done(self, message: str, severity: str) -> None:
+    def _done(self, message: str, severity: Level) -> None:
         self.busy = False
         self.notify(message, severity=severity, timeout=12)
         self.action_reload()

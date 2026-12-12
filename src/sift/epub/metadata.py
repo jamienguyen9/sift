@@ -268,9 +268,9 @@ def real_date(text: str) -> bool:
     """True for 2024, 2024-05 or 2024-05-31 (with an optional time) naming a real date."""
     if not DATE_RX.match(text):
         return False
-    parts = [int(p) for p in text[:10].split("-")]
+    year, month, day = ([int(p) for p in text[:10].split("-")] + [1, 1])[:3]
     try:
-        datetime(*parts, *[1] * (3 - len(parts)))
+        datetime(year, month, day)
     except ValueError:  # month 13, February 30...
         return False
     return True

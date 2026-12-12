@@ -27,7 +27,8 @@ def fit(stem: str, suffix: str, room: int = ROOM) -> str:
     """stem + suffix, with stem cut (between characters) so the name fits NAME_MAX bytes
     with room to spare. Long Chinese titles hit this: each character takes 3 bytes."""
     budget = NAME_MAX - room - len(suffix.encode("utf-8", "surrogateescape"))
-    kept, used = [], 0
+    kept: list[str] = []
+    used = 0
     for ch in stem:
         used += len(ch.encode("utf-8", "surrogateescape"))
         if used > budget:

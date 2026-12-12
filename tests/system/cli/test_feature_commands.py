@@ -58,7 +58,7 @@ def test_cli_rules(tmp_path, capsys):
     rules_path.write_text(RULES + '\n[[rule]]\nfind = "("\nregex = true\n')
     assert cli.main([str(src), "--test-rules", "--rules", str(rules_path)]) == 1  # 1: a rule has a problem
     out = capsys.readouterr()
-    assert "TL notes: 2 match(es)" in out.out and "[removed: Please support the translator on our site!]" in out.out
+    assert "TL notes: 2 matches" in out.out and "[removed: Please support the translator on our site!]" in out.out
     assert "Not this book: not for this book" in out.out and "not a valid regular expression" in out.err
     assert cli.main([str(src), "--report-only", "--no-spelling", "--rules", str(rules_path)]) == 0
     out = capsys.readouterr()

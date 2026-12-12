@@ -16,6 +16,7 @@ from textual.widgets import Footer, Input, Static, TextArea
 from sift.clean.rules import EXAMPLE, Rule, book_paragraphs, parse_rules, report, rules_file, try_rules
 from sift.common.errors import EpubError
 from sift.common.filenames import scratch, shown_name
+from sift.common.textutil import plural
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata
 from sift.tui.paths import home_short
@@ -177,7 +178,7 @@ class RulesScreen(ModalScreen[None]):
             if not r.applies:
                 out.append("  not for this book\n", style="dim")
                 continue
-            out.append(f"  {r.count} match(es)\n", style=style("sift-count"))
+            out.append(f"  {plural(r.count, 'match', 'matches')}\n", style=style("sift-count"))
             for ex in r.examples:
                 out.append(f"  {ex}\n", style="dim")
         self.app.call_from_thread(self.query_one("#book-result", Static).update, out)
@@ -202,10 +203,13 @@ class RulesScreen(ModalScreen[None]):
         self.saved_text = text
         if problems:
             self.notify(
-                f"Saved, but {len(problems)} rule(s) have problems and are skipped until fixed.", severity="warning"
+                f"Saved, but {plural(len(problems), 'rule')} with problems are skipped until fixed."
+                if len(problems) > 1
+                else "Saved, but 1 rule with a problem is skipped until fixed.",
+                severity="warning",
             )
         else:
-            self.notify(f"Saved {len(self.rules)} rule(s). They apply to the next scan.")
+            self.notify(f"Saved {plural(len(self.rules), 'rule')}. They apply to the next scan.")
 
     def action_close(self) -> None:
         """Esc: close (twice to throw away unsaved changes)."""

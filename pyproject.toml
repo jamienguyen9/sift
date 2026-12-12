@@ -43,6 +43,7 @@ dev = [
     "pytest-cov>=7.0",                      # CI fails below a coverage floor
     "pytest-randomly>=4.0",                 # a new order every run: tests can't lean on each other
     "ruff>=0.16",
+    "mypy>=2.1",                            # type check: uv run mypy
     "pip-audit>=2.10",
 ]
 
@@ -69,6 +70,15 @@ markers = [
     "regression: bugs found on real books and in audits, kept fixed",
     "needs_kepubify: runs the real kepubify (skipped where it isn't installed; others use the built-in converter)",
 ]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.11"
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]                    # libraries without type information
+module = ["lxml.*", "fontTools.*", "spellchecker.*", "spylls.*", "language_tool_python.*"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 120

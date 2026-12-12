@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from rich.console import Group as RichGroup
+from rich.style import Style
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -50,9 +51,20 @@ class IssueTree(Tree[NodeRef]):
     """The issue tree, with x/space bound to toggle selection."""
 
     BINDINGS = [
-        Binding("space", "screen.toggle", "Toggle", show=False, tooltip="tick or untick the highlighted line"),
-        Binding("x", "screen.toggle", "Toggle", tooltip="tick or untick the highlighted line"),
+        Binding("space", "screen.pick", "Toggle", show=False, tooltip="tick or untick the highlighted line"),
+        Binding("x", "screen.pick", "Toggle", tooltip="tick or untick the highlighted line"),
     ]
+
+    def render_label(self, node: TreeNode[NodeRef], base_style: Style, style: Style) -> Text:
+        """Long labels end in "…" at the right edge instead of scrolling (the preview shows them whole)."""
+        label = super().render_label(node, base_style, style)
+        depth, up = 0, node.parent
+        while up is not None and up is not self.root:
+            depth, up = depth + 1, up.parent
+        room = self.scrollable_content_region.width - depth * self.guide_depth
+        if room > 1:
+            label.truncate(room, overflow="ellipsis")
+        return label
 
 
 class ReviewScreen(Screen[ReviewResult]):
@@ -86,7 +98,7 @@ class ReviewScreen(Screen[ReviewResult]):
         self.s = scanned
         self.book, self.sections, self.markup = scanned.book, scanned.sections, scanned.markup
         all_issues = [i for gs in self.sections.values() for g in gs for i in g.issues]
-        self.selected = {i.id for i in all_issues if i.default and i.fixable}
+        self.selected = {i.id for i in all_issues if i.ticked}
         self.book_wide = {i.id for i in all_issues if i.f.op == Op.CONVERT_QUOTES}  # one line, many edits
         self.start = set(self.selected)
         self.new_ignores: set[str] = set()
@@ -103,7 +115,7 @@ class ReviewScreen(Screen[ReviewResult]):
         with Horizontal(id="actions"):
             yield Static("", id="total")
             yield Button("Apply", id="apply", variant="success")
-            yield Button("Quit", id="quit", variant="error")
+            yield Button("Quit", id="quit")  # not red: quitting asks first and keeps your picks
         yield Footer(compact=True, show_command_palette=False)
 
     def on_mount(self) -> None:
@@ -120,11 +132,11 @@ class ReviewScreen(Screen[ReviewResult]):
                 by_checker.setdefault(g.checker.id, []).append(g)
             for gs in by_checker.values():
                 if len(gs) == 1:
-                    s.add("", data=NodeRef("group", section=name, group=gs[0]))
+                    s.add("", data=NodeRef("group", section=name, grp=gs[0]))
                     continue
                 c = s.add("", data=NodeRef("checker", section=name, groups=gs))
                 for g in gs:
-                    c.add("", data=NodeRef("group", section=name, group=g))
+                    c.add("", data=NodeRef("group", section=name, grp=g))
         if not self.sections:  # only page-structure problems: say so instead of an empty box
             tree.root.add_leaf(Text("No text problems found.", style="dim"))
             self.query_one("#preview", Static).update(
@@ -227,7 +239,10 @@ class ReviewScreen(Screen[ReviewResult]):
         extra = " and every straight quote made curly" if self.selected & self.book_wide else ""
         extra += " and metadata changes" if self.meta_edit is not None else ""
         self.query_one("#total", Static).update(
-            Text.assemble((f"{n:,}", style("sift-count", "bold")), f" fix(es){extra} will be applied · Ctrl+A")
+            Text.assemble(
+                (f"{n:,}", style("sift-count", "bold")),
+                f" {'fix' if n == 1 else 'fixes'}{extra} will be applied · Ctrl+A",
+            )
         )
 
     def _section_node(self, section: str) -> Optional[TreeNode]:
@@ -252,7 +267,7 @@ class ReviewScreen(Screen[ReviewResult]):
         ref = event.node.data
         if ref and ref.kind == "group" and not event.node.children:
             for iss in ref.group.issues[: self.MAX_LEAVES]:
-                r = NodeRef("issue", section=ref.section, group=ref.group, issue=iss)
+                r = NodeRef("issue", section=ref.section, grp=ref.group, iss=iss)
                 event.node.add_leaf(self.label(r), data=r)
             extra = len(ref.group.issues) - self.MAX_LEAVES
             if extra > 0:
@@ -301,7 +316,7 @@ class ReviewScreen(Screen[ReviewResult]):
 
     # Actions
 
-    def action_toggle(self) -> None:
+    def action_pick(self) -> None:  # not action_toggle: Textual has one
         """x / space: select or unselect the highlighted line."""
         ref = self._cursor_ref()
         if ref:
@@ -324,7 +339,7 @@ class ReviewScreen(Screen[ReviewResult]):
         """e: type your own replacement text."""
         ref = self._cursor_ref()
         targets = [i for i in self._target_issues(ref) if i.f.op in TEXT_OPS] if ref else []
-        if not targets or (ref.group and ref.group.ignored):
+        if ref is None or not targets or (ref.grp and ref.grp.ignored):
             self.notify("Highlight a group or one place with a text fix to edit it.", severity="warning")
             return
         first = targets[0]
@@ -351,7 +366,7 @@ class ReviewScreen(Screen[ReviewResult]):
     def action_ignore(self) -> None:
         """i: ignore a spelling now and in future scans."""
         ref = self._cursor_ref()
-        if not ref or not ref.group or ref.group.checker.id != "spelling":
+        if not ref or not ref.grp or ref.grp.checker.id != "spelling":
             self.notify("Ignore works on spelling groups (e.g. character names).", severity="warning")
             return
         g = ref.group

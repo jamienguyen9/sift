@@ -24,7 +24,7 @@ SENT = re.compile(r"[^.!?…]*(?:[.!?…]+['\"”’)\]]*\s*|$)")
 
 
 def sentence_fragments(text: str) -> list[str]:
-    """Split text into sentence pieces for Kobo spans (lossless)."""
+    """Split text into sentence pieces for Kobo spans (joined back, they give the exact text)."""
     frags = [f for f in SENT.findall(text) if f]
     assert "".join(frags) == text, "sentence split lost text"
     return frags

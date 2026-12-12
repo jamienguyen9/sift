@@ -53,7 +53,7 @@ class Decisions:
     seen: set[str] = field(default_factory=set)
     declined: Optional[set[str]] = None  # findings offered and not picked (None: an older log, all of them)
     exact: set[tuple] = field(default_factory=set)  # (para hash, check, op, from, to)
-    typed: dict[tuple, str] = field(default_factory=dict)  # (para hash, check, op, from) -> what was written
+    typed: dict[tuple, Optional[str]] = field(default_factory=dict)  # (para hash, check, op, from) -> what was written
 
     def add(self, para: str, check: str, op: str, old: Optional[str], new: Optional[str]) -> None:
         self.exact.add((para, check, op, old, new))
@@ -72,9 +72,9 @@ def load_decisions(log: Path, lang: str) -> Decisions:
     if isinstance(data.get("seen"), str):
         d.seen = _split(data["seen"])
         d.declined = _split(data["declined"]) if isinstance(data.get("declined"), str) else None
-        for e in applied:
-            if e.get("para"):
-                d.add(e["para"], e.get("check"), e.get("op"), e.get("from"), e.get("to"))
+        for entry in applied:
+            if entry.get("para"):
+                d.add(entry["para"], entry.get("check"), entry.get("op"), entry.get("from"), entry.get("to"))
         return d
     original = log.with_name(log.name.removesuffix(".changes.json"))
     if not original.is_file():
@@ -83,10 +83,11 @@ def load_decisions(log: Path, lang: str) -> Decisions:
     old.load(lang)
     d.seen = {para_hash(p.text) for p in all_paragraphs(old)}
     docs = {doc.href: doc for doc in old.docs}
-    for e in applied:
-        doc, k = docs.get(e.get("doc")), e.get("paragraph")
+    for entry in applied:
+        doc, k = docs.get(entry.get("doc")), entry.get("paragraph")
         if doc is not None and isinstance(k, int) and 0 < k <= len(doc.paragraphs):
-            d.add(para_hash(doc.paragraphs[k - 1].text), e.get("check"), e.get("op"), e.get("from"), e.get("to"))
+            changed = (entry.get("check"), entry.get("op"), entry.get("from"), entry.get("to"))
+            d.add(para_hash(doc.paragraphs[k - 1].text), *changed)
     return d
 
 

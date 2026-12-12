@@ -8,7 +8,7 @@ from typing import Optional, Union
 from sift.common.config import Config
 from sift.common.filenames import shown_name
 from sift.session import Cancelled, ReviewResult, Scanned, ScanOptions, scan_book
-from sift.tui.help import SiftApp
+from sift.tui.base import SiftApp
 from sift.tui.progress import Failed, WorkScreen
 from sift.tui.review import IssueTree, ReviewScreen  # noqa: F401 (IssueTree used by tests)
 from sift.tui.theme import setup_theme
@@ -43,18 +43,21 @@ class FixerApp(SiftApp[Result]):
         if self.scanned is not None:
             self._review(self.scanned)
             return
-        self.title = f"Sift · {shown_name(self.src)}"
-        self.push_screen(WorkScreen(f"Opening {shown_name(self.src)}", self._scan, can_stop=True), self._scanned)
-
-    def _scan(self, progress) -> Scanned:
-        return scan_book(self.src, self.options, progress)
+        src = self.src
+        if src is None:
+            raise ValueError("FixerApp needs a scanned book or a book file")
+        self.title = f"Sift · {shown_name(src)}"
+        job = WorkScreen(
+            f"Opening {shown_name(src)}", lambda progress: scan_book(src, self.options, progress), can_stop=True
+        )
+        self.push_screen(job, self._scanned)
 
     def _scanned(self, result) -> None:
         if isinstance(result, Failed) and isinstance(result.error, Cancelled):
             self.exit(None)  # stopped with Esc: nothing changed
             return
         if isinstance(result, Failed):
-            self.exit(f"Could not open {self.src.name}: {result.error}")
+            self.exit(f"Could not open {self.src.name if self.src else 'the book'}: {result.error}")
             return
         self.scanned = result
         if not result.issues and not result.markup and not result.replayed:

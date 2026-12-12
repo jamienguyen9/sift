@@ -223,6 +223,7 @@ def send(
     stored = on_device(kobo, src)
     if stored and kepub == (fmt_of(src) == "kepub"):
         return src, False, None  # it is already there, in this format
+    old: Optional[Path]
     with tempfile.TemporaryDirectory() as td:
         source = src
         if as_kepub and fmt_of(src) != "kepub":  # convert first: slow, and needs no lock

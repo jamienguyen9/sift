@@ -12,7 +12,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator, Optional, Union
 from urllib.parse import unquote
 
 from lxml import etree
@@ -40,14 +40,14 @@ from sift.common.constants import (
     XML_NS,
 )
 from sift.common.errors import EpubError
-from sift.common.textutil import normalize_lang, squash, visible_text
+from sift.common.textutil import normalize_lang, plural, squash, visible_text
 from sift.epub.htmlparse import XHTML_NS, parse_html, to_html, to_xhtml
 from sift.epub.xmlutil import local, numeric_entities
 
 
 @dataclass
 class Segment:
-    """A slice of paragraph text owned by el.text / el.tail (attr None = virtual char)."""
+    """A piece of paragraph text that lives in el.text or el.tail (attr None: a virtual character)."""
 
     el: etree._Element
     attr: Optional[str]
@@ -69,7 +69,7 @@ class Paragraph:
     meta: bool = False  # page <title> / table-of-contents label, not body text
     role: str = ""  # 'lang', 'title' or 'author' for package values; '' otherwise
     _squashed: Optional[str] = field(default=None, init=False, repr=False, compare=False)
-    _visible: object = field(default=None, init=False, repr=False, compare=False)  # None = not worked out yet
+    _visible: Union[tuple[str, list[int]], bool, None] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self._starts = [s.start for s in self.segments]
@@ -85,10 +85,10 @@ class Paragraph:
     def visible(self) -> tuple[str, Optional[list[int]]]:
         """text without stray zero-width characters, and where each character came from (None if
         the same): checks match on what the reader sees (textutil.visible_text, span_back)."""
-        if self._visible is None:
+        if self._visible is None:  # not worked out yet
             view, keep = visible_text(self.text)
             self._visible = (view, keep) if keep is not None else False  # most paragraphs: no copy kept
-        return self._visible or (self.text, None)
+        return self._visible if isinstance(self._visible, tuple) else (self.text, None)
 
     def flags_at(self, i: int) -> int:
         """Style flags (ITALIC, FOREIGN) of the character at offset i."""
@@ -147,7 +147,7 @@ def el_flags(el: etree._Element, lang: str, inherited: int = 0) -> int:
 
 
 def collect(block: etree._Element, lang: str) -> tuple[str, list[Segment], frozenset[int]]:
-    """Flatten a block's inline text into one string plus an offset->node map."""
+    """Join a block's text into one string, remembering which text node each character came from."""
     parts: list[str] = []
     segs: list[Segment] = []
     virtual: set[int] = set()
@@ -283,11 +283,11 @@ class EpubBook:
         self.media_types = {href: mt for href, mt in manifest.values()}  # decides how chapters are written
         out: list[str] = []
         for ref in self.opf.iter(f"{{{OPF_NS}}}itemref"):
-            href, mt = manifest.get(ref.get("idref"), (None, None))
+            href, mt = manifest.get(ref.get("idref"), ("", ""))
             if href and mt in CONTENT_TYPES and href in self.data and href not in out:
                 out.append(href)
         # toc.ncx and the EPUB 3 nav page hold the chapter titles readers show.
-        self.toc_docs = []
+        self.toc_docs: list[str] = []
         self.nav_href: Optional[str] = None  # the EPUB 3 nav page, in the spine or not
         for it in self.opf.iter(f"{{{OPF_NS}}}item"):
             href, mt = manifest[it.get("id")]
@@ -360,7 +360,7 @@ class EpubBook:
         if as_html:
             names = ", ".join(as_html[:3]) + (f" and {len(as_html) - 3} more" if len(as_html) > 3 else "")
             self.errors.append(
-                f"{len(as_html)} chapter(s) are loose HTML, not XHTML ({names}): read as HTML; "
+                f"{plural(len(as_html), 'chapter')} written as loose HTML, not XHTML ({names}): read as HTML; "
                 "changed ones are written as XHTML (or HTML if the book declares them text/html)"
             )
         opf = self.opf_doc()
@@ -458,7 +458,7 @@ class EpubBook:
             yield from (p for p in d.paragraphs if not p.meta)
 
     def _indexed(self) -> dict[str, ContentDoc]:
-        """docs by path, rebuilt when the list was replaced or grew: a scan per lookup was quadratic."""
+        """Docs by path, rebuilt when the list is replaced or grows (searching the list each time was slow)."""
         if self._index_for is not self.docs or len(self._index) != len(self.docs):
             self._index = {}
             for d in self.docs:
@@ -513,8 +513,8 @@ class EpubBook:
         return new
 
     def entry_bytes(self, name: str, dirty: Optional[dict[str, ContentDoc]] = None) -> bytes:
-        """Bytes to write for a ZIP entry (re-serialized only if changed).
-        When writing many entries, pass dirty from dirty_docs() once."""
+        """Bytes to write for a ZIP entry (rebuilt from the tree only if it changed).
+        When writing many entries, call dirty_docs() once and pass its result as dirty."""
         d = (self.dirty_docs() if dirty is None else dirty).get(name)
         if d is None:
             return self.data[name]

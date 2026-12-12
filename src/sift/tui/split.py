@@ -13,6 +13,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Label, Static, TextArea
 
+from sift.common.textutil import plural
 from sift.epub.split import DEFAULT_PATTERN, Contents, SplitError, Volume, plan_volumes, volume_title
 from sift.tui.theme import style
 from sift.tui.widgets import Button
@@ -84,7 +85,9 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
         table = self.query_one(ChapterTable)
         table.add_columns("No.", "Title", "Files")
         if self.contents.front:
-            table.add_row("-", f"(front matter, in every volume: {len(self.contents.front)} file(s))", "", key="front")
+            table.add_row(
+                "-", f"(front matter, in every volume: {plural(len(self.contents.front), 'file')})", "", key="front"
+            )
         for c in self.contents.chapters:
             table.add_row(str(c.number), Text(c.label), str(len(c.hrefs)), key=str(c.number))
         self.query_one("#ranges", TextArea).focus()
@@ -121,7 +124,7 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
         """Enter on a chapter: start a range with it, or finish the open range."""
         event.stop()
         number = event.row_key.value
-        if number == "front":
+        if number is None or number == "front":
             return
         box = self.query_one("#ranges", TextArea)
         lines = box.text.split("\n")

@@ -165,3 +165,14 @@ async def test_library_update_from_a_newer_download(tmp_path):
         "Book.epub.changes.json",
     ]
     assert new.exists() and any(n.startswith("Repeated ") for n in notes)  # the download stays
+
+
+def test_batch_can_skip_fixes(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    story = make_epub(lib / "Story.epub", ch1=CH1)
+    req = BatchRequest([story], "epub", False, False, False, skip=["repeat:the the", "nosuch"])
+    _, lines = session.run_batch(req, session.ScanOptions(no_spelling=True))
+    assert any("--skip nosuch matched nothing" in line for line in lines), lines
+    log = json.loads((lib / "old" / "Story.epub.changes.json").read_text("utf-8"))["applied"]
+    assert log and not [c for c in log if c["group"] == '"the the"']

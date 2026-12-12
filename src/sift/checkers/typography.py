@@ -380,8 +380,8 @@ class StraightQuotes(Checker):
     SPACED_S = re.compile(r" '[sS](?![\w'’])")
 
     def _findings(self, para: Paragraph, bulk: bool) -> Iterator[Finding]:
-        """bulk: the plain conversions and the space fixes, curly. Otherwise what this book lists one by one.
-        Quotes are judged on the visible text: a zero-width character before one is no space."""
+        """With bulk, the plain straight-to-curly edits and space fixes; without, the ones listed one by one.
+        Quotes are judged on the visible text: a zero-width character before one is not a space."""
         t, keep = para.visible
         for f in self._quotes(t, bulk):
             if keep is not None:

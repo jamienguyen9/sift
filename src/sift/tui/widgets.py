@@ -62,5 +62,5 @@ class Checkbox(TextualCheckbox):
     its colour, so screen readers and monochrome screens read every box as ticked."""
 
     @property
-    def BUTTON_INNER(self) -> str:  # read by ToggleButton._button on every render
+    def BUTTON_INNER(self) -> str:  # type: ignore[override]  # Textual reads it on every render
         return "X" if self.value else " "
