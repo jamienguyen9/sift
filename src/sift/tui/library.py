@@ -16,7 +16,7 @@ from textual.widgets import DataTable, Footer, Input, Static
 from sift.common.errors import EpubError
 from sift.common.filenames import fmt_of, shown_name, with_format
 from sift.common.textutil import plural
-from sift.device.kobo import Kobo, find_kobo
+from sift.device.reader import Reader
 from sift.epub.book import EpubBook
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.epub.split import Contents, read_contents
@@ -31,6 +31,7 @@ from sift.session import (
     ReviewResult,
     Scanned,
     ScanOptions,
+    find_send_target,
     run_batch,
     save_metadata_in_library,
     save_review,
@@ -43,13 +44,13 @@ from sift.tui.base import SiftApp
 from sift.tui.batch import BatchScreen, ReportScreen
 from sift.tui.fonts import FontsScreen
 from sift.tui.help import show_help
-from sift.tui.kobo import KoboScreen, SendChoice
 from sift.tui.metadata import MetadataScreen
 from sift.tui.paths import PathScreen, PathSuggester, home_short  # noqa: F401 (PathScreen used by tests too)
 from sift.tui.progress import Failed, WorkScreen
 from sift.tui.rename import RenameScreen
 from sift.tui.review import ReviewScreen
 from sift.tui.rules import RulesScreen
+from sift.tui.send import SendChoice, SendScreen
 from sift.tui.settings import SettingsScreen
 from sift.tui.split import SplitPlan, SplitScreen
 from sift.tui.theme import setup_theme
@@ -97,7 +98,7 @@ GUIDE = (
 
 # Library keys only work while the library itself is showing (not under the review screen)
 LIBRARY_ACTIONS = {
-    "mark", "mark_all", "batch", "edit_metadata", "split", "update", "send_kobo", "rename", "search", "fonts",
+    "mark", "mark_all", "batch", "edit_metadata", "split", "update", "send", "rename", "search", "fonts",
     "rules", "sort", "settings", "change_folder", "refresh", "quit_app", "help",
 }  # fmt: skip
 
@@ -120,7 +121,7 @@ class LibraryApp(SiftApp[None]):
         Binding(
             "d", "update", "Update", show=False, tooltip="clean a newer download like this book; review only new text"
         ),
-        Binding("k", "send_kobo", "Kobo", tooltip="copy the marked (or highlighted) books to your Kobo"),
+        Binding("k", "send", "Send", tooltip="copy the marked (or highlighted) books to your e-reader"),
         Binding("n", "rename", "Rename", show=False, tooltip="rename files from their metadata"),
         Binding("f", "fonts", "Fonts", show=False, tooltip="install fonts on your Kobo"),
         Binding("u", "rules", "Rules", show=False, tooltip="your own find-and-replace fixes"),
@@ -146,7 +147,7 @@ class LibraryApp(SiftApp[None]):
         self.sort = get_setting("library_sort", "title")
         if self.sort not in SORTS:
             self.sort = "title"
-        self.busy = False  # a split or Kobo copy is running
+        self.busy = False  # a split or a copy to your reader is running
         self._presence: Optional[Path] = None  # this window's note for other Sift windows
         self._columns: list[tuple[str, int]] = []
         self._redraw: Optional[Timer] = None  # a pending show_books() while typing or resizing
@@ -344,8 +345,7 @@ class LibraryApp(SiftApp[None]):
         paths = self._targets()
         if not paths:
             return
-        kobo = find_kobo()
-        screen = BatchScreen(paths, self.defaults, kobo.name if kobo else "")
+        screen = BatchScreen(paths, self.defaults, find_send_target(self.defaults))
         self.push_screen(screen, self._start_batch)
 
     def _start_batch(self, req: Optional[BatchRequest]) -> None:
@@ -591,31 +591,32 @@ class LibraryApp(SiftApp[None]):
             report = Report(f"Split failed, nothing was changed: {e!r}", "error")
         self.call_from_thread(self._job_done, report)
 
-    # Send to Kobo
+    # Send to your reader
 
-    def action_send_kobo(self) -> None:
-        """k: copy the marked books (or the highlighted one) to a connected Kobo, then eject it."""
+    def action_send(self) -> None:
+        """k: copy the marked books (or the highlighted one) to a connected e-reader (or the send folder)."""
         paths = self._targets()
         if not paths:
             return
-        kobo = find_kobo()
-        if kobo is None:
+        target = find_send_target(self.defaults)
+        if target is None:
             self.notify(
-                "No Kobo found. Plug it in, tap Connect on the Kobo, then press k again.",
+                "No e-reader found. Plug it in and tap Connect on it, then press k again "
+                "(or set a send folder in Settings, s).",
                 severity="warning",
                 timeout=8,
             )
             return
-        self.push_screen(KoboScreen(paths, kobo, self.defaults), lambda choice: self._start_send(paths, kobo, choice))
+        self.push_screen(SendScreen(paths, target, self.defaults), lambda c: self._start_send(paths, target, c))
 
-    def _start_send(self, paths: list[Path], kobo: Kobo, choice: Optional[SendChoice]) -> None:
+    def _start_send(self, paths: list[Path], kobo: Reader, choice: Optional[SendChoice]) -> None:
         if choice is None:
             return
         self.busy = True
         self.notify(f"Copying {plural(len(paths), 'book')} to {kobo.name}...")
         self.run_worker(lambda: self._send_job(paths, kobo, choice), thread=True, group="jobs")
 
-    def _send_job(self, paths: list[Path], kobo: Kobo, choice: SendChoice) -> None:
+    def _send_job(self, paths: list[Path], kobo: Reader, choice: SendChoice) -> None:
         """Runs in a background thread (converting a big book to KEPUB takes a while)."""
         try:
             report = send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults)

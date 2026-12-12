@@ -39,7 +39,7 @@ pytest --collect-only -q                # list every test without running it
 | Library folder, renaming | `component/library/test_library_files.py`, `test_renaming.py` | `system/ui/test_library_browser.py`, `test_library_cleaning.py` | `robustness/test_two_windows.py` |
 | Settings | `component/library/test_settings.py` | `system/ui/test_feature_screens.py` | |
 | Unattended cleaning (`--auto`, `b`) | | `system/cli/test_unattended_cleaning.py`, `system/ui/test_library_cleaning.py` | `robustness/test_edge_cases.py` |
-| Sending to a Kobo | `component/kobo/test_send_to_kobo.py` | `system/cli/test_unattended_cleaning.py`, `system/ui/test_library_browser.py` | |
+| Sending to a reader | `component/kobo/test_send_to_kobo.py`, `component/kobo/test_other_readers.py` | `system/cli/test_unattended_cleaning.py`, `system/ui/test_library_browser.py` | |
 | Kobo fonts | `component/kobo/test_kobo_fonts.py` | `system/cli/test_feature_commands.py`, `system/ui/test_feature_screens.py` | |
 | Themes, help, layout | | `system/ui/test_themes.py`, `test_usability.py` | |
 

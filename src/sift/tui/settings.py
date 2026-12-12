@@ -1,8 +1,9 @@
-"""The settings screen: your defaults for formats, Kobo, renaming and scanning."""
+"""The settings screen: your defaults for formats, e-readers, renaming and scanning."""
 
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from typing import Optional
 
 from rich.text import Text
@@ -14,9 +15,9 @@ from textual.widgets import Input, Label, Select
 
 from sift.clean.cache import cache_dir, clear_cache
 from sift.common.textutil import normalize_lang, plural
-from sift.device.kobo import clean_folder
+from sift.device.reader import clean_folder, overlaps
 from sift.files.rename import RenameError, check_pattern
-from sift.files.settings import Defaults, settings_file
+from sift.files.settings import Defaults, get_library, settings_file
 from sift.tui.paths import home_short
 from sift.tui.theme import (
     DEFAULT_THEME,
@@ -31,9 +32,9 @@ from sift.tui.widgets import Button, Checkbox
 # (field, checkbox label) in display order
 CHECKBOXES = [
     ("repair_markup", "Repair page structure (when offered)"),
-    ("send_to_kobo", "Copy to the Kobo after cleaning (when one is plugged in)"),
-    ("kobo_as_kepub", "Send EPUBs to the Kobo as KEPUB"),
-    ("eject", "Eject the Kobo after sending"),
+    ("send_to_kobo", "Copy to your e-reader after cleaning (or to the send folder)"),
+    ("kobo_as_kepub", "Send EPUBs to a Kobo as KEPUB"),
+    ("eject", "Eject the e-reader after sending"),
     ("rename_after_clean", "Rename books with the pattern below after cleaning"),
     ("spelling", "Check spelling"),
     ("cache", "Remember scans (reopening a book is instant)"),
@@ -48,6 +49,20 @@ def _cache_size() -> str:
     except OSError:  # a scan deleted meanwhile, or an unreadable folder
         return "unknown"
     return f"{plural(len(files), 'saved scan')}, {size / 1_000_000:.1f} MB"
+
+
+def check_send_folder(text: str) -> str:
+    """The send folder as typed, or ValueError: it must exist and stay out of the library."""
+    text = text.strip()
+    if not text:
+        return ""
+    folder = Path(text).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise ValueError(f"Send folder {text} is not a folder (give the full path, e.g. ~/Sync/Books).")
+    library = get_library()
+    if library is not None and overlaps(folder, library):
+        raise ValueError("The send folder can't be the library folder, or inside it or around it.")
+    return text
 
 
 class SettingsScreen(ModalScreen[Optional[Defaults]]):
@@ -101,10 +116,19 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
                 for name, label in CHECKBOXES:
                     yield Checkbox(label, value=getattr(d, name), id=name)
                 with Horizontal(classes="row"):
-                    yield Label("Folder on the Kobo")
+                    yield Label("Folder on the reader")
                     yield Input(
                         value=d.kobo_folder, placeholder="empty = top of the drive (e.g. books)", id="kobo-folder"
                     )
+                with Horizontal(classes="row"):
+                    yield Label("Send folder")
+                    yield Input(
+                        value=d.send_folder, placeholder="used when no e-reader is plugged in", id="send-folder"
+                    )
+                yield Label(
+                    "A synced folder (Syncthing, Dropbox, Calibre-Web), outside the library.",
+                    classes="note",
+                )
                 with Horizontal(classes="row"):
                     yield Label("Rename pattern")
                     yield Input(
@@ -160,7 +184,8 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         folder = self.query_one("#kobo-folder", Input).value.replace("\\", "/")
         d.kobo_folder = clean_folder(folder)
         if d.kobo_folder != "/".join(p.strip() for p in folder.split("/") if p.strip()):
-            raise ValueError("Folder on the Kobo can't use '..', hidden folders or characters the Kobo can't store.")
+            raise ValueError("Folder on the reader can't use '..', hidden folders or characters a reader can't store.")
+        d.send_folder = check_send_folder(self.query_one("#send-folder", Input).value)
         d.rename_pattern = self.query_one("#rename", Input).value.strip()
         if d.rename_pattern:
             check_pattern(d.rename_pattern)

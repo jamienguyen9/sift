@@ -20,7 +20,7 @@ from sift.device.fonts import (
     read_fonts,
     remove,
 )
-from sift.device.kobo import KOBO_ENV, Kobo
+from sift.device.reader import KOBO_ENV, Reader
 
 
 def open_font(data: bytes) -> TTFont:
@@ -36,7 +36,7 @@ def kobo(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    return Kobo(root, root.name)
+    return Reader(root, root.name)
 
 
 def test_read_family_from_files_zip_and_woff(tmp_path):

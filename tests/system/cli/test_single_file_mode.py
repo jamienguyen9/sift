@@ -9,7 +9,7 @@ from pathlib import Path
 import sift
 from samples import CH1, make_chapters_epub, make_epub, make_meta_epub
 from sift import cli, session
-from sift.device.kobo import KOBO_ENV
+from sift.device.reader import KOBO_ENV
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata, with_changes
 from sift.session import ReviewResult
@@ -30,7 +30,7 @@ def fake_review(monkeypatch, fmt, **extra):
         if fmt is None:
             return (s, ReviewResult(None, set()))
         ids = {i.id for i in s.issues if i.default and i.fixable}
-        return (s, ReviewResult((ids, fmt, True), ids, meta_edit=s.meta_edit, send_kobo=s.send_kobo))
+        return (s, ReviewResult((ids, fmt, True), ids, meta_edit=s.meta_edit, send_copy=s.send_copy))
 
     monkeypatch.setattr(FixerApp, "run", run)
 
@@ -154,7 +154,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
 
     def review(self):
         s = session.scan_book(self.src, self.options)
-        return (s, ReviewResult((set(), "epub", False), set(), send_kobo=True))
+        return (s, ReviewResult((set(), "epub", False), set(), send_copy=True))
 
     monkeypatch.setattr(FixerApp, "run", review)
     from sift.files.settings import Defaults, save_defaults
@@ -165,7 +165,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
     assert "to KOBOeReader" in capsys.readouterr().out
     (root / ".kobo").rmdir()  # unplugged: the book is still written, with a note
     assert cli.main([str(src), "--no-spelling"]) == 0
-    assert "No Kobo found" in capsys.readouterr().err  # nothing was copied: an error
+    assert "No e-reader found" in capsys.readouterr().err  # nothing was copied: an error
 
 
 # Unattended cleaning, batches and renaming

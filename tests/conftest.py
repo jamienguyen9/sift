@@ -11,7 +11,7 @@ from samples import MARKUP_CH, RI, make_epub, make_web_epub
 from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
-from sift.device.kobo import KOBO_ENV
+from sift.device.reader import KOBO_ENV
 from sift.epub.book import EpubBook
 
 LEVELS = {"component", "system", "robustness", "security", "regression"}

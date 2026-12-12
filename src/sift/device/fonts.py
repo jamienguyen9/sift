@@ -19,7 +19,7 @@ from fontTools.ttLib.tables._k_e_r_n import KernTable_format_0
 from fontTools.varLib import instancer
 
 from sift.common.filenames import scratch
-from sift.device.kobo import Kobo
+from sift.device.reader import Reader
 from sift.epub.book import ZIP_ERRORS
 
 logging.getLogger("fontTools").setLevel(logging.CRITICAL)  # its warnings would draw over the UI
@@ -403,7 +403,7 @@ class DeviceFamily:
         return sum(f.stat().st_size for f in self.files if f.exists())
 
 
-def device_fonts(kobo: Kobo) -> list[DeviceFamily]:
+def device_fonts(kobo: Reader) -> list[DeviceFamily]:
     """Font families in the Kobo's fonts folder."""
     folder = kobo.root / KOBO_FONTS_DIR
     groups: dict[str, list[Path]] = defaultdict(list)
@@ -421,7 +421,7 @@ def device_fonts(kobo: Kobo) -> list[DeviceFamily]:
     return [DeviceFamily(name, files) for name, files in sorted(groups.items(), key=lambda kv: kv[0].casefold())]
 
 
-def install(kobo: Kobo, prepared: PreparedFamily) -> tuple[list[Path], bool]:
+def install(kobo: Reader, prepared: PreparedFamily) -> tuple[list[Path], bool]:
     """Copy a prepared family to the Kobo. Returns (files written, older version replaced).
     Old files of the family go first; each file is written to a temp name, then renamed."""
     folder = kobo.root / KOBO_FONTS_DIR

@@ -21,7 +21,7 @@ from sift.common.config import default_ignore_file
 from sift.common.errors import EpubError
 from sift.common.filenames import fmt_of, unique_path
 from sift.common.textutil import normalize_lang, plural
-from sift.device.kobo import eject, find_kobo
+from sift.device.reader import eject, find_kobo
 from sift.epub.book import EpubBook
 from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
 from sift.epub.split import DEFAULT_PATTERN, SplitError, plan_volumes, read_contents, volume_names, write_volumes
@@ -35,7 +35,7 @@ from sift.session import (
     apply_and_write,
     backup,
     log_path,
-    send_to_kobo,
+    send_to_reader,
     summary,
     write_change_log,
     write_log,
@@ -95,9 +95,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --auto: leave out these fixes, e.g. --skip 'repeat:was was' (--context shows the names)",
     )
     ap.add_argument(
+        "--to-reader",
         "--to-kobo",
+        dest="to_reader",
         action="store_true",
-        help="with --auto: copy the cleaned books to the connected Kobo; with --fonts: install them on it",
+        help="with --auto: copy the cleaned books to the connected e-reader (or your send folder); "
+        "with --fonts: install them on the Kobo",
     )
     ap.add_argument("--dir", help="set the library folder and open the browser")
     ap.add_argument("--forget-dir", action="store_true", help="forget the saved library folder")
@@ -266,8 +269,8 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
     if warning:
         print(warning, file=sys.stderr)
     print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
-    if s.send_kobo:
-        say(send_to_kobo(out))
+    if s.send_copy:
+        say(send_to_reader(out))
     return 0
 
 
@@ -305,7 +308,7 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
 
 def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     """--auto: clean one file with the default fixes, no review. Writes <name>.fixed.epub.
-    Adds the book to finals (what --to-kobo copies)."""
+    Adds the book to finals (what --to-reader copies)."""
     d = load_defaults()
     fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
     try:
@@ -333,9 +336,9 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
 
 
 def auto_many(a: argparse.Namespace) -> int:
-    """--auto on every file, then --to-kobo copies what came out and ejects the Kobo once."""
-    if a.to_kobo and find_kobo() is None:
-        print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
+    """--auto on every file, then --to-reader copies what came out and ejects the reader once."""
+    if a.to_reader and session.find_send_target(load_defaults()) is None:
+        print("No e-reader found and no send folder set. Plug it in and tap Connect on it.", file=sys.stderr)
         return 2
     finals: list[Path] = []
     code = 0
@@ -346,7 +349,7 @@ def auto_many(a: argparse.Namespace) -> int:
             print(f"Error with {Path(f).name}: unexpected error {e!r}. The original was not changed.", file=sys.stderr)
             result = 1
         code = max(code, result)
-    if a.to_kobo:
+    if a.to_reader:
         for note in session.copy_then_eject(finals, session.kobo_wants_kepub(a.format), load_defaults()):
             say(note)
             code = max(code, 1) if note.failed else code
@@ -369,8 +372,8 @@ def fonts_command(a: argparse.Namespace) -> int:
         print("No fonts found.", file=sys.stderr)
         return 1
     fix = not a.no_kobo_fix and load_defaults().kobo_font_fix
-    kobo = find_kobo() if a.to_kobo else None
-    if a.to_kobo and kobo is None:
+    kobo = find_kobo() if a.to_reader else None
+    if a.to_reader and kobo is None:
         print("No Kobo found. Plug it in and tap Connect on the Kobo.", file=sys.stderr)
         return 2
     out = Path(a.out).expanduser() if a.out else None
@@ -558,8 +561,8 @@ def usage_problem(a: argparse.Namespace) -> str:
         return "--update takes one newer download to clean, like: sift new.epub --update old.fixed.epub"
     if a.update and not Path(a.update).expanduser().exists():
         return f"File not found: {a.update}"
-    if (a.skip or a.to_kobo) and not a.auto:
-        return "--skip and --to-kobo need --auto (or --to-kobo with --fonts)."
+    if (a.skip or a.to_reader) and not a.auto:
+        return "--skip and --to-reader need --auto (or --to-kobo with --fonts)."
     if (a.context or a.examples is not None) and not a.report_only:
         return "--context and --examples need --report-only."
     if a.examples is not None and not a.context:

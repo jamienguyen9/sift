@@ -14,9 +14,10 @@ from textual.widgets import Label, Static
 
 from sift.common.filenames import with_format
 from sift.common.textutil import plural
+from sift.device.reader import Reader
 from sift.files.settings import Defaults
 from sift.session import BatchRequest
-from sift.tui.screens import DIALOG_CSS, format_buttons, kobo_label
+from sift.tui.screens import DIALOG_CSS, format_buttons, send_label
 from sift.tui.widgets import Button, Checkbox
 
 
@@ -27,9 +28,9 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     SHOW = 8  # book names listed before "and N more"
 
-    def __init__(self, paths: list[Path], defaults: Defaults, kobo_name: str = "") -> None:
+    def __init__(self, paths: list[Path], defaults: Defaults, target: Optional[Reader] = None) -> None:
         super().__init__()
-        self.paths, self.defaults, self.kobo_name = paths, defaults, kobo_name
+        self.paths, self.defaults, self.target = paths, defaults, target
 
     def compose(self) -> ComposeResult:
         d = self.defaults
@@ -49,8 +50,8 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             yield Checkbox("Also repair page structure", value=d.repair_markup, id="repair")
             if d.rename_pattern:
                 yield Checkbox(Text(f"Rename: {d.rename_pattern}"), value=d.rename_after_clean, id="rename")
-            if self.kobo_name:
-                yield Checkbox(kobo_label(self.kobo_name, d), value=d.send_to_kobo, id="send-kobo")
+            if self.target is not None:
+                yield Checkbox(send_label(self.target, d), value=d.send_to_kobo, id="send-copy")
             with Horizontal():
                 yield from format_buttons(d, "Clean as EPUB", "Clean as KEPUB")
                 yield Button("Cancel", id="cancel")
@@ -69,7 +70,7 @@ class BatchScreen(ModalScreen[Optional[BatchRequest]]):
             self.dismiss(None)
             return
         self.dismiss(
-            BatchRequest(self.paths, fmt, self._ticked("repair"), self._ticked("send-kobo"), self._ticked("rename"))
+            BatchRequest(self.paths, fmt, self._ticked("repair"), self._ticked("send-copy"), self._ticked("rename"))
         )
 
     def action_cancel(self) -> None:
