@@ -1,4 +1,4 @@
-"""The steps every front end shares: scan, review picks, apply and write, metadata, split, Kobo, batch.
+"""The steps every front end shares: scan, review picks, apply and write, metadata, split, sending, batch.
 Nothing here prints or draws: progress goes to a callback and results come back as Reports."""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from sift.common.config import Config, default_ignore_file, legacy_ignore_file, 
 from sift.common.errors import EpubError
 from sift.common.filenames import book_stem, fmt_of, shown_name, side_file, with_format
 from sift.common.textutil import normalize_lang, plural
-from sift.device.kobo import Kobo, eject, find_kobo, send
+from sift.device.reader import KOBO, Reader, eject, find_reader, find_target, kept_reason, send
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
@@ -31,7 +31,7 @@ from sift.epub.split import Contents, SplitError, Volume, volume_names, write_vo
 from sift.epub.writer import write_epub
 from sift.files.library import OLD_DIR, file_stamp, replace_with_many, write_in_place
 from sift.files.rename import RenameError, rename_book
-from sift.files.settings import Defaults, load_defaults
+from sift.files.settings import Defaults, get_library, load_defaults
 
 if TYPE_CHECKING:
     import argparse
@@ -103,7 +103,7 @@ class Scanned:
     cache_key: Optional[str] = None  # where this scan is saved (None = not saved)
     notes: list[Report] = field(default_factory=list)  # warnings and "used the saved scan"
     meta_edit: Optional[BookMeta] = None  # metadata changes made in the review screen
-    send_kobo: bool = False  # copy the result to a connected Kobo and eject it
+    send_copy: bool = False  # copy the result to a connected reader (or your send folder) and eject it
     stamp: tuple[int, int] = (0, 0)  # the file's size and change time when it was read
     markup_fixes: list[MarkupFix] = field(default_factory=list)  # what markup sums up
     replayed: set[int] = field(default_factory=set)  # picks repeated from the last clean (update_from)
@@ -129,7 +129,7 @@ class ReviewResult:
     selected: set[int]
     new_ignores: set[str] = field(default_factory=set)
     meta_edit: Optional[BookMeta] = None
-    send_kobo: bool = False
+    send_copy: bool = False
 
 
 @dataclass
@@ -153,7 +153,7 @@ class BatchRequest:
     paths: list[Path]
     fmt: str  # "epub" or "kepub"
     repair: bool  # also repair page structure
-    send_kobo: bool  # copy the results to the Kobo, then eject it
+    send_copy: bool  # copy the results to the reader (or your send folder), then eject it
     rename: bool  # rename the results with the saved pattern
     skip: list[str] = field(default_factory=list)  # leave these fixes out, like --skip
 
@@ -327,7 +327,7 @@ def save_review(s: Scanned, r: ReviewResult, opts: ScanOptions) -> list[Report]:
     """Remember the picks, save newly ignored words, keep metadata edits."""
     if s.cache_key:
         save_choices(s.cache_key, s.issues, r.selected)  # reopening the book restores these picks
-    s.meta_edit, s.send_kobo = r.meta_edit, r.send_kobo
+    s.meta_edit, s.send_copy = r.meta_edit, r.send_copy
     if not r.new_ignores:
         return []
     path = opts.ignore_file
@@ -452,9 +452,9 @@ def write_in_library(src: Path, s: Scanned, choice: Choice, defaults: Optional[D
         notes: list[str] = []
         final = rename_final(final, d.rename_pattern, notes)
         message += "".join(f" {n.strip()[:1].upper()}{n.strip()[1:]}." for n in notes)  # keep the name's case
-    if not s.send_kobo:
+    if not s.send_copy:
         return Report(message, level)
-    sent = send_to_kobo(final, d)
+    sent = send_to_reader(final, d)
     return Report(f"{message} {sent.text}", "warning" if sent.level != "information" else level)
 
 
@@ -491,107 +491,121 @@ def split_in_library(
     return Report(f"Made {len(finals)} volumes from {shown_name(path)}. Original moved to {OLD_DIR}/.")
 
 
-# Kobo
+# Sending to a reader
+
+
+def find_send_target(d: Defaults) -> Optional[Reader]:
+    """Where cleaned books go: a connected e-reader, else your send folder (never one overlapping the library)."""
+    return find_target(d.send_folder, get_library())
 
 
 def kobo_wants_kepub(fmt: Optional[str] = None, defaults: Optional[Defaults] = None) -> bool:
-    """Send EPUBs to the Kobo as KEPUB? A format given for the run (--format) wins, else your setting.
+    """Send EPUBs to a Kobo as KEPUB? A format given for the run (--format) wins, else your setting.
     The format picked for the saved file doesn't decide it: local files keep their format."""
     return fmt == "kepub" if fmt else (defaults or load_defaults()).kobo_as_kepub
 
 
 @dataclass(frozen=True)
 class Copied:
-    """One book copied to the Kobo."""
+    """One book copied to a reader."""
 
-    dest: Path  # where it is on the Kobo
+    dest: Path  # where it is on the reader
     replaced: bool  # an older copy of it was replaced
-    kept: Optional[Path] = None  # another copy that stays because you started reading it
+    kept: Optional[Path] = None  # another copy that stays because you started it (or Sift can't tell)
 
 
-def _send_one(path: Path, kobo: Kobo, as_kepub: bool, d: Defaults) -> tuple[Optional[Copied], Report]:
-    """Copy one book to kobo. Returns (what was copied, or None if it failed; what happened)."""
+def _send_one(path: Path, target: Reader, as_kepub: bool, d: Defaults) -> tuple[Optional[Copied], Report]:
+    """Copy one book to target (KEPUB only for a Kobo). Returns (what was copied, or None if it failed; what happened)."""
+    as_kepub = as_kepub and target.kind == KOBO
     try:
-        copied = Copied(*send(path, kobo, as_kepub=as_kepub, folder=d.kobo_folder, pattern=d.rename_pattern))
+        copied = Copied(*send(path, target, as_kepub=as_kepub, folder=d.kobo_folder, pattern=d.rename_pattern))
     except (EpubError, OSError) as e:
-        return None, Report(f"Could not copy {shown_name(path)} to {kobo.name}: {e}.", "error")
+        return None, Report(f"Could not copy {shown_name(path)} to {target.name}: {e}.", "error")
     except Exception as e:  # e.g. converting an odd book; the other books still go
-        return None, Report(f"Could not copy {shown_name(path)} to {kobo.name}: unexpected error {e!r}.", "error")
-    text = f"Copied {shown_name(copied.dest)} to {kobo.name} as {fmt_of(copied.dest).upper()}"
+        return None, Report(f"Could not copy {shown_name(path)} to {target.name}: unexpected error {e!r}.", "error")
+    text = f"Copied {shown_name(copied.dest)} to {target.name} as {fmt_of(copied.dest).upper()}"
     text += " (replaced the older copy)." if copied.replaced else "."
     if copied.kept:
-        text += " " + _kept_note(copied.kept)
+        text += " " + _kept_note(target, copied.kept)
     return copied, Report(text)
 
 
-def _kept_note(kept: Path) -> str:
-    return f"{with_format(kept)} stays on it too: you have started reading that copy."
+def _kept_note(target: Reader, kept: Path) -> str:
+    return f"{with_format(kept)} stays there too: {kept_reason(target, kept)}."
 
 
-def copy_to_kobo(path: Path, as_kepub: bool = False, defaults: Optional[Defaults] = None) -> Report:
-    """Copy a finished book to the connected Kobo.
-    The format was usually chosen already; as_kepub converts a book that wasn't cleaned."""
-    kobo = find_kobo()
-    if kobo is None:
-        return Report("No Kobo found, so nothing was copied to it.", "error")
-    return _send_one(path, kobo, as_kepub, defaults or load_defaults())[1]
+NO_TARGET = "No e-reader found and no send folder set, so nothing was copied."
 
 
-def eject_kobo(defaults: Optional[Defaults] = None) -> Optional[Report]:
-    """Eject the connected Kobo if your settings say to. Returns what happened (None: nothing to do)."""
-    kobo = find_kobo()
-    if kobo is None or not (defaults or load_defaults()).eject:
+def copy_to_reader(path: Path, as_kepub: bool = False, defaults: Optional[Defaults] = None) -> Report:
+    """Copy a finished book to the connected reader or your send folder.
+    The format was usually chosen already; as_kepub converts a book that wasn't cleaned (Kobo only)."""
+    d = defaults or load_defaults()
+    target = find_send_target(d)
+    if target is None:
+        return Report(NO_TARGET, "error")
+    return _send_one(path, target, as_kepub, d)[1]
+
+
+def eject_reader(defaults: Optional[Defaults] = None) -> Optional[Report]:
+    """Eject the connected reader if your settings say to. Returns what happened (None: nothing to do)."""
+    reader = find_reader()
+    if reader is None or not (defaults or load_defaults()).eject:
         return None
-    ok, note = eject(kobo)
+    ok, note = eject(reader)
     return Report(note, "information" if ok else "warning")
 
 
-def send_to_kobo(path: Path, defaults: Optional[Defaults] = None) -> Report:
-    """Copy one finished book to the connected Kobo (as KEPUB if your settings say) and eject it."""
+def send_to_reader(path: Path, defaults: Optional[Defaults] = None) -> Report:
+    """Copy one finished book to the reader (as KEPUB for a Kobo if your settings say) and eject it."""
     d = defaults or load_defaults()
-    sent = copy_to_kobo(path, kobo_wants_kepub(defaults=d), d)
-    note = eject_kobo(d) if not sent.failed else None
+    sent = copy_to_reader(path, kobo_wants_kepub(defaults=d), d)
+    note = eject_reader(d) if not sent.failed else None
     if note is None:
         return sent
     return Report(f"{sent.text} {note.text}", note.level if note.level != "information" else sent.level)
 
 
 def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Progress = no_progress) -> list[Report]:
-    """Copy each book to the connected Kobo (one failing doesn't stop the rest), then eject it once
-    if your settings say so. A stop between copies leaves the Kobo connected."""
+    """Copy each book to the reader or send folder (one failing doesn't stop the rest), then eject the
+    reader once if your settings say so. A stop between copies leaves it connected."""
+    target = find_send_target(d)
+    if target is None:
+        return [Report(NO_TARGET, "error")]
     reports, copied = [], False
     for path in paths:
         try:
-            progress(f"Copying {shown_name(path)} to the Kobo", 0, 0)
+            progress(f"Copying {shown_name(path)} to {target.name}", 0, 0)
         except Cancelled:
-            reports.append(Report("Stopped before copying the rest to the Kobo; it was not ejected.", "warning"))
+            what = "; it was not ejected" if target.removable else ""
+            reports.append(Report(f"Stopped before copying the rest to {target.name}{what}.", "warning"))
             return reports
-        report = copy_to_kobo(path, as_kepub, d)
+        report = _send_one(path, target, as_kepub, d)[1]
         reports.append(report)
         copied = copied or not report.failed
-    note = eject_kobo(d) if copied else None  # once, even if the last copy failed
+    note = eject_reader(d) if copied and target.removable else None  # once, even if the last copy failed
     return reports + ([note] if note is not None else [])
 
 
-def send_books(paths: list[Path], kobo: Kobo, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
-    """Copy several books to kobo (one failing doesn't stop the rest), then eject it if asked."""
+def send_books(paths: list[Path], target: Reader, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
+    """Copy several books to target (one failing doesn't stop the rest), then eject it if asked."""
     sent, notes, problems = [], [], []
     for path in paths:
-        copied, report = _send_one(path, kobo, as_kepub, defaults)
+        copied, report = _send_one(path, target, as_kepub, defaults)
         if copied is None:
             problems.append(report.text)
             continue
         sent.append(with_format(copied.dest) + (" (replaced)" if copied.replaced else ""))
         if copied.kept:
-            notes.append(_kept_note(copied.kept))
-    text = f"Copied to {kobo.name}: {', '.join(sent)}." if sent else f"Nothing copied to {kobo.name}."
+            notes.append(_kept_note(target, copied.kept))
+    text = f"Copied to {target.name}: {', '.join(sent)}." if sent else f"Nothing copied to {target.name}."
     text += "".join(f" {n}" for n in notes)
     level: Level = "information"
     if problems:
         text += " Failed: " + " ".join(problems)
         level = "warning"
-    if eject_after:
-        ok, note = eject(kobo)
+    if eject_after and target.removable:
+        ok, note = eject(target)
         text += " " + note
         level = level if ok else "warning"
     return Report(text, level)
@@ -639,7 +653,7 @@ def run_batch(
             continue
         if final is not None:
             finals.append(final)
-    if req.send_kobo and finals:
+    if req.send_copy and finals:
         lines.append("")
         lines.extend(r.text for r in copy_then_eject(finals, kobo_wants_kepub(defaults=d), d, progress))
     total = ", ".join(f"{n} {what}" for what, n in counts.items() if n)

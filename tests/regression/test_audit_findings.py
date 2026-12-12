@@ -19,7 +19,7 @@ from sift.common.config import Config, read_words
 from sift.common.constants import MAX_PACKAGE
 from sift.common.errors import EpubError
 from sift.device.fonts import read_fonts
-from sift.device.kobo import KOBO_ENV, Kobo, send
+from sift.device.reader import KOBO_ENV, Reader, send
 from sift.epub.book import EpubBook
 from sift.epub.metadata import apply_metadata, peek_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
@@ -267,7 +267,7 @@ def kobo_device(tmp_path, monkeypatch):
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
     monkeypatch.setattr(session, "eject", lambda k: (True, "ejected"))
-    return Kobo(root, root.name)
+    return Reader(root, root.name)
 
 
 def test_kobo_keeps_a_different_book_with_the_same_file_name(tmp_path, kobo_device):  # BUG-001
@@ -435,6 +435,6 @@ def test_every_kobo_copy_follows_the_kepub_setting(tmp_path, kobo_device):  # BU
     assert (kobo_device.root / "Story.kepub.epub").exists()  # default: send EPUBs as KEPUB
     assert (tmp_path / "Story.epub").exists()  # the saved file keeps the format you picked
     save_defaults(Defaults(kobo_as_kepub=False))
-    session.send_to_kobo(make_epub(tmp_path / "Other.epub"))
+    session.send_to_reader(make_epub(tmp_path / "Other.epub"))
     assert (kobo_device.root / "Other.epub").exists()
     assert session.kobo_wants_kepub("epub") is False and session.kobo_wants_kepub("kepub") is True  # --format wins

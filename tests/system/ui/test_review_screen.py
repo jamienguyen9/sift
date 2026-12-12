@@ -8,7 +8,7 @@ from textual.widgets import Checkbox, Input
 from sift.checkers.base import SPELL
 from sift.clean.markup import markup_summary, repair_markup
 from sift.clean.scan import group_issues
-from sift.device.kobo import KOBO_ENV
+from sift.device.reader import KOBO_ENV
 from sift.tui.app import FixerApp, IssueTree
 from sift.tui.metadata import MetadataScreen
 from sift.tui.screens import FormatScreen
@@ -128,8 +128,8 @@ async def test_apply_dialog_offers_kobo(scanned, tmp_path, monkeypatch):
         await pilot.press("ctrl+a")
         await pilot.pause()
         assert isinstance(app.screen, FormatScreen)
-        box = app.screen.query_one("#send-kobo", Checkbox)
+        box = app.screen.query_one("#send-copy", Checkbox)
         assert box.value and "KOBOeReader" in str(box.label)
         await pilot.click("#kepub")
         await pilot.pause()
-    assert app.return_value[1].choice[1] == "kepub" and app.send_kobo
+    assert app.return_value[1].choice[1] == "kepub" and app.send_copy

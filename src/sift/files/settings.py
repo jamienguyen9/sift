@@ -87,10 +87,11 @@ class Defaults:
 
     format: str = "ask"  # output format: "ask", "epub" or "kepub"
     repair_markup: bool = True  # tick "repair page structure" when it is offered
-    send_to_kobo: bool = True  # tick "copy to Kobo" when a Kobo is connected
-    kobo_as_kepub: bool = True  # send plain EPUBs to the Kobo as KEPUB
-    eject: bool = True  # eject the Kobo after sending
-    kobo_folder: str = ""  # folder on the Kobo for new books; empty = the top of the drive
+    send_to_kobo: bool = True  # tick "copy to <reader>" when a reader is connected (or a send folder set)
+    kobo_as_kepub: bool = True  # send plain EPUBs to a Kobo as KEPUB
+    eject: bool = True  # eject the reader after sending
+    kobo_folder: str = ""  # folder on the reader for new books; empty = the top of the drive
+    send_folder: str = ""  # where cleaned books go when no reader is plugged in (a synced folder)
     rename_pattern: str = ""  # e.g. "{author} - {series} {index} - {title}"; empty = never rename
     rename_after_clean: bool = False  # rename books with the pattern after cleaning them
     cache: bool = True  # remember scans so reopening a book is instant

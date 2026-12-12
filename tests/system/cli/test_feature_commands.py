@@ -7,7 +7,7 @@ import pytest
 from font_samples import make_family
 from samples import HEAD, TAIL, make_epub
 from sift import cli
-from sift.device.kobo import KOBO_ENV, Kobo
+from sift.device.reader import KOBO_ENV, Reader
 
 STORY = (
     HEAD
@@ -74,7 +74,7 @@ def kobo(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    return Kobo(root, root.name)
+    return Reader(root, root.name)
 
 
 def test_cli_fonts(tmp_path, kobo, monkeypatch, capsys):

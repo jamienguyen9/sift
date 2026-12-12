@@ -17,10 +17,9 @@ from textual.widgets.tree import TreeNode
 from sift.checkers.spelling import ignore_form
 from sift.clean.issues import TEXT_OPS, Issue, IssueGroup, Op
 from sift.common.filenames import shown_name, with_format
-from sift.device.kobo import find_kobo
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.files.settings import load_defaults
-from sift.session import ReviewResult, Scanned, pending_markup
+from sift.session import ReviewResult, Scanned, find_send_target, pending_markup
 from sift.tui.help import show_help
 from sift.tui.metadata import MetadataScreen
 from sift.tui.render import NodeRef, context, vis
@@ -103,7 +102,7 @@ class ReviewScreen(Screen[ReviewResult]):
         self.start = set(self.selected)
         self.new_ignores: set[str] = set()
         self.meta_edit: Optional[BookMeta] = scanned.meta_edit
-        self.send_kobo = False
+        self.send_copy = False
         self.edited = False  # a fix was typed with e
 
     def compose(self) -> ComposeResult:
@@ -397,15 +396,14 @@ class ReviewScreen(Screen[ReviewResult]):
         if not self.selected and not self.markup and self.meta_edit is None:
             self.notify("Nothing is ticked yet.", severity="warning")
             return
-        kobo = find_kobo()
         markup = pending_markup(self.s, self.selected)  # what is left once these fixes are in
         defaults = getattr(self.app, "defaults", None) or load_defaults()  # the library's, if it has them
-        screen = FormatScreen(len(self.selected), markup, kobo.name if kobo else "", defaults)
+        screen = FormatScreen(len(self.selected), markup, find_send_target(defaults), defaults)
         self.app.push_screen(screen, self._format_chosen)
 
     def _format_chosen(self, result: Optional[tuple[str, bool, bool]]) -> None:
         if result:
-            fmt, repair, self.send_kobo = result
+            fmt, repair, self.send_copy = result
             self._close((set(self.selected), fmt, repair))
 
     def action_quit_review(self) -> None:
@@ -422,7 +420,7 @@ class ReviewScreen(Screen[ReviewResult]):
         show_help(self)
 
     def _close(self, choice) -> None:
-        self.dismiss(ReviewResult(choice, set(self.selected), set(self.new_ignores), self.meta_edit, self.send_kobo))
+        self.dismiss(ReviewResult(choice, set(self.selected), set(self.new_ignores), self.meta_edit, self.send_copy))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "apply":

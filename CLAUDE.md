@@ -9,8 +9,8 @@ a Textual terminal UI, applies only what the user selects, and writes a new EPUB
 `sift book.epub` cleans one file; plain `sift` opens a library browser for a saved folder, where
 cleaned books replace the originals and the originals move to `old/`. It can also edit metadata
 (`m` in either UI, or `--meta` / `--set FIELD=VALUE`), split a book into volumes by chapter
-ranges (`v`, `--split`), copy books to a Kobo and eject it (`k`, or a checkbox in the final
-dialog), clean marked books unattended (`b`, `--auto`), rename files from metadata (`n`),
+ranges (`v`, `--split`), copy books to a Kobo or PocketBook and eject it, or to a send folder
+(`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `--auto`), rename files from metadata (`n`),
 install fonts on a Kobo (`f`), and apply your own find-and-replace rules from rules.toml (`u`).
 Defaults live in settings.json (`s`), and scans are cached. Originals are never modified or
 deleted.
@@ -29,13 +29,13 @@ ruff check . --fix && ruff format .      # lint + format (line length 120)
 mypy                                     # type check (src/, settings in pyproject.toml; CI runs it)
 sift book.epub --report-only             # try it on a real book without the UI
 sift book.epub --report-only --context   # the same, with examples and each check's name
-sift book.epub --auto --skip 'repeat:was was' --to-kobo   # unattended, minus some fixes, then copy
+sift book.epub --auto --skip 'repeat:was was' --to-reader # unattended, minus some fixes, then copy
 sift --dir ~/Books                       # library mode on a folder (remembered)
 sift book.epub --set title="X"           # metadata only, writes book.fixed.epub
 sift book.epub --chapters                # how the splitter numbers the chapters
 sift book.epub --split "every 500"       # volumes next to the book
 sift book.epub --test-rules              # what your rules.toml would change
-SIFT_KOBO=/tmp/fake-kobo sift            # test Kobo features with a folder containing .kobo/
+SIFT_KOBO=/tmp/fake-kobo sift            # test reader features with a folder containing .kobo/ (or system/config/)
 nix flake check                          # build the Nix package (runs the tests), lint, security floors
 uv export --locked --all-extras --no-emit-project --format requirements-txt | uvx pip-audit -r /dev/stdin --require-hashes --disable-pip
 ```
@@ -46,7 +46,7 @@ uv export --locked --all-extras --no-emit-project --format requirements-txt | uv
 src/sift/
   cli.py              entry point: argument parsing, one-file mode, report/split/fonts/metadata commands
   session.py          the UI-free steps both modes share: scan, save picks, apply + write, metadata, split,
-                      Kobo, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
+                      sending, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
   epub/               the EPUB container
     book.py           EpubBook, ContentDoc, Paragraph, Segment (load + text/node map)
     htmlparse.py      loose-HTML chapters: parse into an XHTML tree, write back as XHTML or HTML
@@ -73,8 +73,10 @@ src/sift/
     locks.py          two windows on one folder: a save lock, and notes on which windows are open
     rename.py         file names from metadata patterns
     settings.py       saved settings (library folder, sort, Defaults) in ~/.config/sift/settings.json
-  device/             a connected Kobo
-    kobo.py           find a connected Kobo, copy a book to it (as KEPUB), eject it
+  device/             a connected e-reader, or your send folder
+    reader.py         find a reader (Kobo, PocketBook) or the send folder, copy a book to it, eject it
+    kobo.py           what only a Kobo has: its `.kobo` marker and the reading database
+    koreader.py       KOReader's progress folders ('.sdr': next to the book, docsettings, hashdocsettings)
     fonts.py          font families for the Kobo: read/group, pick 4 styles, instance variable
                       fonts, Kobo fix (kern table from GPOS, KF names), install/list/remove on device
   common/             config.py (Config, config folder, migration), constants.py, errors.py, textutil.py,
@@ -86,7 +88,7 @@ src/sift/
                       progress.py (WorkScreen: background job + progress bar), base.py (SiftApp: what
                       every app shares), help.py (? help, Ctrl+P actions), widgets.py (AppHeader, compact Button),
                       sift.tcss (the shared Posting-style look), theme.py (our themes, themes.toml,
-                      colour roles for Rich text), metadata.py, split.py, kobo.py, batch.py,
+                      colour roles for Rich text), metadata.py, split.py, send.py, batch.py,
                       rename.py, settings.py, fonts.py, rules.py (editors and dialogs),
                       paths.py (PathScreen, PathSuggester), screens.py (Confirm and other dialogs),
                       render.py (labels/previews)
@@ -165,9 +167,9 @@ New modules must be imported in `checkers/__init__.py`.
   `WorkScreen(write_in_library)`; `b` runs `session.run_batch` the same way. Jobs report through a
   `Progress` callback `(stage, done, total)`, so session.py never imports Textual. A `WorkScreen`
   dismisses itself when its worker succeeds, never from inside the thread.
-- Every flow both front ends offer (clean, metadata, split, Kobo, batch) lives in `session.py`; screens
+- Every flow both front ends offer (clean, metadata, split, sending, batch) lives in `session.py`; screens
   and `cli.py` only ask and show. Unattended cleans pick fixes with `session.auto_choice` (default ticks
-  minus skip patterns) and copy to the Kobo with `session.copy_then_eject`, in `--auto` and library batches.
+  minus skip patterns) and copy to the reader with `session.copy_then_eject`, in `--auto` and library batches.
   Session functions return `Report`s: show `report.text` with
   `severity=report.level`, never decide severity from the wording. They take `Defaults` as an argument
   (the library passes its own copy; `None` reads settings.json), and `device/` never reads settings.
@@ -290,12 +292,17 @@ New modules must be imported in `checkers/__init__.py`.
   into `EpubError`. The scan cache is best effort: its errors never stop a scan.
 - `SpellBackend.create` reuses one backend per language for the whole run (batches, tests).
 - The review tree redraws only the toggled branch (`refresh_labels(node)`).
-- `kobo.send` replaces a copy with the same file name in place, unless `different_books` says its
+- `reader.send` replaces a copy with the same file name in place, unless `different_books` says its
   metadata disagrees (then the new book gets its own name). A copy with another name but the same
-  title, real authors and series place (`same_book`) goes too, unless `reading_started` finds a position
-  or notes, or can't tell: then it stays and `send` returns it as the third value. A source already on
-  the Kobo is never touched. New books go in the `folder` argument, named by `pattern` (session passes
+  title, real authors and series place (`same_book`) is overwritten in place if it has the same format;
+  in the other format it is deleted only when `reading_started` returns False (KOReader has no '.sdr' for
+  it and the Kobo database says unread). PocketBooks and the send folder answer None (can't tell), so
+  such copies stay; `send` returns them as the third value. A source already there is never touched. New books go in the `folder` argument, named by `pattern` (session passes
   `kobo_folder` and `rename_pattern` from your Defaults).
+- Where books go: `session.find_send_target` gives a connected reader (Kobos first), else the send folder,
+  which must exist and never overlap the library (sending replaces files by name). Only `Reader.removable`
+  targets are ejected, and only `kind == KOBO` gets KEPUB conversion. `find_kobo` is for fonts only.
+  Settings field names (`send_to_kobo`, `kobo_folder`) kept their old names so saved settings still load.
 - `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
   kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
   sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.

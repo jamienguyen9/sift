@@ -24,7 +24,7 @@ from sift.device.fonts import (
     read_fonts,
     remove,
 )
-from sift.device.kobo import Kobo, eject, find_kobo
+from sift.device.reader import Reader, eject, find_kobo
 from sift.files.settings import Defaults, save_defaults
 from sift.session import Level
 from sift.tui.paths import PathScreen
@@ -60,7 +60,7 @@ class FontsScreen(ModalScreen[None]):
         self.defaults = defaults
         self.families: list[FontFamily] = []
         self.on_device: list[DeviceFamily] = []
-        self.kobo: Optional[Kobo] = None
+        self.kobo: Optional[Reader] = None
         self.busy = False
 
     def compose(self) -> ComposeResult:
@@ -183,7 +183,7 @@ class FontsScreen(ModalScreen[None]):
         self._install(self.kobo, family, fix, eject_after)
 
     @work(thread=True, exclusive=True, group="fonts")
-    def _install(self, kobo: Kobo, family: FontFamily, fix: bool, eject_after: bool) -> None:
+    def _install(self, kobo: Reader, family: FontFamily, fix: bool, eject_after: bool) -> None:
         """Runs in the background: variable fonts take a moment to turn into static ones."""
         try:
             prepared = prepare(family, kobo_fix=fix)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from textual.app import App
 from textual.widgets import Checkbox, Input, Label, Select
@@ -9,7 +11,7 @@ from textual.widgets import Checkbox, Input, Label, Select
 from font_samples import make_family
 from samples import HEAD, TAIL, make_epub
 from sift.clean.rules import EXAMPLE, rules_file
-from sift.device.kobo import KOBO_ENV, Kobo
+from sift.device.reader import KOBO_ENV, Reader
 from sift.files.settings import Defaults, load_defaults
 from sift.tui.screens import FormatScreen
 from sift.tui.settings import SettingsScreen
@@ -103,7 +105,7 @@ def kobo(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    return Kobo(root, root.name)
+    return Reader(root, root.name)
 
 
 async def test_fonts_screen_install_and_remove(tmp_path, kobo, monkeypatch):
@@ -165,11 +167,11 @@ class Host(App):
 
 async def test_format_dialog_uses_defaults():
     d = Defaults(format="kepub", repair_markup=False, send_to_kobo=False)
-    app = Host(FormatScreen(3, markup="2 problems", kobo_name="KOBO", defaults=d))
+    app = Host(FormatScreen(3, markup="2 problems", target=Reader(Path("/KOBO"), "KOBO"), defaults=d))
     async with app.run_test() as pilot:
         await pilot.pause()
         assert not app.screen.query_one("#repair", Checkbox).value
-        assert not app.screen.query_one("#send-kobo", Checkbox).value
+        assert not app.screen.query_one("#send-copy", Checkbox).value
         await pilot.press("enter")  # the focused button is your usual format
         await pilot.pause()
     assert app.result == ("kepub", False, False)

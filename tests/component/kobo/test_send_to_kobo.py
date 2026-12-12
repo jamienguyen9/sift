@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from samples import CH1, make_epub, make_meta_epub
-from sift.device import kobo
-from sift.device.kobo import KOBO_ENV, Kobo, eject, existing_copy, find_kobo, linux_mounts, send
+from sift.device import reader as kobo
+from sift.device.reader import KOBO_ENV, Reader, eject, existing_copy, find_kobo, linux_mounts, send
 
 
 @pytest.fixture()
@@ -19,7 +19,7 @@ def device(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    return Kobo(root, root.name)
+    return Reader(root, root.name)
 
 
 def test_find_kobo(device, tmp_path, monkeypatch):
@@ -81,7 +81,7 @@ def test_eject_failure_message(device, monkeypatch):
 
 
 def test_names_a_kobo_can_store():
-    from sift.device.kobo import device_name
+    from sift.device.reader import device_name
 
     assert device_name(Path("Re:Zero.epub"), False) == "Re-Zero.epub"  # FAT refuses ":"
     assert device_name(Path("Book: Two? *.kepub.epub"), False) == "Book - Two.kepub.epub"
@@ -137,7 +137,7 @@ def test_new_books_go_in_the_chosen_folder(device, tmp_path):
 
 
 def test_a_book_stored_on_the_kobo_is_never_touched(device, tmp_path):
-    from sift.device.kobo import has_copy
+    from sift.device.reader import has_copy
 
     own = _sideload(device, "Book.epub", make_meta_epub(tmp_path / "s.epub"))
     before = own.read_bytes()
@@ -151,7 +151,7 @@ def test_a_book_stored_on_the_kobo_is_never_touched(device, tmp_path):
 
 
 def test_placeholder_and_series_details_keep_books_apart():
-    from sift.device.kobo import _book_key
+    from sift.device.reader import _book_key
     from sift.epub.metadata import BookMeta
 
     assert _book_key(BookMeta(title="Untitled", authors=["Jo"])) is None
@@ -217,7 +217,7 @@ def test_a_new_book_takes_your_rename_pattern(device, tmp_path):
 
 
 def test_send_dialog_warns_about_a_copy_under_another_name(device, tmp_path):
-    from sift.device.kobo import has_copy
+    from sift.device.reader import has_copy
 
     book = make_meta_epub(tmp_path / "Story.epub")
     assert not has_copy(device, book)  # red herring: nothing there yet

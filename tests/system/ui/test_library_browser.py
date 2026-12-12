@@ -8,17 +8,17 @@ from pathlib import Path
 from textual.widgets import DataTable, Input, Label, Select, Static, TextArea
 
 from samples import make_chapters_epub, make_meta_epub
-from sift.device.kobo import KOBO_ENV
+from sift.device.reader import KOBO_ENV
 from sift.epub.book import EpubBook
 from sift.epub.metadata import apply_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
 from sift.files.settings import get_library, get_setting, load_defaults
 from sift.tui.batch import BatchScreen, ReportScreen
-from sift.tui.kobo import KoboScreen
 from sift.tui.library import MARK, LibraryApp, PathScreen
 from sift.tui.metadata import MetadataApp, MetadataScreen
 from sift.tui.paths import PathSuggester
 from sift.tui.rename import RenameScreen
+from sift.tui.send import SendScreen
 from sift.tui.settings import SettingsScreen
 from sift.tui.split import ChapterTable, SplitScreen
 from uihelp import header, messages, settle
@@ -250,11 +250,11 @@ async def test_send_to_kobo_from_library(tmp_path, monkeypatch):
         await pilot.pause()
         await pilot.press("k")  # no .kobo folder yet: not plugged in
         await pilot.pause()
-        assert not isinstance(app.screen, KoboScreen)
+        assert not isinstance(app.screen, SendScreen)
         (root / ".kobo").mkdir(parents=True)
         await pilot.press("k")
         await pilot.pause()
-        assert isinstance(app.screen, KoboScreen)
+        assert isinstance(app.screen, SendScreen)
         await pilot.click("#kepub")
         await app.workers.wait_for_complete()
         await pilot.pause()
@@ -372,21 +372,30 @@ async def test_a_kept_copy_is_a_note_not_a_failure(tmp_path, monkeypatch):
         await pilot.pause()
         await pilot.press("q")
     message, severity = shown[-1]
-    assert "stays on it too" in message and "Failed" not in message and severity == "information"
+    assert "stays there too" in message and "Failed" not in message and severity == "information"
+    assert "can't tell" in message  # this fake Kobo has no reading database
 
 
-async def test_kobo_checkbox_only_promises_an_eject_when_it_will(tmp_path):
+async def test_send_checkbox_only_promises_what_will_happen(tmp_path):
     from textual.app import App
     from textual.widgets import Checkbox
 
+    from sift.device.reader import FOLDER, POCKETBOOK, Reader
     from sift.files.settings import Defaults
 
-    for eject, kepub, label in (
-        (True, False, "Copy to Kobo and eject it"),
-        (False, False, "Copy to Kobo"),
-        (True, True, "Copy to Kobo as KEPUB and eject it"),  # the copy's format follows your settings
+    kobo, pocketbook, folder = (
+        Reader(tmp_path, "Kobo"),
+        Reader(tmp_path, "PB", POCKETBOOK),
+        Reader(tmp_path, "Sync", FOLDER),
+    )
+    for target, eject, kepub, label in (
+        (kobo, True, False, "Copy to Kobo and eject it"),
+        (kobo, False, False, "Copy to Kobo"),
+        (kobo, True, True, "Copy to Kobo as KEPUB and eject it"),  # the copy's format follows your settings
+        (pocketbook, True, True, "Copy to PB and eject it"),  # KEPUB is for Kobos only
+        (folder, True, True, "Copy to Sync"),  # a folder is never ejected
     ):
-        screen = BatchScreen([tmp_path / "a.epub"], Defaults(eject=eject, kobo_as_kepub=kepub), "Kobo")
+        screen = BatchScreen([tmp_path / "a.epub"], Defaults(eject=eject, kobo_as_kepub=kepub), target)
 
         class Host(App):
             def on_mount(self):
@@ -395,4 +404,4 @@ async def test_kobo_checkbox_only_promises_an_eject_when_it_will(tmp_path):
         app = Host()
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            assert str(app.screen.query_one("#send-kobo", Checkbox).label) == label
+            assert str(app.screen.query_one("#send-copy", Checkbox).label) == label

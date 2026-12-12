@@ -86,5 +86,5 @@ class FixerApp(SiftApp[Result]):
         return self.review.meta_edit if self.review else None
 
     @property
-    def send_kobo(self) -> bool:
-        return self.review.send_kobo if self.review else False
+    def send_copy(self) -> bool:
+        return self.review.send_copy if self.review else False

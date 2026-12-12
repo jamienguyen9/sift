@@ -106,7 +106,7 @@ def test_absurdly_deep_nesting_is_refused():
 
 def test_loose_contents_page_is_converted_when_sending_kepub(tmp_path):
     from samples import make_chapters_epub
-    from sift.device.kobo import Kobo, send
+    from sift.device.reader import Reader, send
 
     made = make_chapters_epub(tmp_path / "made.epub", 3)
     src = tmp_path / "b.epub"
@@ -116,6 +116,6 @@ def test_loose_contents_page_is_converted_when_sending_kepub(tmp_path):
             zout.writestr(info, data.replace(b"</nav>", b"</nav><br>") if info.filename.endswith("nav.xhtml") else data)
     device = tmp_path / "kobo"
     device.mkdir()
-    dest, _, _ = send(src, Kobo(device, "Kobo"), as_kepub=True)  # a fresh book that never loaded the nav
+    dest, _, _ = send(src, Reader(device, "Kobo"), as_kepub=True)  # a fresh book that never loaded the nav
     with zipfile.ZipFile(dest) as zf:
         etree.fromstring(zf.read("OEBPS/nav.xhtml"), xml_parser())  # valid XHTML now

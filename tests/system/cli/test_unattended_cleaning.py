@@ -6,7 +6,7 @@ import json
 
 from samples import CH1, make_epub
 from sift import cli, session
-from sift.device.kobo import KOBO_ENV
+from sift.device.reader import KOBO_ENV
 from sift.files.settings import Defaults
 from sift.tui.app import FixerApp
 
