@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -595,17 +595,10 @@ class LibraryApp(SiftApp[None]):
             return
         self.busy = True
         self.notify(f"Writing {len(plan.volumes)} volumes from {shown_name(path)}...")
-        self.run_worker(lambda: self._split_job(path, book, contents, plan, stamp), thread=True, group="jobs")
-
-    def _split_job(
-        self, path: Path, book: EpubBook, contents: Contents, plan: SplitPlan, stamp: tuple[int, int]
-    ) -> None:
-        """Runs in a background thread so the screen stays responsive."""
-        try:
-            report = split_in_library(path, book, contents, plan.volumes, plan.pattern, stamp)
-        except Exception as e:  # a bug must not leave the library stuck on "still working"
-            report = Report(f"Split failed, nothing was changed: {e!r}", "error")
-        self.call_from_thread(self._job_done, report)
+        self._run_job(
+            lambda: split_in_library(path, book, contents, plan.volumes, plan.pattern, stamp),
+            "Split failed, nothing was changed",
+        )
 
     # Bring in downloads
 
@@ -665,15 +658,8 @@ class LibraryApp(SiftApp[None]):
         self.busy = True
         self.notify(f"Joining {plural(len(plan.parts), 'book')}...")
         ordered = [stamps[p.path] for p in plan.parts]
-        self.run_worker(lambda: self._join_job(plan, title, ordered), thread=True, group="jobs")
-
-    def _join_job(self, plan: JoinPlan, title: str, stamps: list[tuple[int, int]]) -> None:
-        """Runs in a background thread so the screen stays responsive."""
-        try:
-            report = join_in_library(plan, title, stamps)
-        except Exception as e:  # a bug must not leave the library stuck on "still working"
-            report = Report(f"Join failed, nothing was changed: {e!r}", "error")
-        self.call_from_thread(self._job_done, report)  # its refresh forgets the parts moved to old/
+        # _job_done's refresh forgets the parts moved to old/
+        self._run_job(lambda: join_in_library(plan, title, ordered), "Join failed, nothing was changed")
 
     # Send to your reader
 
@@ -698,15 +684,22 @@ class LibraryApp(SiftApp[None]):
             return
         self.busy = True
         self.notify(f"Copying {plural(len(paths), 'book')} to {kobo.name}...")
-        self.run_worker(lambda: self._send_job(paths, kobo, choice), thread=True, group="jobs")
+        self._run_job(
+            lambda: send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults),
+            f"Copying to {kobo.name} stopped",
+        )
 
-    def _send_job(self, paths: list[Path], kobo: Reader, choice: SendChoice) -> None:
-        """Runs in a background thread (converting a big book to KEPUB takes a while)."""
-        try:
-            report = send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults)
-        except Exception as e:  # a bug must not leave the library stuck on "still working"
-            report = Report(f"Copying to {kobo.name} stopped: {e!r}", "error")
-        self.call_from_thread(self._job_done, report)
+    def _run_job(self, work: Callable[[], Report], failed: str) -> None:
+        """Run work in a background thread so the screen stays responsive, then show its report."""
+
+        def job() -> None:
+            try:
+                report = work()
+            except Exception as e:  # a bug must not leave the library stuck on "still working"
+                report = Report(f"{failed}: {e!r}", "error")
+            self.call_from_thread(self._job_done, report)
+
+        self.run_worker(job, thread=True, group="jobs")
 
     def _job_done(self, report: Report) -> None:
         self.busy = False

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from textual.widgets import DataTable, Input, Label, Select, Static, TextArea
 
 from samples import make_chapters_epub, make_meta_epub
@@ -405,3 +407,33 @@ async def test_send_checkbox_only_promises_what_will_happen(tmp_path):
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             assert str(app.screen.query_one("#send-copy", Checkbox).label) == label
+
+
+@pytest.mark.parametrize(
+    "fake, start, expected",
+    [
+        ("split_in_library", "split", "Split failed, nothing was changed: ValueError('boom')"),
+        ("join_in_library", "join", "Join failed, nothing was changed: ValueError('boom')"),
+        ("send_books", "send", "Copying to Kobo stopped: ValueError('boom')"),
+    ],
+)
+async def test_a_job_that_raises_is_reported_and_frees_the_library(tmp_path, monkeypatch, fake, start, expected):
+    def boom(*args):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(f"sift.tui.library.{fake}", boom)
+    lib = make_meta_library(tmp_path)
+    book = next(lib.glob("*.epub"))
+    app = LibraryApp(lib)
+    async with app.run_test(size=(150, 30)) as pilot:
+        await pilot.pause()
+        if start == "split":
+            app._start_split(book, None, None, SimpleNamespace(volumes=[], pattern=""), (0, 0))
+        elif start == "join":
+            app._start_join(SimpleNamespace(parts=[]), "T", {})
+        else:
+            app._start_send([book], SimpleNamespace(name="Kobo"), SimpleNamespace(as_kepub=False, eject=False))
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert expected in messages(app) and not app.busy
+        await pilot.press("q")

@@ -10,7 +10,7 @@ import shutil
 import zipfile
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Callable, Iterator, Literal, Optional
 
 from sift.clean.apply import apply_fixes
 from sift.clean.cache import load_scan, save_choices, save_scan, scan_key
@@ -824,6 +824,15 @@ def send_to_reader(path: Path, defaults: Optional[Defaults] = None) -> Report:
     return Report(f"{sent.text} {note.text}", note.level if note.level != "information" else sent.level)
 
 
+def _send_each(
+    paths: list[Path], target: Reader, as_kepub: bool, d: Defaults, progress: Progress = no_progress
+) -> Iterator[tuple[Optional[Copied], Report]]:
+    """Copy each book to target; one failing doesn't stop the rest. A stop raises Cancelled between books."""
+    for path in paths:
+        progress(f"Copying {shown_name(path)} to {target.name}", 0, 0)
+        yield _send_one(path, target, as_kepub, d)
+
+
 def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Progress = no_progress) -> list[Report]:
     """Copy each book to the reader or send folder (one failing doesn't stop the rest), then eject the
     reader once if your settings say so. A stop between copies leaves it connected."""
@@ -831,16 +840,14 @@ def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Pr
     if target is None:
         return [Report(NO_TARGET, "error")]
     reports, copied = [], False
-    for path in paths:
-        try:
-            progress(f"Copying {shown_name(path)} to {target.name}", 0, 0)
-        except Cancelled:
-            what = "; it was not ejected" if target.removable else ""
-            reports.append(Report(f"Stopped before copying the rest to {target.name}{what}.", "warning"))
-            return reports
-        report = _send_one(path, target, as_kepub, d)[1]
-        reports.append(report)
-        copied = copied or not report.failed
+    try:
+        for _, report in _send_each(paths, target, as_kepub, d, progress):
+            reports.append(report)
+            copied = copied or not report.failed
+    except Cancelled:
+        what = "; it was not ejected" if target.removable else ""
+        reports.append(Report(f"Stopped before copying the rest to {target.name}{what}.", "warning"))
+        return reports
     note = eject_reader(d) if copied and target.removable else None  # once, even if the last copy failed
     return reports + ([note] if note is not None else [])
 
@@ -848,8 +855,7 @@ def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Pr
 def send_books(paths: list[Path], target: Reader, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
     """Copy several books to target (one failing doesn't stop the rest), then eject it if asked."""
     sent, notes, problems = [], [], []
-    for path in paths:
-        copied, report = _send_one(path, target, as_kepub, defaults)
+    for copied, report in _send_each(paths, target, as_kepub, defaults):
         if copied is None:
             problems.append(report.text)
             continue
