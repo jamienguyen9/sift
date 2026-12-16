@@ -558,3 +558,84 @@ FINGERPRINT = (
 """
     + TAIL
 )
+
+
+def make_part_epub(
+    path: Path,
+    first: int,
+    last: int,
+    *,
+    title: str = "Long Road",
+    series: str = "",
+    series_index: str = "",
+    author: str = "Jane Doe",
+    opf_dir: str = "OEBPS",
+    css: str = "p{margin:0}",
+    cover_page: bool = True,
+    uid: str = "urn:uuid:part",
+    text: dict[int, str] | None = None,
+    epub: int = 3,
+    numbered: bool = True,
+) -> Path:
+    """One part of a story (chapters first..last) for join tests: cover, info page, styles, nav and toc.ncx."""
+    text = text or {}
+    nums = range(first, last + 1)
+
+    def label(n: int) -> str:
+        return f"Chapter {n}: Part {n}" if numbered else f"The Road Goes On ({n})"
+
+    pre = f"{opf_dir}/" if opf_dir else ""
+    v3 = epub == 3
+    cover_prop = ' properties="cover-image"' if v3 else ""
+    items = "".join(f'<item id="c{n}" href="Text/c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in nums)
+    spine = "".join(f'<itemref idref="c{n}"/>' for n in nums)
+    series_meta = ""
+    if series:
+        series_meta = f'<meta name="calibre:series" content="{series}"/>'
+        series_meta += f'<meta name="calibre:series_index" content="{series_index}"/>' if series_index else ""
+    opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="{"3.0" if v3 else "2.0"}" unique-identifier="uid">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+<dc:identifier id="uid">{uid}</dc:identifier><dc:title>{title}</dc:title><dc:creator>{author}</dc:creator>
+<dc:language>en</dc:language>{series_meta}<meta name="cover" content="cov"/>
+{'<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta>' if v3 else ""}</metadata>
+<manifest>{'<item id="cp" href="Text/cover.xhtml" media-type="application/xhtml+xml"/>' if cover_page else ""}
+<item id="info" href="Text/Info.xhtml" media-type="application/xhtml+xml"/>
+{'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' if v3 else ""}
+<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+<item id="cov" href="Images/cover.jpg" media-type="image/jpeg"{cover_prop}/>
+<item id="css" href="Styles/s.css" media-type="text/css"/>{items}</manifest>
+<spine toc="ncx">{'<itemref idref="cp"/>' if cover_page else ""}<itemref idref="info"/>{spine}</spine></package>"""
+    pages = ([("Text/cover.xhtml", "Cover")] if cover_page else []) + [("Text/Info.xhtml", "Information")]
+    pages += [(f"Text/c{n}.xhtml", label(n)) for n in nums]
+    points = "".join(
+        f'<navPoint id="p{k}" playOrder="{k}"><navLabel><text>{t}</text></navLabel><content src="{h}"/></navPoint>'
+        for k, (h, t) in enumerate(pages, 1)
+    )
+    ncx = (
+        '<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+        f'<head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{title}</text></docTitle>'
+        f"<navMap>{points}</navMap></ncx>"
+    )
+    nav_links = "".join(f'<li><a href="{h}">{t}</a></li>' for h, t in pages)
+    nav = HEAD + f'<nav epub:type="toc"><ol>{nav_links}</ol></nav>' + TAIL
+    link = '<link rel="stylesheet" type="text/css" href="../Styles/s.css"/>'
+    container = CONTAINER.replace("OEBPS/content.opf", f"{pre}content.opf")
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        zf.writestr("META-INF/container.xml", container, zipfile.ZIP_DEFLATED)
+        zf.writestr(f"{pre}content.opf", opf, zipfile.ZIP_DEFLATED)
+        zf.writestr(f"{pre}toc.ncx", ncx, zipfile.ZIP_DEFLATED)
+        if v3:
+            zf.writestr(f"{pre}nav.xhtml", nav, zipfile.ZIP_DEFLATED)
+        if cover_page:
+            zf.writestr(f"{pre}Text/cover.xhtml", COVER_PAGE, zipfile.ZIP_DEFLATED)
+        zf.writestr(f"{pre}Text/Info.xhtml", HEAD + f"<h1>Information</h1><p>{title} by {author}.</p>" + TAIL)
+        zf.writestr(f"{pre}Images/cover.jpg", JPEG, zipfile.ZIP_DEFLATED)
+        zf.writestr(f"{pre}Styles/s.css", css, zipfile.ZIP_DEFLATED)
+        for n in nums:
+            body = text.get(n) or "<p>" + f"Chapter {n} words go on. " * 30 + "</p>"
+            back = f'<p><a href="{f"c{n - 1}.xhtml" if n > first else ""}#top">Back</a></p>'  # same text in every part
+            page = HEAD.replace("<head><title>t</title>", f"<head><title>t</title>{link}")
+            zf.writestr(f"{pre}Text/c{n}.xhtml", page + f'<h1 id="top">{label(n)}</h1>{body}{back}' + TAIL)
+    return path
