@@ -60,11 +60,11 @@ footnotes, title lines, chapter removal.
 | --- | --- |
 | `base.py` | `Cancelled`, `no_progress`, `Progress`, `Level`, `Report`, the option and result dataclasses |
 | `scanning.py` | scan, update from a newer download, auto choice, pending page repair, save review |
-| `writing.py` | apply and write, change log, summary, write in library |
+| `writing.py` | apply and write, change log, summary, write in library, `rename_final` |
 | `edits.py` | metadata, split and join |
 | `downloads.py` | find and bring in downloads |
 | `sending.py` | everything that copies to or ejects a reader |
-| `batch.py` | batches and `rename_final` |
+| `batch.py` | batches |
 
 - Names avoid `scan` and `send`: a submodule of that name would replace the imported function.
 - `__init__.py` re-exports only the public names used outside the package, so
