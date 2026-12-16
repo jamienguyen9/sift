@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: write # start CI on the PR branch (PRs made with GITHUB_TOKEN don't trigger it)
+  actions: write # start CI: PRs made with GITHUB_TOKEN don't
   contents: write
   pull-requests: write
 

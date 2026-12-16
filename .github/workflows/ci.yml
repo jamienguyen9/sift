@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-      # securityUpdates rebuilds ~100 Python packages with their test suites: keep them per flake change
+      # securityUpdates makes us build ~100 packages: cache them per flake version
       - run: echo "NIX_KEY=nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}" >> "$GITHUB_ENV"
       - id: restore
         uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
@@ -63,12 +63,14 @@ jobs:
           restore-prefixes-first-match: |
             ${{ env.NIX_KEY }}-
             nix-${{ runner.os }}-
-      # --keep-going: one flaky upstream test shouldn't stop the other builds from being cached
-      - run: nix flake check -L --keep-going # builds, runs the tests, lint, and the security-floors check
-      # Saved after failures too (as -partial-), so a rerun only rebuilds what failed.
+      - run: nix flake check -L --keep-going # keep going: cache what built
+      # Failed builds leave root-owned .lock files that tar can't read
+      - if: always() && steps.restore.outputs.hit-primary-key != 'true'
+        run: sudo rm -f /nix/store/*.lock
       - if: always() && steps.restore.outputs.hit-primary-key != 'true'
         uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
+          # also after a failure, as -partial-: a rerun only rebuilds what failed
           primary-key: ${{ job.status == 'success' && env.NIX_KEY || format('{0}-partial-{1}', env.NIX_KEY, github.run_id) }}
           purge: true
           purge-prefixes: nix-${{ runner.os }}-
