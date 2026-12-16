@@ -45,8 +45,11 @@ def test_downloads_folder_defaults_to_home_downloads(tmp_path):
     assert session.downloads_folder(Defaults()) == Path.home() / "Downloads"
     assert session.downloads_folder(Defaults(downloads_folder=str(tmp_path))) == tmp_path
 
+
 def test_downloads_folder_stays_out_of_the_library(tmp_path):
-    lib = tmp_path / "Books"; (lib / "in").mkdir(parents=True); set_library(lib)
+    lib = tmp_path / "Books"
+    (lib / "in").mkdir(parents=True)
+    set_library(lib)
     assert check_downloads_folder("") == ""
     assert check_downloads_folder(str(tmp_path)) == str(tmp_path)  # the library inside it is fine
     for bad in (lib, lib / "in", tmp_path / "missing"):

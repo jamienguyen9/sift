@@ -79,12 +79,14 @@ def test_parts_are_ordered_by_chapter_number(tmp_path):
     plan = plan_join([a, b])
     assert [p.path.name for p in plan.parts] == ["a.epub", "b.epub"]
 
+
 def test_exact_repeats_at_the_seam_are_left_out(tmp_path):
     a = make_part_epub(tmp_path / "a.epub", 1, 5)
     b = make_part_epub(tmp_path / "b.epub", 4, 8)  # 4 and 5 again, same text
     plan = plan_join([a, b])
     assert [c.number for c in plan.parts[1].keep] == [6, 7, 8]
     assert plan.repeats == ["Chapter 4: Part 4", "Chapter 5: Part 5"]
+
 
 def test_same_number_with_different_text_is_kept_and_warned(tmp_path):
     a = make_part_epub(tmp_path / "a.epub", 1, 5)
@@ -93,24 +95,31 @@ def test_same_number_with_different_text_is_kept_and_warned(tmp_path):
     assert [c.number for c in plan.parts[1].keep] == [5, 6, 7, 8]
     assert any("Chapter 5" in w and "different text" in w for w in plan.warnings)
 
+
 def test_red_herring_alike_titles_different_text_are_not_repeats(tmp_path):
     a = make_part_epub(tmp_path / "a.epub", 1, 3)
     b = make_part_epub(tmp_path / "b.epub", 4, 6)
     assert plan_join([a, b]).repeats == []
 
+
 def test_gap_between_parts_is_warned(tmp_path):
     plan = plan_join([make_part_epub(tmp_path / "a.epub", 1, 5), make_part_epub(tmp_path / "b.epub", 9, 12)])
     assert any("6-8" in w for w in plan.warnings)
 
-def test_unnumbered_parts_keep_the_given_order_with_a_warning(tmp_path): ...
+
+def test_unnumbered_parts_keep_the_given_order_with_a_warning(tmp_path):
+    ...
     # parts built with chapter titles without numbers: order as given, warning mentions "order"
+
 
 def test_title_comes_from_a_shared_series(tmp_path):
     a = make_part_epub(tmp_path / "a.epub", 1, 5, title="Long Road Vol. 1", series="Long Road", series_index="1")
     b = make_part_epub(tmp_path / "b.epub", 6, 9, title="Long Road Vol. 2", series="Long Road", series_index="2")
     assert plan_join([a, b]).title == "Long Road"
 
+
 def test_different_authors_are_warned(tmp_path): ...
+
 
 def test_fewer_than_two_parts_is_refused(tmp_path):
     with pytest.raises(JoinError):
@@ -156,12 +165,18 @@ def test_colliding_files_keep_their_own_styles_and_links(tmp_path):
     assert book.data["OEBPS/Styles/s.css"] == b"p{color:red}"
     assert book.data["OEBPS/part2/OEBPS/Styles/s.css"] == b"p{color:blue}"
     assert missing_targets(book) == {}
-    assert [posixpath.basename(h) for h in book.spine if "c" in posixpath.basename(h)][-3:] == ["c4.xhtml", "c5.xhtml", "c6.xhtml"]
+    assert [posixpath.basename(h) for h in book.spine if "c" in posixpath.basename(h)][-3:] == [
+        "c4.xhtml",
+        "c5.xhtml",
+        "c6.xhtml",
+    ]
+
 
 def test_a_part_with_its_package_in_another_folder_still_links(tmp_path):
     a = make_part_epub(tmp_path / "a.epub", 1, 3)
     b = make_part_epub(tmp_path / "b.epub", 4, 6, opf_dir="OPS")
     assert missing_targets(build_joined(plan_join([a, b]))) == {}
+
 
 def test_later_covers_stay_before_their_part_and_the_book_has_one_cover(tmp_path):
     a, b = make_part_epub(tmp_path / "a.epub", 1, 3), make_part_epub(tmp_path / "b.epub", 4, 6)
@@ -171,11 +186,13 @@ def test_later_covers_stay_before_their_part_and_the_book_has_one_cover(tmp_path
     opf = book.opf_doc().tree.getroot()
     assert len([e for e in opf.iter("{*}item") if "cover-image" in (e.get("properties") or "")]) == 1
 
+
 def test_an_image_only_cover_gets_a_page(tmp_path):
     b = make_part_epub(tmp_path / "b.epub", 4, 6, cover_page=False)
     book = build_joined(plan_join([make_part_epub(tmp_path / "a.epub", 1, 3), b]))
     page = next(h for h in book.spine if "part2" in h and "cover" in h)
     assert b"cover.jpg" in book.data[page]
+
 
 def test_epub2_and_epub3_parts_join_either_way(tmp_path):
     e2, e3 = make_part_epub(tmp_path / "a.epub", 1, 3, epub=2), make_part_epub(tmp_path / "b.epub", 4, 6)
@@ -184,6 +201,7 @@ def test_epub2_and_epub3_parts_join_either_way(tmp_path):
         assert missing_targets(book) == {}
         if book.epub_version.startswith("2"):
             assert b'properties="' not in book.entry_bytes(book.opf_path)
+
 
 def test_left_out_pages_and_repeats_are_gone(tmp_path):
     a, b = make_part_epub(tmp_path / "a.epub", 1, 5), make_part_epub(tmp_path / "b.epub", 4, 8)
@@ -249,13 +267,19 @@ For the part's toc.ncx (if base has one): deep-copy its top-level `navPoint`s in
 
 ```python
 def test_joined_book_has_its_own_stable_id_and_no_isbn(tmp_path):
-    a, b = make_part_epub(tmp_path / "a.epub", 1, 3, uid="urn:uuid:a"), make_part_epub(tmp_path / "b.epub", 4, 6, uid="urn:uuid:b")
+    a, b = (
+        make_part_epub(tmp_path / "a.epub", 1, 3, uid="urn:uuid:a"),
+        make_part_epub(tmp_path / "b.epub", 4, 6, uid="urn:uuid:b"),
+    )
     one, two = build_joined(plan_join([a, b])), build_joined(plan_join([a, b]))
     assert read_metadata(one).identifier == read_metadata(two).identifier != "urn:uuid:a"
+
 
 def test_title_and_series_after_joining_volumes(tmp_path):
     # parts with series "Long Road" 1 and 2 -> title "Long Road", no series, no index
     ...
+
+
 def test_split_volumes_join_back_to_the_original_chapters(tmp_path):
     src = make_chapters_epub(tmp_path / "long.epub", n=12)
     book, contents = EpubBook(src), None
@@ -266,6 +290,7 @@ def test_split_volumes_join_back_to_the_original_chapters(tmp_path):
     joined = build_joined(plan_join(outs))
     assert [c.label for c in read_contents(joined).chapters] == [c.label for c in contents.chapters]
     assert read_metadata(joined).title == "Long Road"
+
 
 def test_obfuscated_fonts_from_every_part_still_decode(tmp_path):
     # build each part with an obfuscated font (tests/support/font_samples.py makes a tiny font; obfuscate with
@@ -308,10 +333,11 @@ def test_cli_join_writes_next_to_the_first_part_and_keeps_the_parts(tmp_path, ca
     assert out.is_file() and all(p.read_bytes() == d for p, d in before.items())
     assert "2 repeated chapters left out" in capsys.readouterr().out
 
-def test_cli_join_never_overwrites(tmp_path): ...       # existing "Long Road.epub" -> "Long Road (2).epub"
+
+def test_cli_join_never_overwrites(tmp_path): ...  # existing "Long Road.epub" -> "Long Road (2).epub"
 def test_cli_join_with_another_mode_exits_2(tmp_path): ...  # --join --split "every 2" -> 2, nothing written
-def test_cli_join_needs_two_books(tmp_path): ...        # one book -> exit 2 with a message
-def test_kepub_parts_give_a_kepub(tmp_path): ...        # both parts named *.kepub.epub -> output .kepub.epub
+def test_cli_join_needs_two_books(tmp_path): ...  # one book -> exit 2 with a message
+def test_kepub_parts_give_a_kepub(tmp_path): ...  # both parts named *.kepub.epub -> output .kepub.epub
 ```
 
 - [ ] **Step 2: Run to verify they fail.** - [ ] **Step 3: Implement** (follow `split_one`; `usage_problem` checks `--join` needs 2+ existing files and rejects `--update`). - [ ] **Step 4: Run to verify they pass.**
@@ -333,10 +359,16 @@ def test_kepub_parts_give_a_kepub(tmp_path): ...        # both parts named *.kep
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_replace_many_with_one_moves_parts_to_old_and_rolls_back(tmp_path, monkeypatch): ...
+def test_replace_many_with_one_moves_parts_to_old_and_rolls_back(tmp_path, monkeypatch):
+    ...
     # success: parts in old/, joined book in folder; a failing final move: parts back, no joined file
-async def test_library_join_marked_books(tmp_path): ...
+
+
+async def test_library_join_marked_books(tmp_path):
+    ...
     # using tests/support/uihelp.py: mark two parts, press j, Join -> one book listed, parts in old/
+
+
 def test_join_in_library_refuses_a_part_changed_meanwhile(tmp_path): ...  # stamp mismatch -> error, nothing moved
 ```
 
