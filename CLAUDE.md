@@ -306,6 +306,8 @@ New modules must be imported in `checkers/__init__.py`.
 - `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
   kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
   sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.
+- `NameVariants.prepare` leaves the book's word counts in `spelling._counted` and `SwappedLetters` (registered
+  right after it) takes them, so the 5-million-word count runs once. Anything else falls back to counting itself.
 - Spelling words that make a known word with a neighbour ('dr eam') are listed with no suggestion and
   never ticked: books break words up on purpose. `was was` is ticked only after a one-word subject ('It was was').
 - We use our own `AppHeader` instead of Textual's `Header`, which joins title and sub_title with

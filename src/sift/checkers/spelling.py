@@ -402,6 +402,28 @@ def mid_sentence_share(text: str, starts: list[int], sample: int = 200) -> float
     return sum(not at_sentence_start(text, i) for i in picked) / len(picked)
 
 
+_counted: dict[str, tuple] = {}  # NameVariants leaves its word counts here; SwappedLetters (next) takes them
+
+
+def counted_words(book) -> tuple[list[Paragraph], str, Counter[str]]:
+    """The book's paragraphs, their joined text and word counts: NameVariants' if it just made them."""
+    got = _counted.pop("words", None)
+    if got and got[0] is book:
+        return got[1], got[2], got[3]
+    paras = list(book.paragraphs())
+    text = PARA_SEP.join(p.text for p in paras)
+    return paras, text, Counter(WORDS_RX.findall(text))  # one pass, both cases ('Rose' and 'rose')
+
+
+def paras_holding(rx: re.Pattern, text: str, paras: list[Paragraph]) -> dict[str, list[Paragraph]]:
+    """For each word rx finds in the joined text, the paragraphs it is in (rx should match rarely)."""
+    starts = list(itertools.accumulate((len(p.text) + len(PARA_SEP) for p in paras[:-1]), initial=0))
+    found: dict[str, list[Paragraph]] = defaultdict(list)
+    for m in rx.finditer(text):
+        found[m.group()].append(paras[bisect.bisect_right(starts, m.start()) - 1])
+    return found
+
+
 def words_rx(words) -> re.Pattern:
     """Any of these words, whole (longest first, so 'Leona' isn't read as 'Leon')."""
     return re.compile(r"\b(?:" + "|".join(sorted(words, key=len, reverse=True)) + r")\b")
@@ -446,9 +468,9 @@ class NameVariants(RegexChecker):
     def prepare(self, book, cfg):
         self.pairs: dict[str, str] = {}
         self.hits: set[int] = set()  # ids of the paragraphs holding a rare spelling: check() skips the rest
-        paras = list(book.paragraphs())
-        text = PARA_SEP.join(p.text for p in paras)
-        self.words = Counter(WORDS_RX.findall(text))  # one pass, both cases ('Rose' and 'rose')
+        _counted.clear()  # never hand on counts from an earlier scan
+        paras, text, self.words = counted_words(book)
+        _counted["words"] = (book, paras, text, self.words)
         self.counts = counts = Counter({w: n for w, n in self.words.items() if w[0].isupper() and len(w) > 1})
         common = {w: n for w, n in counts.items() if n >= self.MIN_COMMON}
         if not common:
@@ -477,10 +499,7 @@ class NameVariants(RegexChecker):
             at[m.group()].append(m.start())
         mid = {c: mid_sentence_share(text, where) for c, where in at.items()}
         self.pairs = {r: c for r, c in self.pairs.items() if mid.get(c, 0) >= 0.3}
-        starts = list(itertools.accumulate((len(p.text) + len(PARA_SEP) for p in paras[:-1]), initial=0))
-        found: dict[str, list[Paragraph]] = defaultdict(list)
-        for m in words_rx(self.pairs).finditer(text) if self.pairs else ():  # rare: few matches
-            found[m.group()].append(paras[bisect.bisect_right(starts, m.start()) - 1])
+        found = paras_holding(words_rx(self.pairs), text, paras) if self.pairs else {}
         for rare, where in found.items():
             usual = re.compile(rf"\b{self.pairs[rare]}\b")
             if any(usual.search(p.text) for p in where):
@@ -495,4 +514,91 @@ class NameVariants(RegexChecker):
     def fix(self, m, para):
         rare = m.group()
         common = self.pairs[rare]
+        return common, f"“{rare}” {self.counts[rare]}× or “{common}” {self.counts[common]}×", False
+
+
+PREV_TOKEN_RX = re.compile(r"([A-Za-z]+(?:['’][A-Za-z]+)*|[^\s\x00])\s*$")  # the word or mark before
+NEXT_TOKEN_RX = re.compile(r"[^\S\n\x00]*([A-Za-z]+(?:['’][A-Za-z]+)*|[^\s\x00])")  # the word or mark after
+
+
+def neighbours(text: str, s: int, e: int) -> tuple[str, str]:
+    """The word or mark just before and just after text[s:e], lowercased ('' at a paragraph's edge)."""
+    before = PREV_TOKEN_RX.search(text[max(0, s - 40) : s].rsplit("\x00", 1)[-1])
+    after = NEXT_TOKEN_RX.match(text, e)
+    return (before.group(1).lower() if before else ""), (after.group(1).lower() if after else "")
+
+
+def swaps(word: str) -> set[str]:
+    """word with two neighbouring letters swapped ('salve' -> 'slave', 'aslve', ...)."""
+    return {word[:i] + word[i + 1] + word[i] + word[i + 2 :] for i in range(len(word) - 1) if word[i] != word[i + 1]}
+
+
+def forms(word: str) -> set[str]:
+    """Other forms of word ('bets' -> 'bet', 'clam' -> 'clams'): if the book uses one, the word is its own."""
+    out = {word + "s", word + "es", word + "d", word + "ed", word + "ing", word + "ly"}
+    if word.endswith("s"):
+        out.add(word[:-1])
+    if word.endswith("es"):
+        out.add(word[:-2])
+    if word.endswith("e"):
+        out.add(word[:-1] + "ing")
+    if word.endswith("ly"):
+        out.add(word[:-2])
+    return out
+
+
+@register
+class SwappedLetters(RegexChecker):
+    """A real word with two letters swapped: 'ended up a salve' in a book that says 'slave' 131 times.
+    The dictionary knows 'salve', so the spell check can't see it. Listed with both counts, never ticked."""
+
+    id, section, title, languages = "swapped_letters", SPELL, "Letters swapped into another word", {"en"}
+    default_selected = False
+    MAX_RARE, MIN_COMMON, RATIO, ENGLISH_RATIO = 3, 20, 20, 10  # the slip, the usual word, how much more usual
+
+    def prepare(self, book, cfg):
+        paras, text, words = counted_words(book)
+        self.pairs: dict[str, str] = {}
+        self.hits: set[int] = set()  # ids of the paragraphs holding a rare word: check() skips the rest
+        spell = cfg.spell if cfg.spelling else None
+        if spell is None:
+            return  # needs the dictionary's word frequencies
+        for rare, n in words.items():
+            if n > self.MAX_RARE or len(rare) < 4 or not rare.islower() or not spell.freq(rare):
+                continue  # unknown words are the spell check's
+            near = [
+                c
+                for c in swaps(rare)
+                if words[c] >= max(self.MIN_COMMON, self.RATIO * n)
+                and spell.freq(c) >= self.ENGLISH_RATIO * spell.freq(rare)
+            ]
+            if near and not any(words[f] or words[f.capitalize()] for f in forms(rare)):
+                self.pairs[rare] = max(near, key=words.__getitem__)
+        if not self.pairs:
+            return
+        self.counts = words
+        # the words seen just before and after each usual word: a slip sits where the usual word would
+        self.before: dict[str, set[str]] = defaultdict(set)
+        self.after: dict[str, set[str]] = defaultdict(set)
+        slips = []
+        for m in words_rx(set(self.pairs) | set(self.pairs.values())).finditer(text):  # one pass for both
+            if m.group() in self.pairs:
+                slips.append(m.start())
+                continue
+            prev, nxt = neighbours(text, m.start(), m.end())
+            self.before[m.group()].add(prev)
+            self.after[m.group()].add(nxt)
+        self.rx = words_rx(self.pairs)
+        self.hits = {id(paras[text.count("\x00", 0, i)]) for i in slips}  # few slips; XML text has no \x00
+
+    def check(self, para):
+        if id(para) in self.hits:  # only filled when there are pairs (and so self.rx)
+            yield from super().check(para)
+
+    def fix(self, m, para):
+        rare = m.group()
+        common = self.pairs[rare]
+        prev, nxt = neighbours(m.string, m.start(), m.end())
+        if prev not in self.before[common] or nxt not in self.after[common]:
+            return None  # 'a healing salve': the book never says 'healing slave'
         return common, f"“{rare}” {self.counts[rare]}× or “{common}” {self.counts[common]}×", False
