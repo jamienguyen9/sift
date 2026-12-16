@@ -151,3 +151,39 @@ def test_stopping_leaves_the_rest_in_downloads(tmp_path):
     assert summary == "Downloads done: 1 new, 1 stopped."
     assert [p.name for p in dl.iterdir()] == ["b.epub"]
     assert (lib / "a.epub").is_file()
+
+
+def test_an_update_whose_download_cannot_be_moved_is_still_reported_done(tmp_path, monkeypatch):
+    from sift import session
+
+    lib, dl = folders(tmp_path)
+    book = first_clean(lib)
+    new = make_toc_epub(dl / "new.epub", [CH1, CH2], **JANE)
+    real = session.move_to
+
+    def stuck(src, folder, name=None):
+        if folder.name == OLD_DIR and src.parent == dl:
+            raise OSError("permission denied")
+        return real(src, folder, name)
+
+    monkeypatch.setattr(session, "move_to", stuck)
+    summary, lines = bring(lib, dl)
+    assert summary == "Downloads done: 1 updated."
+    assert any("could not be moved" in line and "Downloads" in line for line in lines)
+    assert new.is_file() and len(texts(book)) == 2
+
+
+def test_a_new_book_that_fails_to_write_goes_back_to_downloads(tmp_path, monkeypatch):
+    from sift import session
+
+    lib, dl = folders(tmp_path)
+    new = make_toc_epub(dl / "story.epub", [CH1], title="Story", author="Jo")
+
+    def broken(*args):
+        raise ValueError("odd character")
+
+    monkeypatch.setattr(session, "apply_and_write", broken)
+    summary, lines = bring(lib, dl)
+    assert summary == "Downloads done: 1 failed."
+    assert new.is_file() and not (lib / "story.epub").exists()
+    assert any(line.startswith("FAILED") and "Downloads" in line for line in lines)

@@ -579,15 +579,21 @@ def _original(log: Path) -> Path:
     return log.with_name(log.name[: -len(LOG_SUFFIX)])
 
 
-def _old_logs(old: Path) -> dict[tuple, Path]:
-    """The newest clean log in old/ for each book its original names (stories split into volumes)."""
+def _old_logs(old: Path, wanted: set[tuple]) -> dict[tuple, Path]:
+    """The newest clean log in old/ for each wanted book its original names (stories split into volumes).
+    Logs can be tens of MB: only those of a wanted book are read."""
     found: dict[tuple, Path] = {}
-    logs = sorted(old.glob(f"*{LOG_SUFFIX}"), key=lambda f: f.stat().st_mtime) if old.is_dir() else []
+    logs = sorted(old.glob(f"*{LOG_SUFFIX}"), key=lambda f: f.stat().st_mtime) if old.is_dir() and wanted else []
     for log in logs:  # oldest first: newer logs win
         key = book_key(peek_metadata(_original(log))) if _original(log).is_file() else None
-        if key is not None and cleaned(log):
+        if key in wanted and cleaned(log):
             found[key] = log
     return found
+
+
+def _stale(path: Path, log: Path) -> bool:
+    """Downloaded before the last clean: d leaves its download behind, or it is an older copy."""
+    return path.stat().st_mtime < log.stat().st_mtime
 
 
 def _sort_download(
@@ -599,11 +605,18 @@ def _sort_download(
     if matches:
         book = matches[0]
         log = find_log(book)
-        note = f"replaces {shown_name(book)}" + ("" if log else " (no earlier clean to repeat)")
-        return Download(path, UPDATE, note, target=book, log=log, stamp=file_stamp(book))
+        row = Download(path, UPDATE, f"replaces {shown_name(book)}", target=book, log=log, stamp=file_stamp(book))
+        if log is None:  # no same-story check, and your title or cover edits would not be kept
+            row.note, row.ticked = f"{row.note} (never cleaned with Sift: tick to replace it)", False
+        elif _stale(path, log):
+            row.note, row.ticked = f"{row.note} (downloaded before your last clean of it)", False
+        return row
     if key is not None and key in old:
         log = old[key]
-        return Download(path, FROM_OLD, f"new; cleaned like {shown_name(_original(log))} last time", target=log)
+        row = Download(path, FROM_OLD, f"new; cleaned like {shown_name(_original(log))} last time", target=log)
+        if _stale(path, log):
+            row.note, row.ticked = f"{row.note} (downloaded before that clean)", False
+        return row
     return Download(path, NEW, "new book")
 
 
@@ -616,17 +629,18 @@ def find_downloads(folder: Path, library: Path, books: list[BookFile]) -> list[D
     for b in books:
         if (k := book_key(b.meta)) is not None:
             in_library.setdefault(k, []).append(b.path)
-    old = _old_logs(library / OLD_DIR)
     files = [p for p in folder.iterdir() if p.name.casefold().endswith(".epub") and not p.name.startswith(".")]
     files = sorted((p for p in files if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+    metas = {p: peek_metadata(p) if zipfile.is_zipfile(p) else None for p in files}
+    keys = {p: book_key(m) for p, m in metas.items()}
+    old = _old_logs(library / OLD_DIR, {k for k in keys.values() if k is not None and k not in in_library})
     rows: list[Download] = []
     seen: set[Optional[tuple]] = set()
     for path in files:  # newest first
-        meta = peek_metadata(path) if zipfile.is_zipfile(path) else None
-        if meta is None:
+        if metas[path] is None:
             rows.append(Download(path, SKIP, "doesn't open as an EPUB (still downloading?)", ticked=False))
             continue
-        key = book_key(meta)
+        key = keys[path]
         row = _sort_download(path, key, in_library, old)
         if key is not None and key in seen and row.kind != SKIP:
             row.note, row.ticked = "older download of the same book", False
@@ -704,9 +718,13 @@ def _bring_one(
             final, archived, other, outcome = write_in_place(
                 target, fmt, lambda out: apply_and_write(s, choice, out), expect=expect
             )
-        except (EpubError, MetadataError, OSError) as e:
+        except Exception as e:  # nothing was written; a moved download goes back where it was
             if row.kind != UPDATE:
-                move_to(target, folder, row.path.name)  # back where it was
+                try:
+                    with folder_lock(library):
+                        move_to(target, folder, row.path.name)
+                except OSError as e2:
+                    stay = f"(left uncleaned in the library as {target.name}: {e2})"
             lines.append(f"FAILED  {name}: {e} {stay}")
             return "failed"
         warning = write_log(side_file(archived, ".changes.json"), outcome)
@@ -718,9 +736,12 @@ def _bring_one(
     else:
         lines.append(f"OK      {with_format(final)}: nothing to fix")
     if row.kind == UPDATE:
-        with folder_lock(library):
-            move_to(row.path, library / OLD_DIR)
         lines.append(f"        replaced the older copy (moved to {OLD_DIR}/)")
+        try:
+            with folder_lock(library):
+                move_to(row.path, library / OLD_DIR)
+        except OSError as e:  # the book is in already; only the download stays behind
+            lines.append(f"        the download could not be moved to {OLD_DIR}/ ({e}); it is still in {folder.name}/")
     if req.rename and d.rename_pattern:
         rename_final(final, d.rename_pattern, lines)
     return "updated" if row.kind == UPDATE else "new"

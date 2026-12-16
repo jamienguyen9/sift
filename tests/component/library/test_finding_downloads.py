@@ -49,8 +49,8 @@ def test_a_library_book_never_cleaned_is_still_updated_with_default_fixes(tmp_pa
     make_toc_epub(lib / "Long Road.epub", OLD, **JANE)
     make_toc_epub(dl / "new.epub", NEWER, **JANE)
     [row] = find(lib, dl)
-    assert (row.kind, row.log) == (UPDATE, None)
-    assert row.note == "replaces Long Road (no earlier clean to repeat)"
+    assert (row.kind, row.log, row.ticked) == (UPDATE, None, False)  # no same-story check, hand edits not kept
+    assert row.note == "replaces Long Road (never cleaned with Sift: tick to replace it)"
 
 
 def test_a_story_only_in_old_comes_in_cleaned_like_last_time(tmp_path):
@@ -118,3 +118,30 @@ def test_the_library_is_never_its_own_downloads_folder(tmp_path):
     for folder in (lib, lib / "sub"):
         with pytest.raises(ValueError):
             find_downloads(folder, lib, [])
+
+
+def test_a_download_older_than_the_last_clean_comes_unticked(tmp_path):
+    """d leaves its download behind: the next i must not clean it again over the newer book."""
+    lib, dl = folders(tmp_path)
+    cleaned(lib)
+    used = make_toc_epub(dl / "used.epub", NEWER, **JANE)
+    os.utime(used, (1_000_000, 1_000_000))
+    [row] = find(lib, dl)
+    assert (row.kind, row.ticked, row.note) == (
+        UPDATE,
+        False,
+        "replaces Long Road (downloaded before your last clean of it)",
+    )
+
+
+def test_logs_of_stories_with_no_download_are_not_read(tmp_path, monkeypatch):
+    from sift import session
+
+    lib, dl = folders(tmp_path)
+    cleaned(lib, name="Other.epub", title="Other", author="Jo")
+    (lib / "Other.epub").unlink()  # only its original and log are left in old/
+    make_toc_epub(dl / "new.epub", NEWER, **JANE)
+    read = []
+    monkeypatch.setattr(session, "cleaned", lambda log: read.append(log) or True)
+    [row] = find(lib, dl)
+    assert row.kind == NEW and read == []

@@ -242,3 +242,28 @@ def test_replace_many_with_one_puts_everything_back_on_failure(tmp_path, monkeyp
     assert (a.read_bytes(), b.read_bytes()) == (b"A", b"B")
     assert not (tmp_path / "Joined.epub").exists()
     assert sorted(p.name for p in tmp_path.glob("*.epub")) == ["a.epub", "b.epub"]
+
+
+def test_move_to_another_drive_never_leaves_half_a_file(tmp_path, monkeypatch):
+    import shutil as sh
+
+    from sift.files import library
+
+    src, folder = tmp_path / "dl" / "story.epub", tmp_path / "lib"
+    src.parent.mkdir()
+    folder.mkdir()
+    src.write_bytes(b"x" * 1000)
+    monkeypatch.setattr(library, "_same_device", lambda a, b: False)
+
+    def half(a, b, **kw):
+        Path(b).write_bytes(b"x" * 10)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sh, "copy2", half)
+    with pytest.raises(OSError):
+        library.move_to(src, folder)
+    assert list(folder.iterdir()) == [] and src.read_bytes() == b"x" * 1000
+    monkeypatch.undo()
+    monkeypatch.setattr(library, "_same_device", lambda a, b: False)
+    dest = library.move_to(src, folder)
+    assert dest == folder / "story.epub" and dest.read_bytes() == b"x" * 1000 and not src.exists()

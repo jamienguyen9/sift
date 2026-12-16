@@ -331,12 +331,27 @@ def replace_many_with_one(
         tmp.unlink(missing_ok=True)
 
 
+def _same_device(a: Path, b: Path) -> bool:
+    return a.stat().st_dev == b.stat().st_dev
+
+
 def move_to(src: Path, folder: Path, name: Optional[str] = None) -> Path:
-    """Move src into folder under a name nothing there has yet (its own, or name). Returns where it went."""
+    """Move src into folder under a name nothing there has yet (its own, or name). Returns where it went.
+    Across drives it copies to a temp name first: a failed copy never leaves half a book."""
     folder.mkdir(parents=True, exist_ok=True)
     with folder_lock(folder):
         dest = unique_path(folder / (name or src.name))
-        shutil.move(str(src), str(dest))
+        if _same_device(src, folder):
+            shutil.move(str(src), str(dest))
+            return dest
+        tmp = scratch(folder, ".part")
+        try:
+            shutil.copy2(src, tmp)
+            tmp.replace(dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        src.unlink()
     return dest
 
 
