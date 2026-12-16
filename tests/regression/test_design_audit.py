@@ -18,6 +18,7 @@ from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata, with_changes
 from sift.files import settings
 from sift.files.settings import Defaults, set_library
+from sift.session import edits
 from sift.tui.batch import ReportScreen
 from sift.tui.library import LibraryApp
 from sift.tui.review import ReviewScreen
@@ -192,7 +193,7 @@ def test_a_book_changed_meanwhile_is_an_error_report(tmp_path):
 def test_a_missing_change_log_makes_a_metadata_save_a_warning(tmp_path, monkeypatch):
     path = make_meta_epub(tmp_path / "Story.epub")
     book = EpubBook(path)
-    monkeypatch.setattr(session, "write_change_log", lambda p, data: "warning: could not save the change log")
+    monkeypatch.setattr(edits, "write_change_log", lambda p, data: "warning: could not save the change log")
     report = session.save_metadata_in_library(
         path, book, with_changes(read_metadata(book), {"title": "New"}), session.file_stamp(path)
     )

@@ -10,6 +10,7 @@ from samples import CH1, make_epub
 from sift import cli, session
 from sift.device.reader import KOBO_ENV
 from sift.files.settings import Defaults
+from sift.session import sending
 from sift.tui.app import FixerApp
 
 
@@ -43,7 +44,7 @@ def test_auto_to_kobo_copies_and_ejects_once(tmp_path, monkeypatch, capsys):
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
     ejected = []
-    monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
+    monkeypatch.setattr(sending, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
     assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-reader"]) == 0
     assert {p.name for p in root.glob("*.epub")} == {"a.kepub.epub", "b.kepub.epub"} and len(ejected) == 1
@@ -62,15 +63,15 @@ def test_a_failed_copy_is_an_error_and_the_kobo_is_still_ejected(tmp_path, monke
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
     ejected = []
-    monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
-    real = session.send
+    monkeypatch.setattr(sending, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
+    real = sending.send
 
     def flaky(path, kobo, as_kepub=True, **where):
         if path.name.startswith("b"):
             raise OSError("no space left")
         return real(path, kobo, as_kepub, **where)
 
-    monkeypatch.setattr(session, "send", flaky)
+    monkeypatch.setattr(sending, "send", flaky)
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
     assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-reader"]) == 1
     assert "no space left" in capsys.readouterr().err and len(ejected) == 1  # a was copied, so eject it
@@ -100,7 +101,7 @@ def test_a_stop_between_kobo_copies_leaves_it_connected(tmp_path, monkeypatch):
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
     ejected = []
-    monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
+    monkeypatch.setattr(sending, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
     calls = []
 

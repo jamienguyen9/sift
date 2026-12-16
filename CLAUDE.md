@@ -48,8 +48,14 @@ uv export --locked --all-extras --no-emit-project --format requirements-txt | uv
 src/sift/
   cli.py              entry point: runs each command (clean, report, meta, split, join, fonts...)
   cliargs.py          the command line: subcommands, the sift BOOK shortcut, hints for removed flags
-  session.py          the UI-free steps both modes share: scan, save picks, apply + write, metadata, split,
-                      sending, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
+  session/            the UI-free steps both modes share. Import from `sift.session`; results are `Report(text, level)`
+    base.py           the shared types: Report, ScanOptions, Scanned, Outcome...
+    scanning.py       scan, repeat a last clean, unattended picks, save the review's picks
+    writing.py        apply + write, the change log, rename
+    edits.py          metadata, split, join
+    downloads.py      bring in downloads
+    sending.py        copy to the reader or send folder, eject
+    batch.py          unattended cleaning of several books
   epub/               the EPUB container
     book.py           EpubBook, ContentDoc, Paragraph, Segment (load + text/node map)
     htmlparse.py      loose-HTML chapters: parse into an XHTML tree, write back as XHTML or HTML
@@ -149,181 +155,44 @@ New modules must be imported in `checkers/__init__.py`.
 
 ## Things that surprise people
 
-- `Paragraph.text` contains **virtual characters** (`\n` for `<br>` or nested blocks, `\ufffc` for
-  images). Edits that touch them are dropped in `scan.py`; `rules.matches` takes `para.virtual` and
-  matches each stretch between them on its own, so `sift rules` counts what the scan offers.
-- Text written straight into `<body>`, `<section>` and other `CONTAINERS` is a paragraph too (its
-  blocks are virtual breaks). `xmlutil.removable` never lets a fix delete `<body>`.
-- Book XML is parsed with `book.parse_xml` / `parse_content`, which refuse nesting deeper than
-  `MAX_DEPTH` with `TooDeep` (an `XMLSyntaxError`): `collect` and the KEPUB converter recurse.
-  `peek_metadata` reads at most `MAX_PACKAGE` bytes per file: listing a folder must not blow up.
-- When two findings overlap, the checker with the higher `priority` wins (watermarks beat spelling).
-- Page titles and table-of-contents labels are **meta paragraphs**. Only checkers with
-  `meta_ok = True` run on them, and `book.paragraphs()` skips them.
-- Structural ops (`remove_block`, `merge_next`, `strip_invisible`) run after all text edits.
-- `issues.TEXT_OPS` are the ops whose edit is `text[start:end]` -> replacement: `REPLACE`, `RETITLE` (a
-  heading takes its title line, which goes after the edits) and `FOOTNOTE` (the cut becomes `apply.NOTE_MARK`,
-  then `add_footnotes` puts a numbered link there). Test `op in TEXT_OPS`, never `== Op.REPLACE`.
-- `Finding.op` is an `issues.Op` (a StrEnum, so saved scans still load). `scan()` turns an unknown op
-  into a checker warning, and `apply_fixes` skips an op it has no handler for: it never guesses a delete.
-- The spelling checker learns from the whole book in `prepare()` before checking anything.
-- Library mode is one app. Enter pushes `WorkScreen(scan_book)`, then `ReviewScreen`, then
-  `WorkScreen(write_in_library)`; `b` runs `session.run_batch` the same way. Jobs report through a
-  `Progress` callback `(stage, done, total)`, so session.py never imports Textual. A `WorkScreen`
-  dismisses itself when its worker succeeds, never from inside the thread.
-- Every flow both front ends offer (clean, metadata, split, sending, batch) lives in `session.py`; screens
-  and `cli.py` only ask and show. Unattended cleans pick fixes with `session.auto_choice` (default ticks
-  minus skip patterns) and copy to the reader with `session.copy_then_eject`, in `sift clean --auto` and library batches.
-  Session functions return `Report`s: show `report.text` with
-  `severity=report.level`, never decide severity from the wording. They take `Defaults` as an argument
-  (the library passes its own copy; `None` reads settings.json), and `device/` never reads settings.
-- Each kind of run is a subcommand (`cliargs.py`); `with_command` makes `sift BOOK` mean `sift clean BOOK` and
-  plain `sift` mean `sift library`. Flags removed at 1.0 fail with their replacement (`OLD_FLAGS`). Usage
-  errors exit 2 before anything is read or written (`cli.usage_problem`, or argparse itself).
-  Progress bars and notes go to stderr, the report to stdout, so `sift report BOOK > report.txt` diffs clean.
-- `SiftApp.notify` keeps every message in `app.history`; `l` shows them again (toasts vanish).
-- Footers must fit 80 columns: `sift.tcss` gives `Footer` no scrollbar (one row of scrollbar hid every
-  key), so a footer too wide is cut off at the right. Hide secondary keys with `show=False`.
-- Use `tui.widgets.Checkbox`, not Textual's: it draws its X only when ticked (Textual's only changes colour).
-- Every app subclasses `SiftApp` (tui/base.py), which loads `sift.tcss`. App CSS outranks a
-  widget's `DEFAULT_CSS`, so screen-specific rules go in the screen's `DEFAULT_CSS` with a screen
-  or id selector. Boxes use `classes="section"` with a `border_title`; dialogs use
-  `classes="modal-body"`.
-- Keys hidden from the footer (`show=False`) still show in `?` help and Ctrl+P, which list each
-  screen's own bindings. Give two keys for one action the same description so they share a line.
-- Library actions are switched off while another screen is on top (`check_action`), because modal
-  screens are not the only thing on the stack any more.
-- In the UI, name books with `library.shown_name(path)` ("Book") or `with_format(path)`
-  ("Book · KEPUB"), never `path.name`: Kobo needs the `.kepub.epub` file name, but people
-  shouldn't have to read it. The command line still prints real file names.
-- Labels, table cells, checkboxes and border titles read markup, so a title like
-  "[Bonus] Chapter [/b]" can vanish or crash the app. Wrap any book, file or user text in
-  `rich.text.Text(...)`. `SiftApp.notify` always turns markup off; the CLI escapes progress labels.
-- `WorkScreen(..., can_stop=True)` lets Esc stop a job: its progress callback raises
-  `session.Cancelled`. Only pass it for jobs where every progress call is a safe stopping point
-  (scans, batches). Quitting (`SiftApp.action_quit`) stops such a job first and refuses while a
-  save, split, Kobo copy or font install runs.
-- Applying the default fixes and scanning again must find nothing ticked (`tests/component/fixing/test_fix_quality.py`).
-  Things that keep that true: `scan.py` drops a space a fix would add just before junk that is
-  cut to the paragraph end; `apply._sync_labels` resets contents labels to their (fixed) chapter
-  titles; the edge-whitespace checks look through zero-width characters.
-- Zero-width stripping goes through `textutil.strip_zero_width`, which keeps joiners inside emoji.
-- Checks match on `Paragraph.visible` (stray zero-width characters left out) and map offsets back with
-  `textutil.span_back`, or a fingerprinted chapter hides fixes until a second scan. `RegexChecker` does
-  it for you (`fix()` reads `m.string`); `sees_hidden = True` opts out.
-- Watermarks are found on `textutil.detection_view`, a lookalike skeleton (`ɳ`, `ø`, `σ`, `૦` read as
-  Latin). Its character classes are built as ranges: 1,000 single characters past U+FFFF made `re`
-  search 300 times slower.
-- `quote_space` owns the space inside a quote that opens or closes the paragraph; `quotes` only curls
-  that mark. Two checks fixing one space showed up as "overlapping edit skipped" in the change log.
-- `MarkupFix.el` is the element a page-structure problem sits on; `session.pending_markup` leaves out
-  problems inside paragraphs or chapters the picked fixes delete (the count shown in the Apply dialog).
-- Book text goes through `xmlutil.numeric_entities` before parsing: named HTML entities become
-  numeric, stray "&" and unknown entities become `&amp;` (CDATA and comments are left alone).
-  Text written into the tree (typed fixes, rule replacements, metadata) drops characters XML
-  can't hold (`textutil.NOT_XML`), or lxml raises ValueError.
-- A chapter that isn't XML is read by `htmlparse.parse_html` into an XHTML-namespaced tree
-  (`ContentDoc.html`), so every checker sees the same kind of tree. Get trees with
-  `book.parse_content` / `get_doc`, never your own parse. `entry_bytes` writes a changed HTML
-  chapter as HTML only if the manifest says `text/html`; `use_xhtml()` (KEPUB, page repair)
-  switches those to XHTML.
-- File names: temp files come from `filenames.scratch()` (short, random), derived names from
-  `filenames.fit()` / `side_file()`, which keep them under 255 bytes. Never build a name as
-  `path.name + "..."` (a long CJK title overflows). `final_name` only shortens a name that
-  doesn't fit, and a shortened one never displaces another file.
-- Moves and renames check `filenames.same_file`, never compare names case-insensitively: on Linux
-  `story.epub` and `Story.epub` are two books.
-- Every change to a library folder (swap in, split, rename, Kobo copy) runs inside
-  `locks.folder_lock(folder)`: an OS file lock in ~/.cache/sift/locks, re-entrant per thread,
-  so two Sift windows take turns. Check-then-move code (`unique_path`, and `swap_in`, which also
-  reports the file it displaced) must sit inside it. `locks.register`/`others` tell a window
-  when another has the folder open.
-- Change logs carry `"seen"` (one string of 12-hex paragraph hashes) and a `"para"` hash per change, taken
-  from the text as scanned: `replay` decides a finding in a seen paragraph as last time (exact match, else
-  the typed text) and sets `Issue.default`; `Scanned.replayed` holds those ids, `sections` only new findings.
-- Saving in place checks `session.file_stamp` against the one taken when the book was read, so
-  a book changed by another program meanwhile is never overwritten.
-- `settings.save_settings` returns a message instead of raising: a read-only config folder
-  must not crash the app. Show the message where a save was asked for (Settings, theme).
-- `list_books` saves each book's metadata in ~/.cache/sift/library, checked against size and mtime:
-  opening every ZIP took about 4 ms per book on each start. Damaged saved rows are read again.
-- Libraries over `BIG_LIBRARY` books redraw the list after typing or resizing pauses: a full
-  DataTable rebuild of 3000 rows takes about half a second.
-- Metadata edits only touch the fields in `BookMeta`. Everything else in the .opf (identifiers,
-  contributors, sources) is left alone. `apply_metadata` returns `[]` when nothing changed, and
-  then nothing is written.
-- Changing the title or language also updates `toc.ncx` (`docTitle`, `xml:lang`); EPUBCheck
-  complains if they disagree.
-- The package title, authors and the toc.ncx title are meta paragraphs too, with `role`
-  'title' or 'author' (and 'lang' for the language). That is how `checkers/chapters.py` fixes
-  them with ordinary findings.
-- `remove_doc` findings (duplicate chapters, ad pages) and the book-wide `convert_quotes` finding
-  need the book: `apply_fixes(issues, book)`. `convert_quotes` becomes one edit per quote only
-  then (`StraightQuotes.conversions`); quotes inside another chosen edit are left to it, or curled
-  inside its replacement when that keeps the text before them.
-- A group's key is also its label. Code that needs the word (ignoring a spelling) must use
-  `spelling.ignore_form(issue.original)`, never the key.
-- Saved scans store (doc, paragraph index, finding) rows and are rebuilt against the freshly
-  loaded book. The key includes a hash of every .py file in the package, so any code change
-  means a fresh scan; the ignore list is applied when loading instead of being in the key.
-- Tests also point `XDG_CACHE_HOME` at a temp folder.
-- `fonts.py` silences fontTools' logger: its warnings would draw over the TUI.
-- Font tests build tiny fonts with fontTools (`tests/support/font_samples.py`): CI has no system fonts.
-- Every app calls `setup_theme(self)` first thing in `on_mount`. It registers Sift's and
-  your themes, applies the saved one and subscribes to theme changes (which are saved, and
-  call `restyle()` on the app and every open screen that has one, so coloured labels are
-  redrawn). The theme applied at startup, or a fallback for a missing one, is never saved.
-- Our five themes are Posting's (galaxy is the default); `theme._posting()` fills in the
-  variables Posting sets.
-- The nixpkgs overlay attribute is `sift-epub`, because nixpkgs already has an unrelated `sift`.
-- `flake.nix` reads minimum versions from pyproject.toml for its `security-floors` check; a
-  nixpkgs that lags behind a fix gets a `securityUpdates` entry (see the urllib3 one).
-- An element removed from an lxml tree still answers `getroottree()` with its old document: test
-  `root in el.iterancestors()` to know whether it is still in the page (`apply.add_footnotes` does).
-- The nav page goes in every volume (`EpubBook.nav_href`), even when the spine lists it after the last chapter.
-- `i` (bring in downloads): `session.find_downloads` matches by `files.library.book_key` (title, real authors,
-  series place; no author means a new book), then looks for a clean log in `old/` (stories split into volumes).
-  `update_from`'s same-story check ignores headings: every web novel has a 'Chapter 1'.
-- Joining copies each later part's whole ZIP tree under `<OPF dir>/part{k}/`, so its links and styles work
-  untouched; only the package, toc.ncx and nav are built anew. Its covers stay (before its chapters, with a
-  contents entry); its other front matter and exact repeats (`join.chapter_key`) go through `remove_documents`.
-- Splitting works on whole files: a volume never cuts a file in half. `build_volume` starts from
-  `EpubBook.clone()`, which copies the file's original bytes, not unsaved edits.
-- The library runs splits and Kobo copies in a background thread (`run_worker(thread=True)`),
-  and `self.busy` blocks other actions until they finish. UI updates go through `call_from_thread`.
-- Don't name methods on Textual classes like Textual's private ones (`_ready` broke the app once).
-- Rules are loaded into `Config.rules` by `session.scan_book`; their settings are part of the saved-scan
-  key. `rules.matches` matches on the text with zero-width characters removed and maps offsets back,
-  so a rule edit and the `strip_invisible` finding on the same paragraph both apply (`scan.py` only
-  lets `remove_block` drop a `strip_invisible`).
-- Removing a whole block goes through `xmlutil.removable()`: blocks with an id or with nested
-  paragraphs (`<div>credit<p>story</p></div>`) are reported as notes, never deleted.
-- Never search `text[:i]` for each match (quadratic on one-paragraph chapters): use
-  `textutil.before()` / `in_url()`, or `rx.match(text, pos)`.
-- Damaged ZIPs raise many error types; `book.ZIP_ERRORS` lists them and `EpubBook` turns them
-  into `EpubError`. The scan cache is best effort: its errors never stop a scan.
-- `SpellBackend.create` reuses one backend per language for the whole run (batches, tests).
-- The review tree redraws only the toggled branch (`refresh_labels(node)`).
-- `reader.send` replaces a copy with the same file name in place, unless `different_books` says its
-  metadata disagrees (then the new book gets its own name). A copy with another name but the same
-  title, real authors and series place (`same_book`) is overwritten in place if it has the same format;
-  in the other format it is deleted only when `reading_started` returns False (KOReader has no '.sdr' for
-  it and the Kobo database says unread). PocketBooks and the send folder answer None (can't tell), so
-  such copies stay; `send` returns them as the third value. A source already there is never touched. New books go in the `folder` argument, named by `pattern` (session passes
-  `kobo_folder` and `rename_pattern` from your Defaults).
-- Where books go: `session.find_send_target` gives a connected reader (Kobos first), else the send folder,
-  which must exist and never overlap the library (sending replaces files by name). Only `Reader.removable`
-  targets are ejected, and only `kind == KOBO` gets KEPUB conversion. `find_kobo` is for fonts only.
-  Settings field names (`send_to_kobo`, `kobo_folder`) kept their old names so saved settings still load.
-- `make_kepub` passes `--no-add-dummy-titlepage` when the first spine file is a cover or title page:
-  kepubify only looks at linear files, so a `linear="no"` cover got a blank page in front of it. It also
-  sets `<meta name="cover">` to the image first, or kepubify marks an item with `id="cover"` as the cover.
-- `NameVariants.prepare` leaves the book's word counts in `spelling._counted` and `SwappedLetters` (registered
-  right after it) takes them, so the 5-million-word count runs once. Anything else falls back to counting itself.
-- Spelling words that make a known word with a neighbour ('dr eam') are listed with no suggestion and
-  never ticked: books break words up on purpose. `was was` is ticked only after a one-word subject ('It was was').
-- We use our own `AppHeader` instead of Textual's `Header`, which joins title and sub_title with
-  an em dash.
+Module-level detail lives in the vault (`~/Notes/Sift/`, not in git). Read before touching:
+
+- scan, apply, saved scans: `Architecture/The Pipeline.md`, `Architecture/The Text Map.md`, `Features/Saved Scans.md`
+- checkers: `Checkers/Checker Catalog.md`, `Checkers/Spelling.md`, `Features/Your Rules.md`
+- speed: `Architecture/Performance.md`
+- screens and themes: `Architecture/The TUI.md`
+- `session/`, the command line: `Architecture/Two Ways In.md`
+- books: `Architecture/HTML Chapters.md`, `Features/` (Splitting into Volumes, Joining Books, Metadata Editing,
+  Bringing In Downloads, Updating from a Newer Download)
+- devices: `Features/` (Sending to a Kobo, KEPUB Output, Fonts for the Kobo)
+- tests, Nix, security: `Development/`
+
+Traps that can bite anywhere:
+
+- `Paragraph.text` contains **virtual characters** (`\n` for `<br>` or nested blocks, `\ufffc` for images). Edits
+  that touch them are dropped in `scan.py`; rules match each stretch between them on its own.
+- Text written straight into `<body>`, `<section>` and other `CONTAINERS` is a paragraph too.
+  `xmlutil.removable` never lets a fix delete `<body>`.
+- Parse book content only with `book.parse_xml` / `parse_content` / `get_doc`: they refuse nesting past
+  `MAX_DEPTH` with `TooDeep` (an `XMLSyntaxError`).
+- Book text goes through `xmlutil.numeric_entities` before parsing; text written into the tree drops
+  characters XML can't hold (`textutil.NOT_XML`), or lxml raises ValueError.
+- Page titles, contents labels and the package title, authors and language are **meta paragraphs**: only
+  `meta_ok` checkers run on them, and `book.paragraphs()` skips them.
+- When two findings overlap, the checker with the higher `priority` wins.
+- Test `op in issues.TEXT_OPS`, never `== Op.REPLACE`. An unknown op is never guessed: it changes nothing.
+- Applying the default fixes and scanning again must find nothing ticked
+  (`tests/component/fixing/test_fix_quality.py`).
+- Saving in place checks `file_stamp` against the one taken when the book was read.
+- File names come from `filenames.scratch()`, `fit()` and `side_file()` (never `path.name + "..."`), and
+  moves compare with `filenames.same_file`, never case-insensitively.
+- Every change to a library folder runs inside `locks.folder_lock(folder)`.
+- `session/` never imports Textual: jobs report through `Progress`, results come back as `Report`s (show
+  `severity=report.level`). `WorkScreen` dismisses itself when its worker succeeds, never from the thread.
+- In the UI name books with `shown_name(path)` or `with_format(path)`, never `path.name`.
+- Labels, table cells, checkboxes and border titles read markup: wrap book, file or user text in
+  `rich.text.Text(...)`.
+- Footers must fit 80 columns. Every app subclasses `SiftApp`, whose CSS outranks a widget's `DEFAULT_CSS`.
 
 ## Verifying on real books
 

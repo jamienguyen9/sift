@@ -399,91 +399,110 @@ class StraightQuotes(Checker):
             doubles += c == '"'
             prev = t[i - 1] if i else V_BREAK
             nxt = t[i + 1] if i + 1 < len(t) else V_BREAK
-            at_open = prev.isspace() or prev in self.OPENERS or prev == V_OBJECT
-            if prev in DASHES:
-                at_open = not (nxt.isspace() or nxt in self.CLOSE_NEXT)
+            at_open = self._opens(prev, nxt)
             default = self.majority_curly
             if prev.isdigit():  # 5'10", 6' tall: primes, not quotes
-                if c == "'" and nxt.isalpha():
-                    r, key = "’", "apostrophe after a number ('80's')"
-                elif c == '"' and self.FEET.search(t, max(0, i - 6), i):
-                    r, key = "″", "inch mark after feet ('5′10″')"
-                elif c == "'" and (nxt.isdigit() or nxt.isspace() or nxt == V_BREAK):
-                    r, key = "′", "possible foot/minute mark after a number"
-                elif c == '"':
-                    r, key = "”", "closing double quote after a number"
-                else:
-                    r, key = "’", "closing single quote after a number"
+                r, key = self._after_digit(t, i, c, nxt)
                 if listed:
                     yield Finding(i, i + 1, r, key + " (ambiguous)", "Quote next to a number", default=False)
                 continue
             edge = i == first < last  # opens the paragraph: a space after it is QuoteSpacing's
+            found: Finding | tuple[str, str] | None
             if c == '"':
-                if at_open and 0 < i == last:
-                    at_open = False  # the last mark closes (a space before it is QuoteSpacing's)
-                elif at_open and not edge and (nxt.isspace() or nxt == V_BREAK):
-                    j = i
-                    while j > 0 and t[j - 1] in " \u00a0":
-                        j -= 1
-                    if j and t[j - 1] in self.CLOSE_AFTER and doubles % 2 == 0 and total % 2 == 0:
-                        yield Finding(  # 'me! " Klein shouted': the second quote of a pair closes
-                            j,
-                            i + 1,
-                            "”" if self.majority_curly or bulk else '"',
-                            "space before a closing quote",
-                            "The quote closes the one opened earlier in the paragraph; the space goes.",
-                        )
-                        continue
-                    k = i + 1
-                    while k < len(t) and t[k] in " \u00a0":
-                        k += 1
-                    if k < len(t) and (t[k].isalnum() or t[k] in ".…") and doubles % 2 and total % 2 == 0:
-                        yield Finding(  # 'sigh. " Let him come': the first quote of a pair opens
-                            i,
-                            k,
-                            "“" if self.majority_curly or bulk else '"',
-                            "space after an opening quote",
-                            "The quote opens a pair closed later in the paragraph; the space goes.",
-                        )
-                        continue
-                    if listed:
-                        yield Finding(
-                            i,
-                            i + 1,
-                            None,
-                            'isolated " surrounded by spaces',
-                            "Can't tell whether this opens or closes a quotation.",
-                        )
-                    continue
-                r = "“" if at_open else "”"
-                key = 'straight " → “ (opening)' if at_open else 'straight " → ” (closing)'
-            else:
-                if at_open and (nxt.isalnum() or (edge and nxt in " \u00a0")):  # "' What the…'" opens
-                    if self.SPACED_S.match(t, i - 1) and i > 1 and t[i - 2].isalpha():
-                        r = "’" if self.majority_curly or bulk else "'"  # 'Mr. Fool 's hand'
-                        yield Finding(i - 1, i + 1, r, "space before 's", "A possessive or 'it's' split by a space.")
-                        continue
-                    if nxt.isdigit() and self.QUOTED_NUMBER.match(t, i):
-                        r, key = "‘", "straight ' → ‘ (opening single quote)"
-                    elif nxt.isdigit() or self.ELISIONS.match(t, i + 1):
-                        r, key = "’", "straight ' → ’ (leading apostrophe: 'tis, 'em, '90s)"
-                    elif self.H_DROPS.match(t, i + 1):
-                        if listed:
-                            yield Finding(
-                                i,
-                                i + 1,
-                                "’",
-                                "straight ' → ’ (dropped h: 'ello / opening quote?)",
-                                self.hint,
-                                default=False,
-                            )
-                        continue
-                    else:
-                        r, key = "‘", "straight ' → ‘ (opening single quote)"
+                closes = at_open and 0 < i == last  # the last mark closes (a space before it is QuoteSpacing's)
+                if at_open and not closes and not edge and (nxt.isspace() or nxt == V_BREAK):
+                    found = self._spaced_double(t, i, doubles, total, bulk)
+                elif at_open and not closes:
+                    found = "“", 'straight " → “ (opening)'
                 else:
-                    r, key = "’", "straight ' → ’ (apostrophe / closing)"
+                    found = "”", 'straight " → ” (closing)'
+            else:
+                found = self._single(t, i, nxt, at_open, edge, bulk)
+            if found is None or isinstance(found, Finding):  # a Finding is a tuple too: test it first
+                if found:
+                    yield found
+                continue
+            r, key = found
             if plain:
                 yield Finding(i, i + 1, r, key, self.hint, default=default or bulk)
+
+    def _opens(self, prev: str, nxt: str) -> bool:
+        """Whether a quote between these two characters opens a quotation."""
+        if prev in DASHES:
+            return not (nxt.isspace() or nxt in self.CLOSE_NEXT)
+        return prev.isspace() or prev in self.OPENERS or prev == V_OBJECT
+
+    def _after_digit(self, t: str, i: int, c: str, nxt: str) -> tuple[str, str]:
+        """A quote after a number: (replacement, group)."""
+        if c == "'" and nxt.isalpha():
+            r, key = "’", "apostrophe after a number ('80's')"
+        elif c == '"' and self.FEET.search(t, max(0, i - 6), i):
+            r, key = "″", "inch mark after feet ('5′10″')"
+        elif c == "'" and (nxt.isdigit() or nxt.isspace() or nxt == V_BREAK):
+            r, key = "′", "possible foot/minute mark after a number"
+        elif c == '"':
+            r, key = "”", "closing double quote after a number"
+        else:
+            r, key = "’", "closing single quote after a number"
+        return r, key
+
+    def _spaced_double(self, t: str, i: int, doubles: int, total: int, bulk: bool) -> Optional[Finding]:
+        """A double quote with a space each side: which side it belongs to, if the pairing says."""
+        j = i
+        while j > 0 and t[j - 1] in " \u00a0":
+            j -= 1
+        if j and t[j - 1] in self.CLOSE_AFTER and doubles % 2 == 0 and total % 2 == 0:
+            return Finding(  # 'me! " Klein shouted': the second quote of a pair closes
+                j,
+                i + 1,
+                "”" if self.majority_curly or bulk else '"',
+                "space before a closing quote",
+                "The quote closes the one opened earlier in the paragraph; the space goes.",
+            )
+        k = i + 1
+        while k < len(t) and t[k] in " \u00a0":
+            k += 1
+        if k < len(t) and (t[k].isalnum() or t[k] in ".…") and doubles % 2 and total % 2 == 0:
+            return Finding(  # 'sigh. " Let him come': the first quote of a pair opens
+                i,
+                k,
+                "“" if self.majority_curly or bulk else '"',
+                "space after an opening quote",
+                "The quote opens a pair closed later in the paragraph; the space goes.",
+            )
+        if bulk:
+            return None
+        return Finding(
+            i,
+            i + 1,
+            None,
+            'isolated " surrounded by spaces',
+            "Can't tell whether this opens or closes a quotation.",
+        )
+
+    def _single(
+        self, t: str, i: int, nxt: str, at_open: bool, edge: bool, bulk: bool
+    ) -> Finding | tuple[str, str] | None:
+        """A single quote: a finding to list, the plain (replacement, group), or nothing."""
+        if at_open and (nxt.isalnum() or (edge and nxt in " \u00a0")):  # "' What the…'" opens
+            if self.SPACED_S.match(t, i - 1) and i > 1 and t[i - 2].isalpha():
+                r = "’" if self.majority_curly or bulk else "'"  # 'Mr. Fool 's hand'
+                return Finding(i - 1, i + 1, r, "space before 's", "A possessive or 'it's' split by a space.")
+            if nxt.isdigit() and self.QUOTED_NUMBER.match(t, i):
+                r, key = "‘", "straight ' → ‘ (opening single quote)"
+            elif nxt.isdigit() or self.ELISIONS.match(t, i + 1):
+                r, key = "’", "straight ' → ’ (leading apostrophe: 'tis, 'em, '90s)"
+            elif self.H_DROPS.match(t, i + 1):
+                if bulk:
+                    return None
+                return Finding(
+                    i, i + 1, "’", "straight ' → ’ (dropped h: 'ello / opening quote?)", self.hint, default=False
+                )
+            else:
+                r, key = "‘", "straight ' → ‘ (opening single quote)"
+        else:
+            r, key = "’", "straight ' → ’ (apostrophe / closing)"
+        return r, key
 
 
 @register

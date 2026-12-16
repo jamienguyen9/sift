@@ -14,7 +14,7 @@ from sift import cli, session
 from sift.device.reader import KOBO_ENV
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata, with_changes
-from sift.session import ReviewResult
+from sift.session import ReviewResult, sending
 from sift.tui.app import FixerApp
 from sift.tui.library import LibraryApp
 from sift.tui.metadata import MetadataApp
@@ -156,7 +156,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    monkeypatch.setattr(session, "eject", lambda k: (True, "KOBOeReader ejected. You can unplug it."))
+    monkeypatch.setattr(sending, "eject", lambda k: (True, "KOBOeReader ejected. You can unplug it."))
 
     def review(self):
         s = session.scan_book(self.src, self.options)
