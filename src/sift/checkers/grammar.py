@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import time
 from collections import defaultdict
+from typing import Any, Iterator
 
 from sift.checkers.base import GRAMMAR, Checker, register
 from sift.clean.issues import Finding
@@ -100,7 +101,7 @@ class Grammar(Checker):
                 pass
 
     @staticmethod
-    def _chunks(paras: list[Paragraph], limit: int = 18_000):
+    def _chunks(paras: list[Paragraph], limit: int = 18_000) -> Iterator[tuple[str, list[int], list[Paragraph]]]:
         """Join paragraphs into text chunks small enough for one request."""
         buf: list[str] = []
         starts: list[int] = []
@@ -117,10 +118,10 @@ class Grammar(Checker):
         if buf:
             yield "\n\n".join(buf), starts, ps
 
-    def _map(self, m, chunk: str, starts: list[int], paras: list[Paragraph], cfg: Config) -> None:
+    def _map(self, m: Any, chunk: str, starts: list[int], paras: list[Paragraph], cfg: Config) -> None:
         """Turn one LanguageTool match back into a Finding on its paragraph."""
 
-        def g(snake: str, camel: str):  # language_tool_python 3.x vs 2.x names
+        def g(snake: str, camel: str) -> Any:  # language_tool_python 3.x vs 2.x names
             return getattr(m, snake, getattr(m, camel, None))
 
         rule, length = g("rule_id", "ruleId"), g("error_length", "errorLength")

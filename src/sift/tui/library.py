@@ -29,6 +29,7 @@ from sift.session import (
     BatchRequest,
     BringRequest,
     Cancelled,
+    Progress,
     Report,
     ReviewResult,
     Scanned,
@@ -369,9 +370,11 @@ class LibraryApp(SiftApp[None]):
         )
         self.push_screen(job, self._batch_done)
 
-    def _batch_done(self, result) -> None:
+    def _batch_done(self, result: Optional[tuple[str, list[str]] | Failed]) -> None:
         self.marked.clear()
         self.refresh_list()
+        if result is None:  # Textual's type allows it; a WorkScreen always closes with a value
+            return  # pragma: no cover
         if isinstance(result, Failed):
             self.notify(f"The batch stopped: {result.error!r}", severity="error", timeout=12)
             return
@@ -442,7 +445,9 @@ class LibraryApp(SiftApp[None]):
         )
         self.push_screen(job, lambda result: self._scanned(path, result))
 
-    def _scanned(self, path: Path, result) -> None:
+    def _scanned(self, path: Path, result: Optional[Scanned | Failed]) -> None:
+        if result is None:  # Textual's type allows it; a WorkScreen always closes with a value
+            return  # pragma: no cover
         if isinstance(result, Failed) and isinstance(result.error, Cancelled):
             self.notify(f"Stopped opening {shown_name(path)}.")
             return
@@ -527,7 +532,7 @@ class LibraryApp(SiftApp[None]):
             return
         options = replace(self.options, update=str(path))
 
-        def scan(progress) -> Scanned:
+        def scan(progress: Progress) -> Scanned:
             s = scan_book(new, options, progress, self.defaults)
             s.stamp = file_stamp(path)  # saving replaces the library book: it must not change meanwhile
             return s
@@ -668,8 +673,7 @@ class LibraryApp(SiftApp[None]):
             report = join_in_library(plan, title, stamps)
         except Exception as e:  # a bug must not leave the library stuck on "still working"
             report = Report(f"Join failed, nothing was changed: {e!r}", "error")
-        self.call_from_thread(self._job_done, report)
-        self.marked.clear()
+        self.call_from_thread(self._job_done, report)  # its refresh forgets the parts moved to old/
 
     # Send to your reader
 

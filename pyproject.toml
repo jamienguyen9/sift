@@ -8,6 +8,7 @@ version = "0.5.0"
 description = "Find and fix text problems in EPUB files, review them in a terminal UI, export EPUB or KEPUB."
 readme = "README.md"
 requires-python = ">=3.11"
+classifiers = ["Operating System :: POSIX :: Linux"]  # the only platform CI tests
 # Minimum versions are the oldest releases with no known vulnerabilities (checked with
 # pip-audit, December 2026). Never lower one without checking; after a new CVE, raise it here (CVE in
 # a comment), run `uv lock`, and add a flake.nix securityUpdates entry if nixpkgs lags behind.
@@ -75,6 +76,8 @@ markers = [
 files = ["src"]
 python_version = "3.11"
 warn_unused_ignores = true
+check_untyped_defs = true                  # also check functions without annotations
+disallow_incomplete_defs = true            # annotate a function fully or not at all
 
 [[tool.mypy.overrides]]                    # libraries without type information
 module = ["lxml.*", "fontTools.*", "spellchecker.*", "spylls.*", "language_tool_python.*"]

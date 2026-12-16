@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable, Iterable, Optional, cast
 from lxml import etree
 
 from sift.clean.headings import clean_heading, label_target
-from sift.clean.issues import TEXT_OPS, Issue, Op
+from sift.clean.issues import TEXT_OPS, Finding, Issue, Op
 from sift.clean.notes import note_body
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
@@ -270,11 +270,13 @@ def _expand_quotes(choice: Issue, book: EpubBook, by_para: dict[int, tuple[Parag
                 del by_para[id(para)]
 
 
-def _curl_inside(edit: Issue, quote, text: str) -> Issue:
+def _curl_inside(edit: Issue, quote: Finding, text: str) -> Issue:
     """Curl a quote inside another fix ('"Damnation.â€™' -> '“Damnation.’') when that fix keeps
     the text before it as it was; else leave the fix alone."""
     rep, s = edit.f.replacement, edit.f.start
-    if edit.custom is not None or edit.f.op not in TEXT_OPS or rep is None or quote.end - quote.start != 1:
+    if edit.custom is not None or edit.f.op not in TEXT_OPS or rep is None or quote.replacement is None:
+        return edit
+    if quote.end - quote.start != 1:
         return edit
     o = quote.start - s
     if rep[:o] != text[s : quote.start] or rep[o : o + 1] != text[quote.start]:

@@ -10,6 +10,7 @@ from sift.checkers.base import OCR, Checker, RegexChecker, register
 from sift.checkers.hidden_text import zero_width_spam
 from sift.clean.issues import Finding, Op
 from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url, squash
+from sift.epub.book import Paragraph
 from sift.epub.xmlutil import local, special_context
 
 MOJIBAKE_RX = re.compile("[À-ï][\u0080-\u009f]|[ÂÃ][\u00a0-¿]|(?:[Ð-ï][¡-¿]){2,}")
@@ -354,6 +355,6 @@ class LostText(Checker):
             if not para.touches_virtual(m.start(1), m.end(1) + 1) and t[m.end(1) : m.end(1) + 3] != ", ,":
                 yield self._note(para, m.start(1), m.end(1), f"nothing after “{m.group(0).strip()}”")
 
-    def _note(self, para, s: int, e: int, what: str) -> Finding:
+    def _note(self, para: Paragraph, s: int, e: int, what: str) -> Finding:
         around = squash(para.text[max(0, s - 40) : e + 30])
         return Finding(s, e, None, self.KEY, f"{what}: “…{around}…”. Compare with the source", op=Op.NOTE)

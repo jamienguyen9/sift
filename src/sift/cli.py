@@ -7,13 +7,13 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress, TaskID
 
-from sift import session
+from sift import __version__, session
 from sift.clean.cache import clear_cache
 from sift.clean.issues import IssueGroup
 from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
@@ -29,6 +29,9 @@ from sift.epub.split import DEFAULT_PATTERN, SplitError, plan_volumes, read_cont
 from sift.epub.writer import output_path, write_epub
 from sift.files.locks import unregister
 from sift.files.settings import forget_library, get_library, load_defaults, set_library
+
+if TYPE_CHECKING:
+    from sift.tui.base import SiftApp
 from sift.session import (
     Report,
     Scanned,
@@ -107,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
         "with --fonts: install them on the Kobo",
     )
     ap.add_argument("--dir", help="set the library folder and open the browser")
+    ap.add_argument("--version", action="version", version=f"sift {__version__}")
     ap.add_argument("--forget-dir", action="store_true", help="forget the saved library folder")
     ap.add_argument("--meta", action="store_true", help="edit the book's metadata only (opens a form)")
     ap.add_argument(
@@ -520,7 +524,7 @@ def split_one(src: Path, a: argparse.Namespace) -> int:
     return 0
 
 
-def leave_if_abandoned(app) -> None:
+def leave_if_abandoned(app: SiftApp) -> None:
     """End the process now if the user quit during a stuck scan (it would wait for that thread)."""
     if app.abandoned:
         sys.stdout.flush()

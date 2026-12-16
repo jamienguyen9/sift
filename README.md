@@ -44,7 +44,7 @@ Names, dialect, verse and scene breaks are never changed unless you tick them. T
 
 ## Install
 
-You need Python 3.11 or newer.
+Sift runs on Linux and needs Python 3.11 or newer. macOS and Windows are not supported yet.
 
 ```bash
 git clone https://github.com/jamienguyen9/sift.git

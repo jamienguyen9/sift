@@ -6,6 +6,8 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import sift
 from samples import CH1, make_chapters_epub, make_epub, make_meta_epub
 from sift import cli, session
@@ -223,7 +225,15 @@ def test_command_line_starts_without_loading_the_ui():
 
 def test_version_matches_pyproject():
     project = tomllib.loads((Path(__file__).parents[3] / "pyproject.toml").read_text())["project"]
-    assert project["name"] == "sift" and project["version"] == sift.__version__
+    assert project["name"] == "sift"
+    assert project["version"] == sift.__version__, "reinstall (uv sync) after changing the version"
+
+
+def test_version_option(capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0
+    assert capsys.readouterr().out == f"sift {sift.__version__}\n"
 
 
 def test_report_context_shows_names_and_sentences(tmp_path, capsys):

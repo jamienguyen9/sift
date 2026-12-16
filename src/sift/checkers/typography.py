@@ -149,7 +149,6 @@ class RepeatedWord(Checker):
         "shh",
         "ow",
         "ouch",
-        "tsk",
         "rah",
         "nah",
         "nope",

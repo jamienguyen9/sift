@@ -470,7 +470,7 @@ def apply_metadata(book: EpubBook, meta: BookMeta) -> list[str]:
     meta.authors, meta.subjects = clean(meta.authors), clean(meta.subjects)
     changes = []
 
-    def changed(label: str, before, after) -> bool:
+    def changed(label: str, before: object, after: object) -> bool:
         if before != after:
             changes.append(f"{label}: {before or '(empty)'} → {after or '(empty)'}")
             return True

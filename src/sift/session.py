@@ -729,6 +729,8 @@ def _bring_one(
             return "failed"
         warning = write_log(side_file(archived, ".changes.json"), outcome)
         lines.append(f"OK      {with_format(final)}: {summary(outcome)}")
+        if outcome.problem:
+            lines.append(f"        made with the {outcome.how}")
         if other is not None:
             lines.append(f"        the older {with_format(other)} was moved to {OLD_DIR}/")
         if warning:
