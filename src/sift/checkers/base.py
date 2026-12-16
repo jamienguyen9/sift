@@ -46,7 +46,7 @@ class RegexChecker(Checker):
     rx: re.Pattern
     sees_hidden = False  # True: match on the raw text (checks that look for invisible characters)
 
-    def fix(self, m: re.Match, para: Paragraph):
+    def fix(self, m: re.Match, para: Paragraph) -> Optional[tuple]:
         raise NotImplementedError
 
     def check(self, para: Paragraph) -> Iterator[Finding]:

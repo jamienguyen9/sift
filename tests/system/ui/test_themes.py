@@ -122,11 +122,11 @@ async def test_settings_previews_and_cancel_restores():
 
 def test_cli_themes(capsys):
     save_defaults(Defaults(theme="nord"))
-    assert cli.main(["--themes"]) == 0
+    assert cli.main(["themes"]) == 0
     out = capsys.readouterr().out
     assert "* nord  (current)" in out and "lantern" in out and "not created yet" in out
     themes_file().write_text('[x]\nbackground = "#000"\n')
-    assert cli.main(["--themes"]) == 1
+    assert cli.main(["themes"]) == 1
     assert "needs at least primary" in capsys.readouterr().err
     assert cli.main(["--theme", "nope"]) == 2
 

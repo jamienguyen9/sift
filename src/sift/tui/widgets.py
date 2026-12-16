@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
+from typing import Any
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -11,10 +11,7 @@ from textual.widgets import Button as TextualButton
 from textual.widgets import Checkbox as TextualCheckbox
 from textual.widgets import Label
 
-try:
-    VERSION = version("sift")
-except PackageNotFoundError:  # running from a checkout that isn't installed
-    from sift import __version__ as VERSION
+from sift import __version__ as VERSION
 
 
 class AppHeader(Horizontal):
@@ -48,7 +45,7 @@ class Button(TextualButton):
     }
     """
 
-    def __init__(self, *args, compact: bool = True, **kwargs) -> None:
+    def __init__(self, *args: Any, compact: bool = True, **kwargs: Any) -> None:
         super().__init__(*args, compact=compact, **kwargs)
         self.set_class(self.variant == "default", "-plain")  # Textual gives plain buttons no class
 

@@ -127,7 +127,7 @@ class MetadataScreen(ModalScreen[Optional[BookMeta]]):
 
 
 class MetadataApp(SiftApp[Optional[BookMeta]]):
-    """Stand-alone editor for `sift book.epub --meta`."""
+    """Stand-alone editor for `sift meta book.epub`."""
 
     def __init__(self, meta: BookMeta, name: str) -> None:
         super().__init__()

@@ -8,7 +8,7 @@ import re
 from typing import Optional
 
 from sift.common.textutil import DASHES, squash
-from sift.epub.book import Paragraph
+from sift.epub.book import ContentDoc, EpubBook, Paragraph
 from sift.epub.prune import resolve
 from sift.epub.split import chapter_number
 from sift.epub.xmlutil import local
@@ -49,7 +49,7 @@ def clean_heading(text: str) -> str:
     return NOTE_RX.sub("", DOUBLE_SEP_RX.sub(one_separator, squash(text))).strip()
 
 
-def chapter_heading(doc) -> Optional[Paragraph]:
+def chapter_heading(doc: ContentDoc) -> Optional[Paragraph]:
     """The chapter's title heading: a plain heading among its first few paragraphs."""
     return next((p for p in doc.paragraphs[:5] if is_heading(p) and not p.virtual), None)
 
@@ -63,7 +63,7 @@ def label_link(p: Paragraph) -> Optional[str]:
     return content.get("src") if content is not None else None
 
 
-def label_target(book, label: Paragraph, by_href: Optional[dict] = None) -> Optional[Paragraph]:
+def label_target(book: EpubBook, label: Paragraph, by_href: Optional[dict] = None) -> Optional[Paragraph]:
     """The heading of the chapter a contents label points to (by_href: docs by path, if built)."""
     href = label_link(label)
     target = resolve(posixpath.dirname(label.doc.href), href) if href else None

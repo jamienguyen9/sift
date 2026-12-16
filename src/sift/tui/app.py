@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, Union
 
+from sift.clean.issues import IssueGroup
 from sift.common.config import Config
 from sift.common.filenames import shown_name
+from sift.epub.book import EpubBook
 from sift.session import Cancelled, ReviewResult, Scanned, ScanOptions, scan_book
 from sift.tui.base import SiftApp
 from sift.tui.progress import Failed, WorkScreen
@@ -22,8 +24,8 @@ class FixerApp(SiftApp[Result]):
 
     def __init__(
         self,
-        book=None,
-        sections=None,
+        book: Optional[EpubBook] = None,
+        sections: Optional[dict[str, list[IssueGroup]]] = None,
         markup: str = "",
         *,
         scanned: Optional[Scanned] = None,
@@ -32,6 +34,7 @@ class FixerApp(SiftApp[Result]):
     ) -> None:
         super().__init__()
         if scanned is None and book is not None:
+            sections = sections or {}
             issues = [i for gs in sections.values() for g in gs for i in g.issues]
             scanned = Scanned(book, Config(), issues, sections, markup)
         self.scanned, self.src, self.options = scanned, src, options or ScanOptions()
@@ -52,7 +55,9 @@ class FixerApp(SiftApp[Result]):
         )
         self.push_screen(job, self._scanned)
 
-    def _scanned(self, result) -> None:
+    def _scanned(self, result: Optional[Scanned | Failed]) -> None:
+        if result is None:  # Textual's type allows it; a WorkScreen always closes with a value
+            return  # pragma: no cover
         if isinstance(result, Failed) and isinstance(result.error, Cancelled):
             self.exit(None)  # stopped with Esc: nothing changed
             return

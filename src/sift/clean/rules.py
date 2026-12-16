@@ -10,11 +10,16 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Collection, Optional
+from typing import TYPE_CHECKING, Any, Collection, Iterable, Iterator, Optional
 
 from sift.common.config import config_dir
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.textutil import ZERO_WIDTH_RX
+
+if TYPE_CHECKING:
+    from sift.epub.book import EpubBook
+
+Para = tuple[str, str, bool, Collection[int]]  # (where, text, is_title, virtual offsets)
 
 sre_parse: Optional[ModuleType]
 try:
@@ -143,7 +148,7 @@ def nested_repeat(pattern: str) -> bool:
     return _nested(items, False, sre_parse)
 
 
-def _nested(items, inside: bool, sp: ModuleType) -> bool:
+def _nested(items: Iterable[tuple[Any, Any]], inside: bool, sp: ModuleType) -> bool:
     for op, av in items:
         if op in (sp.MAX_REPEAT, sp.MIN_REPEAT):
             low, high, sub = av
@@ -284,7 +289,7 @@ def write_example() -> Path:
 # Trying rules on a whole book
 
 
-def book_paragraphs(book):
+def book_paragraphs(book: EpubBook) -> Iterator[Para]:
     """(where, text, is_title, virtual offsets) for every paragraph of a loaded EpubBook."""
     for doc in book.docs:
         for p in doc.paragraphs:
@@ -302,7 +307,9 @@ class RuleReport:
     examples: list[str] = field(default_factory=list)  # a few "where: …before [old → new] after…"
 
 
-def report(rules: list[Rule], title: str, file_name: str, paragraphs, max_examples: int = 3) -> list[RuleReport]:
+def report(
+    rules: list[Rule], title: str, file_name: str, paragraphs: Iterable[Para], max_examples: int = 3
+) -> list[RuleReport]:
     """Count each rule's matches in paragraphs, given as (where, text, is_title, virtual offsets):
     the same matches the scan offers."""
     reports = [RuleReport(r, r.applies_to(title, file_name)) for r in rules]

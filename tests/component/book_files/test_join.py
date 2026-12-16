@@ -346,7 +346,7 @@ def test_a_made_cover_page_links_an_image_name_with_a_space(tmp_path):
 
 
 def test_a_broken_contents_file_is_a_join_error(tmp_path):
-    """Callers report JoinError; a raw XMLSyntaxError ended --join in a traceback."""
+    """Callers report JoinError; a raw XMLSyntaxError ended sift join in a traceback."""
     import zipfile
 
     src = make_part_epub(tmp_path / "src.epub", 1, 3)

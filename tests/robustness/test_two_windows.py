@@ -7,7 +7,6 @@ import subprocess
 import sys
 import textwrap
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -66,15 +65,26 @@ def test_another_process_waits_for_the_lock(tmp_path):
 
 
 def test_lock_is_reentrant_but_other_threads_wait(tmp_path):
-    order = []
+    tries = []
+
+    def other_thread() -> None:
+        try:
+            with folder_lock(tmp_path, wait=0):
+                tries.append("got it")
+        except FolderBusy:
+            tries.append("busy")
+
+    def try_from_another_thread() -> None:
+        t = threading.Thread(target=other_thread)
+        t.start()
+        t.join(timeout=5)
+
     with folder_lock(tmp_path):
         with folder_lock(tmp_path):  # e.g. clean, then rename, in one save
-            t = threading.Thread(target=lambda: (folder_lock(tmp_path).__enter__(), order.append("thread")))
-            t.start()
-            time.sleep(0.3)
-            order.append("main")
-    t.join(timeout=5)
-    assert order == ["main", "thread"]
+            try_from_another_thread()
+        try_from_another_thread()  # still held by the outer turn
+    try_from_another_thread()
+    assert tries == ["busy", "busy", "got it"]
 
 
 def test_two_processes_renaming_to_the_same_name_lose_nothing(tmp_path):
@@ -119,12 +129,12 @@ def test_windows_know_about_each_other(tmp_path):
     lib.mkdir()
     other = other_process(
         f"""
-        import time
+        import sys
         from pathlib import Path
         from sift.files.locks import register
         register(Path({str(lib)!r}))
         print("open", flush=True)
-        time.sleep(3)
+        sys.stdin.readline()  # stays open until the test kills it
         """
     )
     assert other.stdout.readline().strip() == "open"

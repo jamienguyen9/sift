@@ -175,7 +175,7 @@ def test_scan_works_when_the_cache_folder_is_unusable(tmp_path, monkeypatch, cap
     (tmp_path / "blocked").write_text("a file where the cache folder should be")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "blocked"))
     src = make_epub(tmp_path / "c.epub")
-    assert cli.main([str(src), "--report-only", "--no-spelling"]) == 0
+    assert cli.main(["report", str(src), "--no-spelling"]) == 0
     assert "== " in capsys.readouterr().out
 
 
@@ -364,7 +364,7 @@ def test_rule_after_a_line_break_is_offered_and_applied(tmp_path):  # BUG-005
     tl_note = rules(EXAMPLE)[:1]
     issues = found(scan(book, Config(lang="en", spelling=False, rules=tl_note)), "user_rule")
     assert [i.original for i in issues] == ["[TL: a note] ", " [TL: b]"]
-    assert report(tl_note, "T", "br.epub", book_paragraphs(book))[0].count == len(issues)  # --test-rules agrees
+    assert report(tl_note, "T", "br.epub", book_paragraphs(book))[0].count == len(issues)  # sift rules agrees
     apply_fixes(issues, book)
     write_epub(book, tmp_path / "out.epub")
     text = chapter(tmp_path / "out.epub")

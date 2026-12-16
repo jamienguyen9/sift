@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Iterator, TypeVar
+from typing import Any, Iterator, TypeVar
 
 from textual.app import App, SystemCommand
 from textual.binding import Binding
@@ -27,7 +27,7 @@ class SiftApp(App[R]):
     abandoned = False  # quit while a read-only job was stuck: the process must not wait for it
     LEVELS = {"warning": "Warning: ", "error": "Error: "}  # in words, not just colour
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.history: list[str] = []  # every notification so far, for l
 
@@ -51,7 +51,7 @@ class SiftApp(App[R]):
             return
         await super().action_quit()
 
-    def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:
+    def notify(self, message: str, *, markup: bool = False, **kwargs: Any) -> None:
         """Messages quote book titles and file names, so "[...]" in them is never markup.
         Each is also kept, so l can show it again after its toast is gone."""
         level = self.LEVELS.get(kwargs.get("severity", "information"), "")

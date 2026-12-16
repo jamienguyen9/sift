@@ -237,7 +237,6 @@ FOREIGN_PIECES = {
     "dono",
     "nii",
     "onii",
-    "nee",
     "hyung",
     "unnie",
     "gras",

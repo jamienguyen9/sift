@@ -11,7 +11,7 @@ from sift.epub.join import plan_join
 from sift.files.library import file_stamp
 from sift.session import join_in_library
 from sift.tui.join import JoinScreen
-from sift.tui.library import LibraryApp
+from sift.tui.library import MARK, LibraryApp
 
 
 async def test_library_joins_the_marked_books(tmp_path):
@@ -53,3 +53,25 @@ def test_join_in_library_refuses_a_part_changed_meanwhile(tmp_path):
     report = join_in_library(plan, "Long Road", stamps)
     assert report.failed and "changed" in report.text
     assert sorted(p.name for p in tmp_path.glob("*.epub")) == ["a.epub", "b.epub"] and not (tmp_path / "old").exists()
+
+
+async def test_a_failed_join_keeps_the_marks_it_shows(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    a = make_part_epub(lib / "Long Road 1.epub", 1, 3)
+    b = make_part_epub(lib / "Long Road 2.epub", 4, 6)
+    app = LibraryApp(lib)
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("a", "j")
+        await pilot.pause()
+        assert isinstance(app.screen, JoinScreen)
+        b.write_bytes(b.read_bytes() + b"\0")  # another program saved a part meanwhile: the join is refused
+        await pilot.press("ctrl+s")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        table = app.query_one(DataTable)
+        shown = {Path(k.value) for k in table.rows if table.get_row(k)[0] == MARK}
+        assert shown == app.marked == {a, b}  # still marked, as the list shows, ready to try again
+        await pilot.press("q")
+    assert not (lib / "old").exists()

@@ -1,8 +1,10 @@
-"""Unattended cleaning from the command line: --auto, --skip and --to-kobo."""
+"""Unattended cleaning from the command line: sift clean --auto, --skip and --to-reader."""
 
 from __future__ import annotations
 
 import json
+
+import pytest
 
 from samples import CH1, make_epub
 from sift import cli, session
@@ -21,7 +23,9 @@ def test_auto_several_files(tmp_path, capsys):
         FixerApp.run = monkey_review
     assert (tmp_path / "One.fixed.kepub.epub").exists() and (tmp_path / "Two.fixed.kepub.epub").exists()
     assert cli.main([str(books[0]), str(books[1])]) == 2  # several files need --auto
-    assert cli.main(["--auto"]) == 2
+    with pytest.raises(SystemExit) as stop:  # no book: the library, which has no --auto
+        cli.main(["--auto"])
+    assert stop.value.code == 2
     assert cli.main([str(tmp_path / "nope.epub"), "--auto"]) == 2
     assert "add --auto" in capsys.readouterr().err
 
@@ -41,7 +45,7 @@ def test_auto_to_kobo_copies_and_ejects_once(tmp_path, monkeypatch, capsys):
     ejected = []
     monkeypatch.setattr(session, "eject", lambda kobo: (ejected.append(kobo) or True, "ejected."))
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
-    assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-kobo"]) == 0
+    assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-reader"]) == 0
     assert {p.name for p in root.glob("*.epub")} == {"a.kepub.epub", "b.kepub.epub"} and len(ejected) == 1
     out = capsys.readouterr().out
     assert "Copied a to" in out and "Copied b to" in out  # which book, every time
@@ -49,8 +53,8 @@ def test_auto_to_kobo_copies_and_ejects_once(tmp_path, monkeypatch, capsys):
         tmp_path / "a.fixed.kepub.epub"
     ).exists()  # local format stays
     monkeypatch.setenv(KOBO_ENV, str(tmp_path / "gone"))
-    assert cli.main([str(a), "--auto", "--no-spelling", "--to-kobo"]) == 2
-    assert cli.main([str(a), "--to-kobo"]) == 2  # needs --auto
+    assert cli.main([str(a), "--auto", "--no-spelling", "--to-reader"]) == 2
+    assert cli.main([str(a), "--to-reader"]) == 2  # needs --auto
 
 
 def test_a_failed_copy_is_an_error_and_the_kobo_is_still_ejected(tmp_path, monkeypatch, capsys):
@@ -68,7 +72,7 @@ def test_a_failed_copy_is_an_error_and_the_kobo_is_still_ejected(tmp_path, monke
 
     monkeypatch.setattr(session, "send", flaky)
     a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
-    assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-kobo"]) == 1
+    assert cli.main([str(a), str(b), "--auto", "--no-spelling", "--to-reader"]) == 1
     assert "no space left" in capsys.readouterr().err and len(ejected) == 1  # a was copied, so eject it
 
 

@@ -1,3 +1,8 @@
 """Sift: find and fix text problems in EPUB files, with a terminal UI."""
 
-__version__ = "0.5.0"  # keep in step with pyproject.toml
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("sift")  # pyproject.toml holds the only copy
+except PackageNotFoundError:  # running from a checkout that isn't installed
+    __version__ = "unknown"

@@ -77,14 +77,14 @@ async def test_library_bad_book_is_left_alone(tmp_path):
 def test_dir_option_opens_library(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(LibraryApp, "run", lambda self: opened.append((self.folder, self.options.no_spelling)))
-    assert cli.main(["--dir", str(tmp_path), "--no-spelling"]) == 0
+    assert cli.main(["library", str(tmp_path), "--no-spelling"]) == 0
     assert opened == [(tmp_path.resolve(), True)] and get_library() == tmp_path.resolve()
 
 
 def test_forget_and_bad_dir(tmp_path, capsys):
     set_library(tmp_path)
-    assert cli.main(["--forget-dir"]) == 0 and get_library() is None
-    assert cli.main(["--dir", str(tmp_path / "nope")]) == 2
+    assert cli.main(["library", "--forget"]) == 0 and get_library() is None
+    assert cli.main(["library", str(tmp_path / "nope")]) == 2
 
 
 def test_batch_from_library(tmp_path):

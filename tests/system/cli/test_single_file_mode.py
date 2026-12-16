@@ -6,6 +6,8 @@ import json
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import sift
 from samples import CH1, make_chapters_epub, make_epub, make_meta_epub
 from sift import cli, session
@@ -81,7 +83,7 @@ async def test_single_file_app_scans_then_reviews(tmp_path):
 def test_set_writes_fixed_copy(tmp_path, capsys):
     src = make_meta_epub(tmp_path / "Story.epub")
     before = src.read_bytes()
-    assert cli.main([str(src), "--set", "title=New", "--set", "authors=Ann & Bob"]) == 0
+    assert cli.main(["meta", str(src), "--set", "title=New", "--set", "authors=Ann & Bob"]) == 0
     assert src.read_bytes() == before  # the original is never changed in one-file mode
     meta = read_metadata(EpubBook(tmp_path / "Story.fixed.epub"))
     assert (meta.title, meta.authors) == ("New", ["Ann", "Bob"])
@@ -92,22 +94,24 @@ def test_set_writes_fixed_copy(tmp_path, capsys):
 
 def test_set_errors(tmp_path, capsys):
     src = make_meta_epub(tmp_path / "Story.epub")
-    assert cli.main([str(src), "--set", "colour=red"]) == 1
-    assert cli.main([str(src), "--set", "date=yesterday"]) == 1
+    assert cli.main(["meta", str(src), "--set", "colour=red"]) == 1
+    assert cli.main(["meta", str(src), "--set", "date=yesterday"]) == 1
     assert "Date must look like" in capsys.readouterr().err
-    assert cli.main([str(src), "--set", "title=Old Title"]) == 0  # same value: nothing written
+    assert cli.main(["meta", str(src), "--set", "title=Old Title"]) == 0  # same value: nothing written
     assert not (tmp_path / "Story.fixed.epub").exists()
-    assert cli.main(["--meta"]) == 2  # needs a book
+    with pytest.raises(SystemExit) as stop:  # needs a book
+        cli.main(["meta"])
+    assert stop.value.code == 2
 
 
 def test_meta_form(tmp_path, monkeypatch):
     src = make_meta_epub(tmp_path / "Story.epub")
     monkeypatch.setattr(MetadataApp, "run", lambda self: with_changes(self.meta, {"series": "Epic"}))
-    assert cli.main([str(src), "--meta"]) == 0
+    assert cli.main(["meta", str(src)]) == 0
     assert read_metadata(EpubBook(tmp_path / "Story.fixed.epub")).series == "Epic"
     monkeypatch.setattr(MetadataApp, "run", lambda self: None)  # cancelled
     (tmp_path / "Story.fixed.epub").unlink()
-    assert cli.main([str(src), "--meta"]) == 0
+    assert cli.main(["meta", str(src)]) == 0
     assert not (tmp_path / "Story.fixed.epub").exists()
 
 
@@ -132,17 +136,19 @@ def test_review_metadata_is_saved_with_fixes(tmp_path, monkeypatch):
 def test_chapters_and_split(tmp_path, capsys):
     src = make_chapters_epub(tmp_path / "Long Road.epub", n=12)
     before = src.read_bytes()
-    assert cli.main([str(src), "--chapters"]) == 0
+    assert cli.main(["chapters", str(src)]) == 0
     out = capsys.readouterr().out
     assert "12 chapters (numbers from the chapter titles)" in out and "     3  Chapter 3: Part 3" in out
-    assert cli.main([str(src), "--split", "1-6: Rise, 7-", "--split-title", "{title} Book {n}"]) == 0
+    assert cli.main(["split", str(src), "1-6: Rise, 7-", "--title", "{title} Book {n}"]) == 0
     assert src.read_bytes() == before  # one-file mode never changes the book
     assert read_metadata(EpubBook(tmp_path / "Long Road Vol. 1.epub")).title == "Long Road Book 1: Rise"
-    assert cli.main([str(src), "--split", "every 6"]) == 0  # second run: new names, nothing overwritten
+    assert cli.main(["split", str(src), "every 6"]) == 0  # second run: new names, nothing overwritten
     assert (tmp_path / "Long Road Vol. 1 (2).epub").exists()
-    assert cli.main([str(src), "--split", "1-99"]) == 1
+    assert cli.main(["split", str(src), "1-99"]) == 1
     assert "last chapter is 12" in capsys.readouterr().err
-    assert cli.main(["--split", "every 5"]) == 2
+    with pytest.raises(SystemExit) as stop:  # no book: "every 5" is taken as one, RANGES is missing
+        cli.main(["split", "every 5"])
+    assert stop.value.code == 2
 
 
 def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
@@ -172,7 +178,7 @@ def test_review_sends_to_kobo(tmp_path, monkeypatch, capsys):
 
 
 def test_clear_cache(capsys):
-    assert cli.main(["--clear-cache"]) == 0
+    assert cli.main(["cache", "clear"]) == 0
     assert "Deleted 0 saved scans." in capsys.readouterr().out
 
 
@@ -188,10 +194,10 @@ def test_output_options_and_formats(tmp_path, capsys):
     kepub = make_epub(tmp_path / "k.kepub.epub", ch1=CH1)
     assert cli.main([str(kepub), "--auto"]) == 0  # no --format: keeps the source's format
     assert (tmp_path / "k.fixed.kepub.epub").is_file()
-    assert cli.main([str(src), "--split", " "]) == 2 and "--split needs ranges" in capsys.readouterr().err
+    assert cli.main(["split", str(src), " "]) == 2 and "sift split needs ranges" in capsys.readouterr().err
     assert cli.main([str(src), "--auto", "--rules", str(tmp_path / "none.toml")]) == 2
     with pytest.raises(SystemExit):
-        cli.main([str(src), "--report-only", "--spell-freq-ignore", "-1"])
+        cli.main(["report", str(src), "--spell-freq-ignore", "-1"])
     with pytest.raises(EpubError, match="overwrite"):
         output_path(src, str(src), "epub")
 
@@ -218,23 +224,33 @@ def test_command_line_starts_without_loading_the_ui():
 
     code = "import sys, sift.cli; print('textual' in sys.modules, 'fontTools' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
-    assert out.split() == ["False", "False"]  # --help and --report-only stay quick
+    assert out.split() == ["False", "False"]  # --help and sift report stay quick
 
 
 def test_version_matches_pyproject():
     project = tomllib.loads((Path(__file__).parents[3] / "pyproject.toml").read_text())["project"]
-    assert project["name"] == "sift" and project["version"] == sift.__version__
+    assert project["name"] == "sift"
+    assert project["version"] == sift.__version__, "reinstall (uv sync) after changing the version"
+
+
+def test_version_option(capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0
+    assert capsys.readouterr().out == f"sift {sift.__version__}\n"
 
 
 def test_report_context_shows_names_and_sentences(tmp_path, capsys):
     book = make_epub(tmp_path / "b.epub", ch1=CH1)
-    assert cli.main([str(book), "--report-only", "--no-spelling", "--context"]) == 0
+    assert cli.main(["report", str(book), "--no-spelling", "--context"]) == 0
     out = capsys.readouterr().out
     assert "(repeat) Repeated word" in out and "[ the → ]" in out
-    assert cli.main(["--report-only", "--context", str(book), "--no-spelling"]) == 0  # the book is not its value
+    assert cli.main(["report", "--context", str(book), "--no-spelling"]) == 0  # the book is not its value
     capsys.readouterr()
-    assert cli.main([str(book), "--report-only", "--no-spelling", "--context", "--examples", "0"]) == 0
+    assert cli.main(["report", str(book), "--no-spelling", "--context", "--examples", "0"]) == 0
     out = capsys.readouterr().out
     assert "(repeat) Repeated word" in out and "[ the → ]" not in out
-    assert cli.main([str(book), "--no-spelling", "--context"]) == 2  # needs --report-only
-    assert cli.main([str(book), "--report-only", "--examples", "1"]) == 2  # needs --context
+    with pytest.raises(SystemExit) as stop:  # --context belongs to sift report
+        cli.main([str(book), "--no-spelling", "--context"])
+    assert stop.value.code == 2 and "--context is now: sift report BOOK --context" in capsys.readouterr().err
+    assert cli.main(["report", str(book), "--examples", "1"]) == 2  # needs --context

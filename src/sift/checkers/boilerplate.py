@@ -149,9 +149,9 @@ class SiteBoilerplate(Checker):
                         s = len(text[:s].rstrip(" \u00a0\t"))
                     yield Finding(s, e, "", key, "Remove this site footer/ad")
                 return
-        m = SOURCE_LINK_RX.match(t)
-        if m:
-            labelled = bool(m.group("label"))
+        link = SOURCE_LINK_RX.match(t)
+        if link:
+            labelled = bool(link.group("label"))
             key = "link to the site the book was saved from" if labelled else "paragraph that is only a web address"
             yield self._whole(para, key, f"“{t}”", default=labelled)
             return
@@ -165,14 +165,14 @@ class SiteBoilerplate(Checker):
             yield self._whole(para, "translator/editor credit line", f"“{t}”", default=False)
             return
         if self.inline_credit:
-            m = self.inline_credit.match(para.text)
-            if m and m.end() < len(para.text):
+            credit = self.inline_credit.match(para.text)
+            if credit and credit.end() < len(para.text):
                 yield Finding(
-                    m.start(),
-                    m.end(),
+                    credit.start(),
+                    credit.end(),
                     "",
                     "translator/editor credit before the text",
-                    f"Remove “{_squash(m.group())}”",
+                    f"Remove “{_squash(credit.group())}”",
                     default=False,
                 )
                 return

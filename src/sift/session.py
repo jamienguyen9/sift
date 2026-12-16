@@ -97,7 +97,7 @@ class ScanOptions:
     @classmethod
     def from_args(cls, a: argparse.Namespace) -> ScanOptions:
         """The scan options from parsed command-line arguments."""
-        return cls(**{f.name: getattr(a, f.name) for f in fields(cls)})
+        return cls(**{f.name: getattr(a, f.name) for f in fields(cls) if hasattr(a, f.name)})  # or the default
 
     @property
     def ignore_file(self) -> Path:
@@ -729,6 +729,8 @@ def _bring_one(
             return "failed"
         warning = write_log(side_file(archived, ".changes.json"), outcome)
         lines.append(f"OK      {with_format(final)}: {summary(outcome)}")
+        if outcome.problem:
+            lines.append(f"        made with the {outcome.how}")
         if other is not None:
             lines.append(f"        the older {with_format(other)} was moved to {OLD_DIR}/")
         if warning:

@@ -187,3 +187,15 @@ def test_a_new_book_that_fails_to_write_goes_back_to_downloads(tmp_path, monkeyp
     assert summary == "Downloads done: 1 failed."
     assert new.is_file() and not (lib / "story.epub").exists()
     assert any(line.startswith("FAILED") and "Downloads" in line for line in lines)
+
+
+def test_a_kepub_made_without_kepubify_says_so(tmp_path, monkeypatch):
+    lib, dl = folders(tmp_path)
+    make_toc_epub(dl / "Long Road.epub", [CH1], **JANE)
+    fake = tmp_path / "kepubify"
+    fake.write_text("#!/bin/sh\necho broken >&2\nexit 1\n")  # installed, but it fails
+    fake.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake) if name == "kepubify" else None)
+    _, lines = bring(lib, dl, fmt="kepub")
+    assert lines[0].startswith("OK")
+    assert "made with the built-in converter (kepubify failed: broken)" in lines[1]  # as a batch says it

@@ -19,7 +19,7 @@ from sift.clean.issues import TEXT_OPS, Issue, IssueGroup, Op
 from sift.common.filenames import shown_name, with_format
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.files.settings import load_defaults
-from sift.session import ReviewResult, Scanned, find_send_target, pending_markup
+from sift.session import Choice, ReviewResult, Scanned, find_send_target, pending_markup
 from sift.tui.help import show_help
 from sift.tui.metadata import MetadataScreen
 from sift.tui.render import NodeRef, context, vis
@@ -419,7 +419,7 @@ class ReviewScreen(Screen[ReviewResult]):
     def action_help(self) -> None:
         show_help(self)
 
-    def _close(self, choice) -> None:
+    def _close(self, choice: Optional[Choice]) -> None:
         self.dismiss(ReviewResult(choice, set(self.selected), set(self.new_ignores), self.meta_edit, self.send_copy))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

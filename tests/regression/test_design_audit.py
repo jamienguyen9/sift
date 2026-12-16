@@ -104,38 +104,40 @@ async def test_l_shows_every_message_again(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "extra",
+    "argv",
     [
-        ["--auto", "--report-only"],
-        ["--set", "title=X", "--report-only"],
-        ["--split", "every 2", "--report-only"],
-        ["--chapters", "--split", "every 2"],
-        ["--auto", "--meta"],
-        ["--fonts", "x.ttf"],
-        ["--dir", "."],
+        ["clean", "BOOK", "--auto", "--report-only"],
+        ["BOOK", "--set", "title=X"],
+        ["split", "BOOK", "every 2", "--chapters"],
+        ["report", "BOOK", "--auto"],
+        ["meta", "BOOK", "--split", "every 2"],
+        ["BOOK", "--fonts", "x.ttf"],
+        ["BOOK", "--dir", "."],
     ],
 )
-def test_conflicting_modes_are_refused_and_write_nothing(tmp_path, capsys, extra):
+def test_mixed_commands_are_refused_and_write_nothing(tmp_path, capsys, argv):
     book = make_epub(tmp_path / "Story.epub", ch1=CH1)
-    assert cli.main([str(book), *extra]) == 2
+    with pytest.raises(SystemExit) as stop:  # one command per run: options of another are usage errors
+        cli.main([str(book) if arg == "BOOK" else arg for arg in argv])
+    assert stop.value.code == 2
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Story.epub"]
     assert capsys.readouterr().err.strip()
 
 
-def test_meta_with_set_is_one_mode(tmp_path):
+def test_meta_with_set_writes_without_the_form(tmp_path):
     book = make_meta_epub(tmp_path / "Story.epub")
-    assert cli.main([str(book), "--meta", "--set", "title=New"]) == 0
+    assert cli.main(["meta", str(book), "--set", "title=New"]) == 0
     assert (tmp_path / "Story.fixed.epub").exists()
 
 
 # UX-003: the report alone goes to stdout
 
 
-def test_report_only_stdout_holds_only_the_report(tmp_path, capsys):
+def test_report_stdout_holds_only_the_report(tmp_path, capsys):
     book = make_epub(tmp_path / "Story.epub", ch1=CH1)
-    assert cli.main([str(book), "--report-only", "--no-spelling"]) == 0
+    assert cli.main(["report", str(book), "--no-spelling"]) == 0
     first = capsys.readouterr()
-    assert cli.main([str(book), "--report-only", "--no-spelling"]) == 0  # from the saved scan this time
+    assert cli.main(["report", str(book), "--no-spelling"]) == 0  # from the saved scan this time
     second = capsys.readouterr()
     assert first.out == second.out and first.out.splitlines()[0].endswith(")")  # the stats line, no bars
     assert "Used the saved scan" in second.err and "Checking" in first.err

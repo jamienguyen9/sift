@@ -7,7 +7,7 @@ import itertools
 import re
 from collections import Counter, defaultdict
 from functools import partial
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from sift.checkers.base import SPELL, Checker, RegexChecker, register
 from sift.checkers.wordlists import (
@@ -26,8 +26,9 @@ from sift.checkers.wordlists import (
     TITLES,
 )
 from sift.clean.issues import Finding
+from sift.common.config import Config
 from sift.common.textutil import DASHES, EM_DASH, INVISIBLE_RX, LOOKBACK, WORD_RX, at_sentence_start, edits1, fold
-from sift.epub.book import Paragraph
+from sift.epub.book import EpubBook, Paragraph
 
 URLISH_TAIL = re.compile(r"(?:://|www\.|\.\w+/)\S*$")  # 'site.com/x' just before a word
 UK_RE_RX = re.compile(r"^(.*[^aeiou])re(s|d)?$")
@@ -224,7 +225,7 @@ class Spelling(Checker):
         shorts = [d.short for d in book.docs if d.href in docs]
         self.on_purpose_key = f"misspelled on purpose, as in {shorts[0]}" if shorts else ""
 
-    def _count_words(self, book) -> Counter[str]:
+    def _count_words(self, book: EpubBook) -> Counter[str]:
         """Count every word (as written), and learn the book's names. Returns the raw counts."""
         raw_counts: Counter[str] = Counter()
         for p in book.paragraphs():
@@ -240,7 +241,9 @@ class Spelling(Checker):
         }
         return raw_counts
 
-    def _word_stats(self, book, raw_counts: Counter[str]):
+    def _word_stats(
+        self, book: EpubBook, raw_counts: Counter[str]
+    ) -> tuple[dict[str, list[int]], Counter[str], dict[str, Counter[str]]]:
         """How each unknown word is used, plus words and unknown words per chapter (the hot loop)."""
         # Per word: [total, mid-sentence, mid-sentence capitalized, italic/foreign,
         #            after a title like 'Mr.', used like a sound ('Guh.'), joins the word beside it]
@@ -295,7 +298,7 @@ class Spelling(Checker):
             doc_words[p.doc.href] += n
         return stats, doc_words, doc_unknown
 
-    def _judge(self, lw: str, st: list[int], cfg) -> None:
+    def _judge(self, lw: str, st: list[int], cfg: Config) -> None:
         """Decide whether one unknown word is flagged, with what suggestion and hint (in self.flag)."""
         tot, mid, caps, styled, titled, sound, joined = st
         if sound / tot >= 0.5:
@@ -405,7 +408,7 @@ def mid_sentence_share(text: str, starts: list[int], sample: int = 200) -> float
 _counted: dict[str, tuple] = {}  # NameVariants leaves its word counts here; SwappedLetters (next) takes them
 
 
-def counted_words(book) -> tuple[list[Paragraph], str, Counter[str]]:
+def counted_words(book: EpubBook) -> tuple[list[Paragraph], str, Counter[str]]:
     """The book's paragraphs, their joined text and word counts: NameVariants' if it just made them."""
     got = _counted.pop("words", None)
     if got and got[0] is book:
@@ -424,7 +427,7 @@ def paras_holding(rx: re.Pattern, text: str, paras: list[Paragraph]) -> dict[str
     return found
 
 
-def words_rx(words) -> re.Pattern:
+def words_rx(words: Iterable[str]) -> re.Pattern:
     """Any of these words, whole (longest first, so 'Leona' isn't read as 'Leon')."""
     return re.compile(r"\b(?:" + "|".join(sorted(words, key=len, reverse=True)) + r")\b")
 

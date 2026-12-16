@@ -44,7 +44,7 @@ Names, dialect, verse and scene breaks are never changed unless you tick them. T
 
 ## Install
 
-You need Python 3.11 or newer.
+Sift runs on Linux and needs Python 3.11 or newer. macOS and Windows are not supported yet.
 
 ```bash
 git clone https://github.com/jamienguyen9/sift.git
@@ -60,8 +60,9 @@ Nix package and NixOS overlay, and the unrelated `sift` grep tool.
 ```bash
 sift                          # open your library (asks for the folder the first time)
 sift book.epub                # review and clean one book; writes book.fixed.epub
-sift book.epub --report-only  # see what it finds, change nothing
-sift --auto *.epub            # clean several books with the safe fixes, no review
+sift report book.epub         # see what it finds, change nothing
+sift clean --auto *.epub      # clean several books with the safe fixes, no review
+sift --help                   # the other commands: meta, split, join, fonts, rules...
 ```
 
 In the library, press Enter on a book to scan it, tick the fixes you want, and press Ctrl+A to
