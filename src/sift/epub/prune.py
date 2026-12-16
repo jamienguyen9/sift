@@ -99,7 +99,14 @@ def _fix_ncx(doc: ContentDoc, removed: set[str]) -> None:
             nav.getparent().remove(nav)
         else:  # a part heading whose own page is gone: point it at its first remaining child
             nav.find("{*}content").set("src", kept.find("{*}content").get("src"))
-    points = [e for e in root.iter("{*}navPoint", "{*}pageTarget") if (e.get("playOrder") or "").isdigit()]
+    renumber_play_order(doc)
+
+
+def renumber_play_order(doc: ContentDoc) -> None:
+    """Number toc.ncx entries 1, 2, 3... in their current order (a page target shares its page's number)."""
+    points = [
+        e for e in doc.tree.getroot().iter("{*}navPoint", "{*}pageTarget") if (e.get("playOrder") or "").isdigit()
+    ]
     new_order = {v: str(k) for k, v in enumerate(sorted({int(e.get("playOrder")) for e in points}), 1)}
     for e in points:
         e.set("playOrder", new_order[int(e.get("playOrder"))])
@@ -193,10 +200,11 @@ def _pages(book: EpubBook) -> list[tuple[str, str]]:
 
 def unlink(book: EpubBook, removed: set[str]) -> None:
     """Drop contents entries (nav, toc.ncx) and links that point at these paths."""
+    dirty = book.dirty_docs()  # pages edited in memory (a joined nav page) are checked as they now are
     for path, mt in _pages(book):
         if mt == NCX_TYPE:
             fix = lambda doc: _fix_ncx(doc, removed)  # noqa: E731
-        elif mt == "application/xhtml+xml" and _links_to(book.data[path], path, removed):
+        elif mt == "application/xhtml+xml" and _links_to(book.entry_bytes(path, dirty), path, removed):
             fix = lambda doc: _drop_links(doc, removed)  # noqa: E731
         else:
             continue

@@ -18,9 +18,11 @@ from sift.common.filenames import book_stem, shown_name
 from sift.common.textutil import squash
 from sift.epub.book import EpubBook
 from sift.epub.metadata import OPF, cover_item, read_metadata
-from sift.epub.prune import remove_documents, resolve
+from sift.epub.prune import EPUB_TYPE, NCX_TYPE, ncx_docs, remove_documents, renumber_play_order, resolve
 from sift.epub.split import Chapter, Contents, read_contents
 
+NCX_NS = "http://www.daisy.org/z3986/2005/ncx/"
+XHTML_NS = "http://www.w3.org/1999/xhtml"
 MIN_CHARS = 500  # like duplicate_chapter: short pages ('Chapter coming soon') are never called repeats
 BODY_TEXT = (
     "//*[local-name()='body']//text()[not(ancestor::*[local-name()='h1' or local-name()='h2' or "
@@ -221,12 +223,115 @@ def _add_part(book: EpubBook, part: JoinPart, k: int) -> tuple[set[str], Optiona
     return {part_path(k, h, base_dir) for h in front | _left_out(part)}, cover
 
 
+Entry = tuple[str, str, list]  # a contents entry: label, ZIP path (with #fragment), child entries
+
+
+def _target(base: str, href: str) -> Optional[str]:
+    path = resolve(base, href)
+    frag = href.split("#", 1)[1] if "#" in href else ""
+    return path + (f"#{frag}" if frag else "") if path else None
+
+
+def _ncx_entries(book: EpubBook, path: str) -> list[Entry]:
+    base = posixpath.dirname(path)
+
+    def read(point: etree._Element) -> Optional[Entry]:
+        label, c = point.find("{*}navLabel"), point.find("{*}content")
+        target = _target(base, c.get("src", "")) if c is not None else None
+        kids = [e for e in map(read, point.findall("{*}navPoint")) if e]
+        return (squash("".join(label.itertext())) if label is not None else "", target, kids) if target else None
+
+    navmap = book.get_doc(path).tree.getroot().find("{*}navMap")
+    return [e for e in map(read, navmap.findall("{*}navPoint")) if e] if navmap is not None else []
+
+
+def _toc_list(book: EpubBook, path: str) -> Optional[etree._Element]:
+    """The <ol> of a nav page's table of contents."""
+    for nav in book.get_doc(path).tree.getroot().iter("{*}nav"):
+        if "toc" in (nav.get(EPUB_TYPE) or "").split():
+            return nav.find("{*}ol")
+    return None
+
+
+def _nav_entries(book: EpubBook, path: str) -> list[Entry]:
+    base = posixpath.dirname(path)
+
+    def read(li: etree._Element) -> Optional[Entry]:
+        a, sub = li.find("{*}a"), li.find("{*}ol")
+        target = _target(base, a.get("href", "")) if a is not None else None
+        kids = [e for e in map(read, sub.findall("{*}li")) if e] if sub is not None else []
+        return (squash("".join(a.itertext())), target, kids) if a is not None and target else None
+
+    ol = _toc_list(book, path)
+    return [e for e in map(read, ol.findall("{*}li")) if e] if ol is not None else []
+
+
+def _relative(target: str, page: str) -> str:
+    path, _, frag = target.partition("#")
+    return quote(posixpath.relpath(path, posixpath.dirname(page) or "."), safe="/") + (f"#{frag}" if frag else "")
+
+
+def merge_contents(book: EpubBook, part: JoinPart, k: int, cover_href: Optional[str]) -> None:
+    """Add part k's contents entries (moved under part{k}/) to the joined toc.ncx and nav page,
+    led by an entry named after the part that opens at its cover."""
+    src, base_dir = part.book, posixpath.dirname(book.opf_path)
+    ncx = [h for h in src.toc_docs if src.media_types.get(h) == NCX_TYPE]
+    try:
+        found = _ncx_entries(src, ncx[0]) if ncx else _nav_entries(src, src.nav_href) if src.nav_href else []
+    except etree.XMLSyntaxError:
+        found = []  # unreadable contents: its chapters are still in the reading order
+
+    def moved(e: Entry) -> Entry:
+        return (e[0], part_path(k, e[1], base_dir), [moved(c) for c in e[2]])
+
+    entries = [moved(e) for e in found if e[1].partition("#")[0] != part.cover_page]
+    if cover_href:
+        entries.insert(0, (part.title, cover_href, []))
+    for path in ncx_docs(book)[:1]:
+        doc = book.get_doc(path)
+        navmap = doc.tree.getroot().find("{*}navMap")
+        if navmap is None:
+            continue
+        orders = [
+            int(o) for o in (e.get("playOrder") for e in doc.tree.getroot().iter("{*}navPoint")) if (o or "").isdigit()
+        ]
+        count = iter(range(max(orders, default=0) + 1, 10**9))
+
+        def point(parent: etree._Element, e: Entry) -> None:
+            n = next(count)
+            el = etree.SubElement(parent, f"{{{NCX_NS}}}navPoint", id=f"p{k}-n{n}", playOrder=str(n))
+            etree.SubElement(etree.SubElement(el, f"{{{NCX_NS}}}navLabel"), f"{{{NCX_NS}}}text").text = e[0]
+            etree.SubElement(el, f"{{{NCX_NS}}}content", src=_relative(e[1], path))
+            for c in e[2]:
+                point(el, c)
+
+        for e in entries:
+            point(navmap, e)
+        renumber_play_order(doc)
+    if book.nav_href:
+        ol = _toc_list(book, book.nav_href)
+        if ol is not None:
+
+            def item(parent: etree._Element, e: Entry) -> None:
+                li = etree.SubElement(parent, f"{{{XHTML_NS}}}li")
+                etree.SubElement(li, f"{{{XHTML_NS}}}a", href=_relative(e[1], book.nav_href or "")).text = e[0]
+                if e[2]:
+                    sub = etree.SubElement(li, f"{{{XHTML_NS}}}ol")
+                    for c in e[2]:
+                        item(sub, c)
+
+            for e in entries:
+                item(ol, e)
+            book.get_doc(book.nav_href).dirty = True
+
+
 def build_joined(plan: JoinPlan) -> EpubBook:
     """One book from the planned parts: a copy of part 1 with each later part under part{k}/."""
     book = plan.parts[0].book.clone()
     left_out = _left_out(plan.parts[0])
     for k, part in enumerate(plan.parts[1:], 2):
-        files, _ = _add_part(book, part, k)
+        files, cover = _add_part(book, part, k)
+        merge_contents(book, part, k, cover)
         left_out |= files
     book.opf_doc().dirty = True
     book.refresh_package()

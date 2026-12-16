@@ -140,3 +140,38 @@ def test_left_out_pages_and_repeats_are_gone(tmp_path):
     assert not any(h.endswith(("Info.xhtml", "c4.xhtml", "c5.xhtml")) for h in later)
     assert "OEBPS/part2/OEBPS/Text/c4.xhtml" not in book.data
     assert missing_targets(book) == {}
+
+
+# One contents list
+
+
+def ncx_labels(book):
+    ncx = book.get_doc("OEBPS/toc.ncx").tree.getroot()
+    return [t.text for t in ncx.iter("{*}text")][1:]  # after docTitle
+
+
+def test_contents_list_every_chapter_once_with_a_cover_entry_per_part(tmp_path):
+    a = make_part_epub(tmp_path / "a.epub", 1, 5)
+    b = make_part_epub(tmp_path / "b.epub", 4, 8, title="Long Road 2")
+    book = build_joined(plan_join([a, b]))
+    labels = ncx_labels(book)
+    assert labels.count("Chapter 4: Part 4") == 1 and "Chapter 8: Part 8" in labels
+    assert labels.count("Cover") == 1  # part 2's own 'Cover' entry became its titled entry
+    assert labels.index("Long Road 2") == labels.index("Chapter 6: Part 6") - 1
+    ncx = book.get_doc("OEBPS/toc.ncx").tree.getroot()
+    orders = [int(p.get("playOrder")) for p in ncx.iter("{*}navPoint")]
+    assert orders == list(range(1, len(orders) + 1))
+    nav_text = " ".join(book.get_doc(book.nav_href).tree.getroot().itertext())
+    assert "Long Road 2" in nav_text and "Chapter 8: Part 8" in nav_text and "Chapter 4: Part 4" in nav_text
+    book.refresh_package()
+    assert missing_targets(book) == {}
+
+
+def test_contents_from_an_epub2_part_reach_the_nav_page(tmp_path):
+    a = make_part_epub(tmp_path / "a.epub", 1, 3)
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, epub=2, title="Long Road 2")
+    book = build_joined(plan_join([a, b]))
+    nav_text = " ".join(book.get_doc(book.nav_href).tree.getroot().itertext())
+    assert "Long Road 2" in nav_text and "Chapter 6: Part 6" in nav_text
+    assert "Chapter 6: Part 6" in ncx_labels(book)
+    assert missing_targets(book) == {}
