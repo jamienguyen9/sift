@@ -303,6 +303,11 @@ class EpubBook:
                 self.toc_docs.append(href)
         return out
 
+    def refresh_package(self) -> None:
+        """Read the reading order, media types and contents files again after the package was edited."""
+        self.opf = self.opf_doc().tree.getroot()
+        self.spine = self._spine()
+
     def parse_content(self, href: str) -> tuple[etree._ElementTree, bool]:
         """A chapter's tree, and True if it had to be read as loose HTML.
         Raises etree.XMLSyntaxError if it can't be read either way (TooDeep if nested absurdly deep)."""

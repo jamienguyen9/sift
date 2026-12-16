@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import posixpath
+
 import pytest
 
 from samples import make_part_epub
-from sift.epub.join import JoinError, plan_join
+from sift.epub.join import JoinError, build_joined, plan_join
+from sift.epub.prune import missing_targets
 
 
 def test_parts_are_ordered_by_chapter_number(tmp_path):
@@ -68,3 +71,72 @@ def test_different_authors_are_warned(tmp_path):
 def test_fewer_than_two_parts_is_refused(tmp_path):
     with pytest.raises(JoinError):
         plan_join([make_part_epub(tmp_path / "a.epub", 1, 5)])
+
+
+# Building the joined package
+
+
+def chapter_files(book):
+    return [posixpath.basename(h) for h in book.spine if posixpath.basename(h).startswith("c")]
+
+
+def test_colliding_files_keep_their_own_styles_and_links(tmp_path):
+    a = make_part_epub(tmp_path / "a.epub", 1, 3, css="p{color:red}")
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, css="p{color:blue}")
+    book = build_joined(plan_join([a, b]))
+    assert book.data["OEBPS/Styles/s.css"] == b"p{color:red}"
+    assert book.data["OEBPS/part2/OEBPS/Styles/s.css"] == b"p{color:blue}"
+    assert b"../Styles/s.css" in book.data["OEBPS/part2/OEBPS/Text/c4.xhtml"]  # its own style, untouched
+    assert missing_targets(book) == {}
+    assert [h for h in chapter_files(book) if h != "cover.xhtml"] == [f"c{n}.xhtml" for n in range(1, 7)]
+
+
+def test_a_part_with_its_package_in_another_folder_still_links(tmp_path):
+    a = make_part_epub(tmp_path / "a.epub", 1, 3)
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, opf_dir="OPS")
+    book = build_joined(plan_join([a, b]))
+    assert "OEBPS/part2/OPS/Text/c4.xhtml" in book.spine
+    assert missing_targets(book) == {}
+
+
+def test_later_covers_stay_before_their_part_and_the_book_has_one_cover(tmp_path):
+    a, b = make_part_epub(tmp_path / "a.epub", 1, 3), make_part_epub(tmp_path / "b.epub", 4, 6)
+    book = build_joined(plan_join([a, b]))
+    i = book.spine.index("OEBPS/part2/OEBPS/Text/cover.xhtml")
+    assert book.spine[i + 1].endswith("Text/c4.xhtml")
+    opf = book.opf_doc().tree.getroot()
+    assert len([e for e in opf.iter("{*}item") if "cover-image" in (e.get("properties") or "")]) == 1
+    assert [m.get("content") for m in opf.iter("{*}meta") if m.get("name") == "cover"] == ["cov"]
+    assert "OEBPS/part2/OEBPS/Images/cover.jpg" in book.data  # its cover page still shows it
+
+
+def test_an_image_only_cover_gets_a_page(tmp_path):
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, cover_page=False)
+    book = build_joined(plan_join([make_part_epub(tmp_path / "a.epub", 1, 3), b]))
+    page = next(h for h in book.spine if "part2" in h and "cover" in h)
+    assert book.spine[book.spine.index(page) + 1].endswith("Text/c4.xhtml")
+    assert b"cover.jpg" in book.data[page]
+    assert missing_targets(book) == {}
+
+
+def test_epub2_and_epub3_parts_join_either_way(tmp_path):
+    e2 = make_part_epub(tmp_path / "a.epub", 1, 3, epub=2)
+    e3 = make_part_epub(tmp_path / "b.epub", 4, 6)
+    for parts in (
+        [e2, e3],
+        [make_part_epub(tmp_path / "c.epub", 1, 3), make_part_epub(tmp_path / "d.epub", 4, 6, epub=2)],
+    ):
+        book = build_joined(plan_join(parts))
+        assert missing_targets(book) == {}
+        assert len(chapter_files(book)) >= 6
+        if book.epub_version.startswith("2"):
+            assert b"properties=" not in book.entry_bytes(book.opf_path)
+
+
+def test_left_out_pages_and_repeats_are_gone(tmp_path):
+    a, b = make_part_epub(tmp_path / "a.epub", 1, 5), make_part_epub(tmp_path / "b.epub", 4, 8)
+    book = build_joined(plan_join([a, b]))
+    later = [h for h in book.spine if "part2" in h]
+    assert not any(h.endswith(("Info.xhtml", "c4.xhtml", "c5.xhtml")) for h in later)
+    assert "OEBPS/part2/OEBPS/Text/c4.xhtml" not in book.data
+    assert missing_targets(book) == {}

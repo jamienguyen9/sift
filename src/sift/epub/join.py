@@ -3,19 +3,22 @@ under 'part2/', 'part3/'... so their links and styles work unchanged; only the p
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
+from xml.sax.saxutils import escape, quoteattr
 
 from lxml import etree
 
 from sift.common.filenames import book_stem, shown_name
 from sift.common.textutil import squash
 from sift.epub.book import EpubBook
-from sift.epub.metadata import cover_item, read_metadata
-from sift.epub.prune import resolve
+from sift.epub.metadata import OPF, cover_item, read_metadata
+from sift.epub.prune import remove_documents, resolve
 from sift.epub.split import Chapter, Contents, read_contents
 
 MIN_CHARS = 500  # like duplicate_chapter: short pages ('Chapter coming soon') are never called repeats
@@ -131,3 +134,101 @@ def plan_join(paths: list[Path]) -> JoinPlan:
     series = {read_metadata(p.book).series for p in parts}
     title = series.pop() if len(series) == 1 and "" not in series else parts[0].title
     return JoinPlan(parts, repeats, warnings, title)
+
+
+# Building the joined book
+
+
+def part_path(k: int, zip_path: str, base_opf_dir: str) -> str:
+    """Where a file of part k goes: its whole ZIP tree moves under 'part{k}/', so relative links still work."""
+    return posixpath.join(base_opf_dir, f"part{k}", zip_path)
+
+
+def _href(path: str, base_dir: str) -> str:
+    """A manifest href for a ZIP path, relative to the package folder."""
+    return quote(posixpath.relpath(path, base_dir or "."), safe="/")
+
+
+def _cover_page_bytes(image_href: str, title: str, epub3: bool) -> bytes:
+    doctype = "<!DOCTYPE html>\n" if epub3 else ""
+    return (
+        f'<?xml version="1.0" encoding="utf-8"?>\n{doctype}<html xmlns="http://www.w3.org/1999/xhtml">'
+        f"<head><title>{escape(title)}</title></head><body><div>"
+        f"<img src={quoteattr(image_href)} alt={quoteattr(title)}/></div></body></html>"
+    ).encode()
+
+
+def _left_out(part: JoinPart) -> set[str]:
+    """The files of this part's chapters that were left out as repeats."""
+    kept = {id(c) for c in part.keep}
+    return {h for c in part.contents.chapters if id(c) not in kept for h in c.hrefs}
+
+
+def _add_part(book: EpubBook, part: JoinPart, k: int) -> tuple[set[str], Optional[str]]:
+    """Copy part k's files under part{k}/ and add its manifest items and reading order.
+    Returns (its files to leave out, the page that shows its cover)."""
+    src, base_dir = part.book, posixpath.dirname(book.opf_path)
+    src_dir = posixpath.dirname(src.opf_path)
+    root = book.opf_doc().tree.getroot()
+    manifest, spine = root.find(f"{OPF}manifest"), root.find(f"{OPF}spine")
+    epub3 = book.epub_version.startswith("3")
+    package = {src.opf_path, *src.toc_docs}  # its own package, toc.ncx and nav are rebuilt, never copied
+    for name, data in src.data.items():
+        if name != "mimetype" and not name.startswith("META-INF/") and name not in package:
+            book.set_entry(part_path(k, name, base_dir), data)
+    src_root = src.opf_doc().tree.getroot()
+    ids: dict[str, str] = {}
+    for it in src_root.iter(f"{OPF}item"):
+        path = resolve(src_dir, it.get("href", ""))
+        if path is None or path in package:
+            continue
+        new = copy.deepcopy(it)
+        ids[it.get("id", "")] = new_id = f"p{k}-{it.get('id', '')}"
+        new.set("id", new_id)
+        new.set("href", _href(part_path(k, path, base_dir), base_dir))
+        for ref in ("fallback", "media-overlay"):
+            if new.get(ref):
+                new.set(ref, f"p{k}-{new.get(ref)}")
+        props = [p for p in (new.get("properties") or "").split() if p not in ("cover-image", "nav")]
+        if props and epub3:
+            new.set("properties", " ".join(props))
+        elif "properties" in new.attrib:
+            del new.attrib["properties"]
+        manifest.append(new)
+    cover = part_path(k, part.cover_page, base_dir) if part.cover_page else None
+    first_chapter = part.keep[0].hrefs[0] if part.keep else None
+    for ref in src_root.iter(f"{OPF}itemref"):
+        if ref.get("idref") not in ids:
+            continue
+        item = next(i for i in src_root.iter(f"{OPF}item") if i.get("id") == ref.get("idref"))
+        if cover is None and part.cover_image and resolve(src_dir, item.get("href", "")) == first_chapter:
+            cover = part_path(k, posixpath.join(src_dir, "sift-cover.xhtml"), base_dir)
+            image = posixpath.relpath(part_path(k, part.cover_image, base_dir), posixpath.dirname(cover))
+            book.set_entry(cover, _cover_page_bytes(image, part.title, epub3))
+            etree.SubElement(
+                manifest,
+                f"{OPF}item",
+                id=f"p{k}-sift-cover",
+                href=_href(cover, base_dir),
+                attrib={"media-type": "application/xhtml+xml"},
+            )
+            etree.SubElement(spine, f"{OPF}itemref", idref=f"p{k}-sift-cover")
+        new_ref = copy.deepcopy(ref)
+        new_ref.set("idref", ids[ref.get("idref")])
+        new_ref.attrib.pop("id", None)
+        spine.append(new_ref)
+    front = {h for h in part.contents.front if h != part.cover_page and h not in package}
+    return {part_path(k, h, base_dir) for h in front | _left_out(part)}, cover
+
+
+def build_joined(plan: JoinPlan) -> EpubBook:
+    """One book from the planned parts: a copy of part 1 with each later part under part{k}/."""
+    book = plan.parts[0].book.clone()
+    left_out = _left_out(plan.parts[0])
+    for k, part in enumerate(plan.parts[1:], 2):
+        files, _ = _add_part(book, part, k)
+        left_out |= files
+    book.opf_doc().dirty = True
+    book.refresh_package()
+    remove_documents(book, left_out)
+    return book
