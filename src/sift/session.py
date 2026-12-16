@@ -7,6 +7,7 @@ import itertools
 import json
 import re
 import shutil
+import zipfile
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, Optional
@@ -27,10 +28,19 @@ from sift.device.reader import KOBO, Reader, eject, find_reader, find_target, ke
 from sift.epub.book import EpubBook
 from sift.epub.join import JoinError, JoinPlan, build_joined
 from sift.epub.kepub import make_kepub
-from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
+from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, peek_metadata, read_metadata
 from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
-from sift.files.library import OLD_DIR, file_stamp, replace_many_with_one, replace_with_many, write_in_place
+from sift.files.library import (
+    OLD_DIR,
+    BookFile,
+    book_key,
+    file_stamp,
+    fold,
+    replace_many_with_one,
+    replace_with_many,
+    write_in_place,
+)
 from sift.files.rename import RenameError, rename_book, safe_name
 from sift.files.settings import Defaults, get_library, load_defaults
 
@@ -541,6 +551,84 @@ def join_in_library(plan: JoinPlan, title: str, stamps: list[tuple[int, int]]) -
 def downloads_folder(d: Defaults) -> Path:
     """Where i in the library looks for downloads: your setting, else ~/Downloads."""
     return Path(d.downloads_folder).expanduser() if d.downloads_folder else Path.home() / "Downloads"
+
+
+UPDATE, FROM_OLD, NEW, SKIP = "update", "from_old", "new", "skip"
+KIND_ORDER = {UPDATE: 0, FROM_OLD: 1, NEW: 2, SKIP: 3}
+LOG_SUFFIX = ".changes.json"
+
+
+@dataclass
+class Download:
+    """One file in the downloads folder and what bringing it in would do."""
+
+    path: Path  # the file in the downloads folder
+    kind: str  # UPDATE, FROM_OLD, NEW or SKIP (SKIP rows can't be ticked)
+    note: str  # shown in the dialog
+    target: Optional[Path] = None  # UPDATE: the library book it replaces; FROM_OLD: the change log in old/
+    log: Optional[Path] = None  # UPDATE: that book's last clean log (None: default fixes)
+    stamp: tuple[int, int] = (0, 0)  # UPDATE: the library book's file_stamp when listed
+    ticked: bool = True
+
+
+def _original(log: Path) -> Path:
+    return log.with_name(log.name[: -len(LOG_SUFFIX)])
+
+
+def _old_logs(old: Path) -> dict[tuple, Path]:
+    """The newest clean log in old/ for each book its original names (stories split into volumes)."""
+    found: dict[tuple, Path] = {}
+    logs = sorted(old.glob(f"*{LOG_SUFFIX}"), key=lambda f: f.stat().st_mtime) if old.is_dir() else []
+    for log in logs:  # oldest first: newer logs win
+        key = book_key(peek_metadata(_original(log))) if _original(log).is_file() else None
+        if key is not None and cleaned(log):
+            found[key] = log
+    return found
+
+
+def _sort_download(
+    path: Path, key: Optional[tuple], library: dict[tuple, list[Path]], old: dict[tuple, Path]
+) -> Download:
+    matches = library.get(key, []) if key is not None else []
+    if len(matches) > 1:
+        return Download(path, SKIP, f"matches {len(matches)} books; use d on the right one", ticked=False)
+    if matches:
+        book = matches[0]
+        log = find_log(book)
+        note = f"replaces {shown_name(book)}" + ("" if log else " (no earlier clean to repeat)")
+        return Download(path, UPDATE, note, target=book, log=log, stamp=file_stamp(book))
+    if key is not None and key in old:
+        log = old[key]
+        return Download(path, FROM_OLD, f"new; cleaned like {shown_name(_original(log))} last time", target=log)
+    return Download(path, NEW, "new book")
+
+
+def find_downloads(folder: Path, library: Path, books: list[BookFile]) -> list[Download]:
+    """Sort the EPUBs in the downloads folder: newer downloads of library books, stories whose last clean
+    is in old/, new books, and files that don't open. Several downloads of one book: the newest is ticked."""
+    if folder.resolve().is_relative_to(library.resolve()):
+        raise ValueError("The downloads folder can't be the library folder or inside it.")
+    in_library: dict[tuple, list[Path]] = {}
+    for b in books:
+        if (k := book_key(b.meta)) is not None:
+            in_library.setdefault(k, []).append(b.path)
+    old = _old_logs(library / OLD_DIR)
+    files = [p for p in folder.iterdir() if p.name.casefold().endswith(".epub") and not p.name.startswith(".")]
+    files = sorted((p for p in files if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
+    rows: list[Download] = []
+    seen: set[Optional[tuple]] = set()
+    for path in files:  # newest first
+        meta = peek_metadata(path) if zipfile.is_zipfile(path) else None
+        if meta is None:
+            rows.append(Download(path, SKIP, "doesn't open as an EPUB (still downloading?)", ticked=False))
+            continue
+        key = book_key(meta)
+        row = _sort_download(path, key, in_library, old)
+        if key is not None and key in seen and row.kind != SKIP:
+            row.note, row.ticked = "older download of the same book", False
+        seen.add(key)
+        rows.append(row)
+    return sorted(rows, key=lambda r: (KIND_ORDER[r.kind], fold(shown_name(r.path))))
 
 
 # Sending to a reader

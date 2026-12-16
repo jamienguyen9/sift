@@ -158,6 +158,19 @@ def _number(text: str) -> float:
         return float("inf")
 
 
+PLACEHOLDER_TITLES = {"", "untitled", "unknown", "no title", "book"}  # these say nothing about which book it is
+
+
+def book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
+    """What makes two files the same book, or None if they don't say enough to tell."""
+    if meta is None or fold(meta.title.strip()) in PLACEHOLDER_TITLES:
+        return None
+    authors = [fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)]
+    if not authors:
+        return None
+    return fold(meta.title.strip()), tuple(sorted(authors)), fold(meta.series.strip()), meta.series_index.strip()
+
+
 def fold(text: str) -> str:
     """Lower case without accents, for searching and sorting: 'Éclair' -> 'eclair', 'İstanbul' -> 'istanbul'.
     Only accents on Latin, Greek and Cyrillic letters go; marks other scripts need are kept."""

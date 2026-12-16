@@ -22,14 +22,13 @@ from sift.device.koreader import koreader_started
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import fold
+from sift.files.library import PLACEHOLDER_TITLES, book_key, fold
 from sift.files.locks import folder_lock
 from sift.files.rename import RenameError, format_stem, safe_name
 
 KOBO_ENV = "SIFT_KOBO"  # set to a folder to look for a reader only there (testing, unusual setups)
 REMOVABLE_FS = {"vfat", "exfat", "msdos", "fuseblk", "fuse.exfat"}
 MAX_DEPTH = 4  # how deep to look on the device for an older copy of a book
-PLACEHOLDER_TITLES = {"", "untitled", "unknown", "no title", "book"}  # these say nothing about which book it is
 KOBO, POCKETBOOK, FOLDER = "kobo", "pocketbook", "folder"
 
 
@@ -179,23 +178,13 @@ def different_books(a: Optional[BookMeta], b: Optional[BookMeta]) -> bool:
     return any(x and y and x != y for x, y in zip(_facts(a), _facts(b)))
 
 
-def _book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
-    """What makes two files the same book, or None if they don't say enough to tell."""
-    if meta is None or fold(meta.title.strip()) in PLACEHOLDER_TITLES:
-        return None
-    authors = [fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)]
-    if not authors:
-        return None
-    return fold(meta.title.strip()), tuple(sorted(authors)), fold(meta.series.strip()), meta.series_index.strip()
-
-
 def same_book(reader: Reader, src: Path) -> Optional[Path]:
     """A copy of this book under another file name: same title, authors and place in a series."""
-    key = _book_key(peek_metadata(src))
+    key = book_key(peek_metadata(src))
     if key is None:
         return None
     books = (p for p in _device_files(reader) if p.name.casefold().endswith(".epub") and not p.name.startswith("."))
-    return next((p for p in books if _book_key(peek_metadata(p)) == key), None)
+    return next((p for p in books if book_key(peek_metadata(p)) == key), None)
 
 
 def on_device(reader: Reader, path: Path) -> bool:
@@ -279,7 +268,7 @@ def send(
                 dest = other  # the same entry, whatever its case: never delete it after writing it
             elif other:
                 dest = other.with_name(book_stem(other.name) + (".kepub.epub" if kepub else ".epub"))
-                if _book_key(peek_metadata(dest)) != _book_key(peek_metadata(other)):
+                if book_key(peek_metadata(dest)) != book_key(peek_metadata(other)):
                     dest = unique_path(dest)  # 'Story.kepub.epub' can be a different book
             else:
                 dest = old or (

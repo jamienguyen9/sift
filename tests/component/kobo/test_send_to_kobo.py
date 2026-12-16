@@ -151,15 +151,15 @@ def test_a_book_stored_on_the_kobo_is_never_touched(device, tmp_path):
 
 
 def test_placeholder_and_series_details_keep_books_apart():
-    from sift.device.reader import _book_key
     from sift.epub.metadata import BookMeta
+    from sift.files.library import book_key
 
-    assert _book_key(BookMeta(title="Untitled", authors=["Jo"])) is None
-    assert _book_key(BookMeta(title="Story", authors=["Unknown"])) is None
+    assert book_key(BookMeta(title="Untitled", authors=["Jo"])) is None
+    assert book_key(BookMeta(title="Story", authors=["Unknown"])) is None
     one, two = (BookMeta(title="Saga", authors=["Jo"], series="S", series_index=n) for n in "12")
-    assert _book_key(one) != _book_key(two)
+    assert book_key(one) != book_key(two)
     same = BookMeta(title="SAGA", authors=["Jo"], series="S", series_index="1")  # red herring: only the case differs
-    assert _book_key(one) == _book_key(same)
+    assert book_key(one) == book_key(same)
 
 
 def test_placeholder_books_do_not_replace_each_other(device, tmp_path, monkeypatch):

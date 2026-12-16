@@ -155,14 +155,26 @@ def make_web_epub(path: Path) -> Path:
     return path
 
 
-def make_toc_epub(path: Path, bodies: list[str], labels: list[str] | None = None) -> Path:
+def make_toc_epub(
+    path: Path,
+    bodies: list[str],
+    labels: list[str] | None = None,
+    *,
+    title: str = "T",
+    author: str = "",
+    series: str = "",
+    series_index: str = "",
+) -> Path:
     """A WebToEpub-style book: one chapter file per body, a toc.ncx labelled 'Chapter N' (or labels)."""
     labels = labels or [f"Chapter {k}" for k in range(1, len(bodies) + 1)]
+    head = f"<dc:title>{title}</dc:title>" + (f"<dc:creator>{author}</dc:creator>" if author else "")
+    if series:
+        head += f'<meta name="calibre:series" content="{series}"/><meta name="calibre:series_index" content="{series_index}"/>'
     items = "".join(
         f'<item id="c{k}" href="Text/c{k}.xhtml" media-type="application/xhtml+xml"/>' for k in range(len(bodies))
     )
     refs = "".join(f'<itemref idref="c{k}"/>' for k in range(len(bodies)))
-    opf = OPF.split("<manifest>")[0] + (
+    opf = OPF.split("<manifest>")[0].replace("<dc:title>T</dc:title>", head) + (
         f'<manifest>{items}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>'
         f'<spine toc="ncx">{refs}</spine></package>'
     )
