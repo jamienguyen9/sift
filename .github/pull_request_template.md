@@ -17,7 +17,7 @@
 - [ ] `pytest` passes, and new behaviour has tests, including a red herring that must not be flagged
 - [ ] `ruff check .`, `ruff format --check .` and `mypy` pass
 - [ ] `nix flake check` passes (`git add` new files first)
-- [ ] Tried on real books: `sift book.epub --report-only` on main and on this branch, and the diff is expected
+- [ ] Tried on real books: `sift report book.epub` on main and on this branch, and the diff is expected
 - [ ] No em dash characters, and comments and docstrings are 3 lines at most
 - [ ] Not tested:
 
