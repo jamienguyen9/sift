@@ -129,12 +129,21 @@
           else
             prev.certifi;
       };
+      # Upstream tests that fail on CI in packages the updates above make us build
+      rebuildFixes = _final: prev: {
+        # Flaky on GitHub runners (failed #5 and #6)
+        uvloop = prev.uvloop.overridePythonAttrs (old: {
+          disabledTestPaths = (old.disabledTestPaths or [ ]) ++ [
+            "tests/test_process.py::Test_UV_Process_Delayed::test_process_delayed_stdio__not_paused__no_stdin"
+          ];
+        });
+      };
       pythonFor =
         pkgs:
         let
           python = pkgs.python3.override {
             self = python;
-            packageOverrides = securityUpdates pkgs;
+            packageOverrides = lib.composeExtensions (securityUpdates pkgs) rebuildFixes;
           };
         in
         python;
