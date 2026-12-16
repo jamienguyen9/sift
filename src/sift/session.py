@@ -30,7 +30,7 @@ from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
 from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
-from sift.files.library import OLD_DIR, file_stamp, replace_with_many, write_in_place
+from sift.files.library import OLD_DIR, file_stamp, replace_many_with_one, replace_with_many, write_in_place
 from sift.files.rename import RenameError, rename_book, safe_name
 from sift.files.settings import Defaults, get_library, load_defaults
 
@@ -519,6 +519,20 @@ def join_books(plan: JoinPlan, out: Path, title: Optional[str] = None) -> Report
         return Report(f"Join failed, nothing was written: {e}", "error")
     text = "\n".join([f"Wrote {out.name}: {join_details(plan)[0]}", *join_details(plan)[1:]])
     return Report(text, "warning" if plan.warnings else "information")
+
+
+def join_in_library(plan: JoinPlan, title: str, stamps: list[tuple[int, int]]) -> Report:
+    """Write the joined book into the library folder; the parts move to old/. On failure nothing changes."""
+    srcs = [p.path for p in plan.parts]
+    try:
+        final, _, _ = replace_many_with_one(
+            srcs, joined_name(plan, title), lambda out: write_epub(build_joined(plan, title), out), stamps
+        )
+    except (JoinError, MetadataError, EpubError, OSError) as e:
+        return Report(f"Join failed, nothing was changed: {e}", "error")
+    details = join_details(plan)
+    text = f"Joined {len(srcs)} books into {shown_name(final)}: {details[0]} Parts moved to {OLD_DIR}/."
+    return Report("\n".join([text, *details[1:]]), "warning" if plan.warnings else "information")
 
 
 # Sending to a reader

@@ -287,6 +287,37 @@ def replace_with_many(
             t.unlink(missing_ok=True)
 
 
+def replace_many_with_one(
+    srcs: list[Path], name: str, write: Callable[[Path], T], expects: list[tuple[int, int]]
+) -> tuple[Path, list[Path], T]:
+    """Write one file made from srcs (a joined book) via write(temp path), then move every src to old/
+    (expects: their file_stamps when read). On failure nothing changes. Returns (new file, archived, result)."""
+    folder = srcs[0].parent
+    tmp = scratch(folder, ".epub")
+    try:
+        result = write(tmp)
+        with folder_lock(folder):  # names are checked and taken in one turn
+            for src, expect in zip(srcs, expects):  # no stamps given: nothing to compare
+                _check_unchanged(src, expect)
+            moved: list[tuple[Path, Path]] = []
+            try:
+                for src in srcs:
+                    old = src.parent / OLD_DIR
+                    old.mkdir(exist_ok=True)
+                    archived = unique_path(old / src.name)
+                    shutil.move(str(src), str(archived))
+                    moved.append((src, archived))
+                final = unique_path(folder / name)
+                tmp.replace(final)
+            except OSError:
+                for src, archived in reversed(moved):
+                    shutil.move(str(archived), str(src))
+                raise
+        return final, [a for _, a in moved], result
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class BookChanged(OSError):
     """The book changed on disk after it was read (another program or Sift window saved it)."""
 
