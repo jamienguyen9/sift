@@ -8,10 +8,10 @@ Sift (command `sift`) scans an EPUB for text problems, shows them grouped in
 a Textual terminal UI, applies only what the user selects, and writes a new EPUB or Kobo KEPUB.
 `sift book.epub` cleans one file; plain `sift` opens a library browser for a saved folder, where
 cleaned books replace the originals and the originals move to `old/`. It can also edit metadata
-(`m` in either UI, or `--meta` / `--set FIELD=VALUE`), split a book into volumes by chapter
-ranges (`v`, `--split`), join the parts of one story into one book (`j`, `--join`), bring in your downloads folder (`i`: newer
+(`m` in either UI, or `sift meta`), split a book into volumes by chapter
+ranges (`v`, `sift split`), join the parts of one story into one book (`j`, `sift join`), bring in your downloads folder (`i`: newer
 downloads replace their book, cleaned like last time), copy books to a Kobo or PocketBook and eject it, or to a send folder
-(`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `--auto`), rename files from metadata (`n`),
+(`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `sift clean --auto`), rename files from metadata (`n`),
 install fonts on a Kobo (`f`), and apply your own find-and-replace rules from rules.toml (`u`).
 Defaults live in settings.json (`s`), and scans are cached. Originals are never modified or
 deleted.
@@ -28,15 +28,15 @@ pytest -m system                         # one test level (see tests/README.md)
 pytest -k watermark                      # tests matching a name
 ruff check . --fix && ruff format .      # lint + format (line length 120)
 mypy                                     # type check (src/, settings in pyproject.toml; CI runs it)
-sift book.epub --report-only             # try it on a real book without the UI
-sift book.epub --report-only --context   # the same, with examples and each check's name
-sift book.epub --auto --skip 'repeat:was was' --to-reader # unattended, minus some fixes, then copy
-sift --dir ~/Books                       # library mode on a folder (remembered)
-sift book.epub --set title="X"           # metadata only, writes book.fixed.epub
-sift book.epub --chapters                # how the splitter numbers the chapters
-sift book.epub --split "every 500"       # volumes next to the book
-sift --join part1.epub part2.epub        # one book next to the first part (parts unchanged)
-sift book.epub --test-rules              # what your rules.toml would change
+sift report book.epub                    # try it on a real book without the UI
+sift report book.epub --context          # the same, with examples and each check's name
+sift clean --auto book.epub --skip 'repeat:was was' --to-reader # unattended, minus some fixes, then copy
+sift library ~/Books                     # library mode on a folder (remembered)
+sift meta book.epub --set title="X"      # metadata only, writes book.fixed.epub
+sift chapters book.epub                  # how the splitter numbers the chapters
+sift split book.epub "every 500"         # volumes next to the book
+sift join part1.epub part2.epub          # one book next to the first part (parts unchanged)
+sift rules book.epub                     # what your rules.toml would change
 SIFT_KOBO=/tmp/fake-kobo sift            # test reader features with a folder containing .kobo/ (or system/config/)
 nix flake check                          # build the Nix package (runs the tests), lint, security floors
 uv export --locked --all-extras --no-emit-project --format requirements-txt | uvx pip-audit -r /dev/stdin --require-hashes --disable-pip
@@ -46,7 +46,8 @@ uv export --locked --all-extras --no-emit-project --format requirements-txt | uv
 
 ```
 src/sift/
-  cli.py              entry point: argument parsing, one-file mode, report/split/fonts/metadata commands
+  cli.py              entry point: runs each command (clean, report, meta, split, join, fonts...)
+  cliargs.py          the command line: subcommands, the sift BOOK shortcut, hints for removed flags
   session.py          the UI-free steps both modes share: scan, save picks, apply + write, metadata, split,
                       sending, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
   epub/               the EPUB container
@@ -150,7 +151,7 @@ New modules must be imported in `checkers/__init__.py`.
 
 - `Paragraph.text` contains **virtual characters** (`\n` for `<br>` or nested blocks, `\ufffc` for
   images). Edits that touch them are dropped in `scan.py`; `rules.matches` takes `para.virtual` and
-  matches each stretch between them on its own, so `--test-rules` counts what the scan offers.
+  matches each stretch between them on its own, so `sift rules` counts what the scan offers.
 - Text written straight into `<body>`, `<section>` and other `CONTAINERS` is a paragraph too (its
   blocks are virtual breaks). `xmlutil.removable` never lets a fix delete `<body>`.
 - Book XML is parsed with `book.parse_xml` / `parse_content`, which refuse nesting deeper than
@@ -172,12 +173,14 @@ New modules must be imported in `checkers/__init__.py`.
   dismisses itself when its worker succeeds, never from inside the thread.
 - Every flow both front ends offer (clean, metadata, split, sending, batch) lives in `session.py`; screens
   and `cli.py` only ask and show. Unattended cleans pick fixes with `session.auto_choice` (default ticks
-  minus skip patterns) and copy to the reader with `session.copy_then_eject`, in `--auto` and library batches.
+  minus skip patterns) and copy to the reader with `session.copy_then_eject`, in `sift clean --auto` and library batches.
   Session functions return `Report`s: show `report.text` with
   `severity=report.level`, never decide severity from the wording. They take `Defaults` as an argument
   (the library passes its own copy; `None` reads settings.json), and `device/` never reads settings.
-- The CLI runs one mode per run (`cli.MODES`); two at once exit 2 before anything is read or written.
-  Progress bars and notes go to stderr, the report to stdout, so `--report-only > report.txt` diffs clean.
+- Each kind of run is a subcommand (`cliargs.py`); `with_command` makes `sift BOOK` mean `sift clean BOOK` and
+  plain `sift` mean `sift library`. Flags removed at 1.0 fail with their replacement (`OLD_FLAGS`). Usage
+  errors exit 2 before anything is read or written (`cli.usage_problem`, or argparse itself).
+  Progress bars and notes go to stderr, the report to stdout, so `sift report BOOK > report.txt` diffs clean.
 - `SiftApp.notify` keeps every message in `app.history`; `l` shows them again (toasts vanish).
 - Footers must fit 80 columns: `sift.tcss` gives `Footer` no scrollbar (one row of scrollbar hid every
   key), so a footer too wide is cut off at the right. Hide secondary keys with `show=False`.
@@ -327,8 +330,8 @@ New modules must be imported in `checkers/__init__.py`.
 Test changes on real EPUBs, not only the unit tests:
 
 ```bash
-sift book.epub --report-only > before.txt    # on main
-sift book.epub --report-only > after.txt     # on your branch
+sift report book.epub > before.txt          # on main
+sift report book.epub > after.txt           # on your branch
 diff before.txt after.txt
 java -jar epubcheck.jar book.fixed.epub      # output must not add EPUBCheck errors
 ```
