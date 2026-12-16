@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from samples import CH1, make_epub
-from sift import cli, session
+from sift import cli, cliargs, session
 from sift.clean import cache
 from sift.clean.cache import clear_cache, load_scan, save_choices, save_scan, scan_key
 from sift.common.config import Config
@@ -12,7 +12,7 @@ from sift.common.config import Config
 def scanned_once(tmp_path, monkeypatch):
     """Scan the sample through the CLI (which saves it), then make any real scan fail."""
     src = make_epub(tmp_path / "Story.epub", ch1=CH1)
-    a = cli.build_parser().parse_args([str(src)])
+    a = cliargs.parse([str(src)])
     first = cli.scan_book(src, a)
     monkeypatch.setattr(session, "scan", lambda *args, **kw: (_ for _ in ()).throw(AssertionError("scanned again")))
     return src, a, first
@@ -32,8 +32,8 @@ def test_cache_misses(tmp_path, monkeypatch):
     src, a, _ = scanned_once(tmp_path, monkeypatch)
     calls = []
     monkeypatch.setattr(session, "scan", lambda *args, **kw: calls.append(1) or [])
-    cli.scan_book(src, cli.build_parser().parse_args([str(src), "--no-cache"]))
-    cli.scan_book(src, cli.build_parser().parse_args([str(src), "--no-spelling"]))  # other settings
+    cli.scan_book(src, cliargs.parse([str(src), "--no-cache"]))
+    cli.scan_book(src, cliargs.parse([str(src), "--no-spelling"]))  # other settings
     src.write_bytes(make_epub(tmp_path / "other.epub", ch1=CH1.replace("Hermione", "Harriet")).read_bytes())
     cli.scan_book(src, a)  # the book changed
     assert len(calls) == 3

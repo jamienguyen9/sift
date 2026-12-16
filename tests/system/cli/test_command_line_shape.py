@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from samples import CH1, make_chapters_epub, make_epub
+from sift import cli
 from sift.cliargs import parse
 
 
@@ -67,3 +69,45 @@ def test_abbreviations_and_foreign_options_fail(argv):
     with pytest.raises(SystemExit) as stop:
         parse(argv)
     assert stop.value.code == 2
+
+
+def test_a_hinted_mistake_writes_nothing(tmp_path, capsys):
+    book = make_chapters_epub(tmp_path / "Road.epub", 6)
+    with pytest.raises(SystemExit) as stop:  # argparse stops the run, as for any usage error
+        cli.main([str(book), "--split", "every 2"])
+    assert stop.value.code == 2
+    assert "--split is now: sift split BOOK RANGES" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Road.epub"]
+
+
+def test_shortcut_auto_cleans(tmp_path):
+    book = make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main(["--auto", str(book), "--no-spelling"]) == 0 and (tmp_path / "b.fixed.epub").is_file()
+
+
+def test_library_refuses_a_file_as_folder(tmp_path, capsys):
+    f = tmp_path / "x.txt"
+    f.write_text("")
+    assert cli.main(["library", str(f)]) == 2 and "Not a folder" in capsys.readouterr().err
+
+
+def test_cache_clear(capsys):
+    assert cli.main(["cache", "clear"]) == 0 and capsys.readouterr().out.startswith("Deleted ")
+
+
+def test_unknown_theme_names_the_themes_command(capsys):
+    assert cli.main(["--theme", "nope"]) == 2 and "Run sift themes" in capsys.readouterr().err
+
+
+def test_several_books_need_auto(tmp_path, capsys):
+    a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main(["clean", str(a), str(b)]) == 2 and "add --auto" in capsys.readouterr().err
+
+
+def test_fonts_needs_paths_or_list_but_not_both(capsys):
+    assert cli.main(["fonts"]) == 2 and "needs font files" in capsys.readouterr().err
+    assert cli.main(["fonts", "a.ttf", "--list"]) == 2 and "takes no font files" in capsys.readouterr().err
+
+
+def test_forget_takes_no_folder(tmp_path, capsys):
+    assert cli.main(["library", str(tmp_path), "--forget"]) == 2 and "takes no folder" in capsys.readouterr().err

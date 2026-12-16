@@ -97,7 +97,7 @@ class ScanOptions:
     @classmethod
     def from_args(cls, a: argparse.Namespace) -> ScanOptions:
         """The scan options from parsed command-line arguments."""
-        return cls(**{f.name: getattr(a, f.name) for f in fields(cls)})
+        return cls(**{f.name: getattr(a, f.name) for f in fields(cls) if hasattr(a, f.name)})  # or the default
 
     @property
     def ignore_file(self) -> Path:

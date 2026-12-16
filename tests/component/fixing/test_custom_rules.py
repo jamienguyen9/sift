@@ -195,7 +195,7 @@ def test_nested_repeats_get_a_warning(find, slow, capsys, tmp_path):
     src = make_epub(tmp_path / "Tiny.epub", ch1=HEAD + "<p>x</p>" + TAIL)  # a real book could take minutes
     path = tmp_path / "r.toml"
     path.write_text(f"[[rule]]\nfind = '{find}'\nregex = true\n")
-    assert cli.main([str(src), "--test-rules", "--rules", str(path)]) == 0
+    assert cli.main(["rules", str(src), "--rules", str(path)]) == 0
     assert ("can make matching take hours" in capsys.readouterr().err) == slow
 
 
