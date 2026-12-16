@@ -21,16 +21,17 @@ from sift.clean.scan import group_issues, scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config, default_ignore_file, legacy_ignore_file, read_words
 from sift.common.errors import EpubError
-from sift.common.filenames import book_stem, fmt_of, shown_name, side_file, with_format
+from sift.common.filenames import book_stem, fit, fmt_of, shown_name, side_file, with_format
 from sift.common.textutil import normalize_lang, plural
 from sift.device.reader import KOBO, Reader, eject, find_reader, find_target, kept_reason, send
 from sift.epub.book import EpubBook
+from sift.epub.join import JoinError, JoinPlan, build_joined
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, read_metadata
 from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
 from sift.files.library import OLD_DIR, file_stamp, replace_with_many, write_in_place
-from sift.files.rename import RenameError, rename_book
+from sift.files.rename import RenameError, rename_book, safe_name
 from sift.files.settings import Defaults, get_library, load_defaults
 
 if TYPE_CHECKING:
@@ -489,6 +490,35 @@ def split_in_library(
     except (SplitError, MetadataError, EpubError, OSError) as e:
         return Report(f"Split failed, nothing was changed: {e}", "error")
     return Report(f"Made {len(finals)} volumes from {shown_name(path)}. Original moved to {OLD_DIR}/.")
+
+
+# Joining parts of one story
+
+
+def joined_name(plan: JoinPlan, title: Optional[str] = None) -> str:
+    """File name for the joined book: its title, as KEPUB only if every part is one."""
+    ext = ".kepub.epub" if all(fmt_of(p.path) == "kepub" for p in plan.parts) else ".epub"
+    return fit(safe_name(title or plan.title) or "Joined", ext)
+
+
+def join_details(plan: JoinPlan) -> list[str]:
+    """What the joined book holds and what was left out, then the warnings."""
+    chapters = sum(len(p.keep) for p in plan.parts)
+    lines = [f"{plural(chapters, 'chapter')} from {plural(len(plan.parts), 'book')}."]
+    if plan.repeats:
+        shown = ", ".join(plan.repeats[:5]) + (", ..." if len(plan.repeats) > 5 else "")
+        lines.append(f"{plural(len(plan.repeats), 'repeated chapter')} left out ({shown}).")
+    return lines + plan.warnings
+
+
+def join_books(plan: JoinPlan, out: Path, title: Optional[str] = None) -> Report:
+    """Write the joined book to out (a new file; the parts are not changed)."""
+    try:
+        write_epub(build_joined(plan, title), out)
+    except (JoinError, MetadataError, EpubError, OSError) as e:
+        return Report(f"Join failed, nothing was written: {e}", "error")
+    text = "\n".join([f"Wrote {out.name}: {join_details(plan)[0]}", *join_details(plan)[1:]])
+    return Report(text, "warning" if plan.warnings else "information")
 
 
 # Sending to a reader
