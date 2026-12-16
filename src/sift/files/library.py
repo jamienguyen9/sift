@@ -331,6 +331,15 @@ def replace_many_with_one(
         tmp.unlink(missing_ok=True)
 
 
+def move_to(src: Path, folder: Path, name: Optional[str] = None) -> Path:
+    """Move src into folder under a name nothing there has yet (its own, or name). Returns where it went."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with folder_lock(folder):
+        dest = unique_path(folder / (name or src.name))
+        shutil.move(str(src), str(dest))
+    return dest
+
+
 class BookChanged(OSError):
     """The book changed on disk after it was read (another program or Sift window saved it)."""
 

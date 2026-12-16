@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 import zipfile
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, Optional
 
@@ -25,22 +25,25 @@ from sift.common.errors import EpubError
 from sift.common.filenames import book_stem, fit, fmt_of, shown_name, side_file, with_format
 from sift.common.textutil import normalize_lang, plural
 from sift.device.reader import KOBO, Reader, eject, find_reader, find_target, kept_reason, send
-from sift.epub.book import EpubBook
+from sift.epub.book import HEADINGS, EpubBook
 from sift.epub.join import JoinError, JoinPlan, build_joined
 from sift.epub.kepub import make_kepub
 from sift.epub.metadata import BookMeta, MetadataError, apply_metadata, peek_metadata, read_metadata
 from sift.epub.split import Contents, SplitError, Volume, volume_names, write_volumes
 from sift.epub.writer import write_epub
+from sift.epub.xmlutil import local
 from sift.files.library import (
     OLD_DIR,
     BookFile,
     book_key,
     file_stamp,
     fold,
+    move_to,
     replace_many_with_one,
     replace_with_many,
     write_in_place,
 )
+from sift.files.locks import folder_lock
 from sift.files.rename import RenameError, rename_book, safe_name
 from sift.files.settings import Defaults, get_library, load_defaults
 
@@ -280,7 +283,8 @@ def update_from(s: Scanned, previous: Path) -> Report:
             s.meta_edit.cover_data = cleaned.data.get(s.meta_edit.cover) if s.meta_edit.cover else None
     except (EpubError, MetadataError) as e:
         return Report(f"Cannot update from {shown_name(previous)}: {e}", "error")
-    if not decisions.seen & {para_hash(p.text) for p in s.book.paragraphs()}:  # story text, not a title
+    story = {para_hash(p.text) for p in s.book.paragraphs() if local(p.block.tag) not in HEADINGS}
+    if not decisions.seen & story:  # story text: every web novel has a 'Chapter 1' heading
         s.meta_edit = None
         return Report(f"{shown_name(previous)} shares no text with this book: is it the same story?", "error")
     s.replayed, new = replay(s.issues, decisions)
@@ -629,6 +633,97 @@ def find_downloads(folder: Path, library: Path, books: list[BookFile]) -> list[D
         seen.add(key)
         rows.append(row)
     return sorted(rows, key=lambda r: (KIND_ORDER[r.kind], fold(shown_name(r.path))))
+
+
+@dataclass
+class BringRequest:
+    """Bring these downloads into the library, cleaned without the review screen."""
+
+    downloads: list[Download]  # the ticked rows (SKIP rows are ignored)
+    fmt: str  # "epub" or "kepub", for new books (updates keep their book's format)
+    repair: bool  # also repair page structure
+    rename: bool  # rename with your pattern afterwards
+
+
+def bring_in(
+    req: BringRequest,
+    library: Path,
+    opts: ScanOptions,
+    progress: Progress = no_progress,
+    defaults: Optional[Defaults] = None,
+) -> tuple[str, list[str]]:
+    """Clean the downloads into the library, like a batch. Returns (summary, one line per book)."""
+    d = defaults or load_defaults()
+    lines: list[str] = []
+    counts = {"updated": 0, "new": 0, "failed": 0, "stopped": 0}
+    rows = [r for r in req.downloads if r.kind != SKIP]
+    for k, row in enumerate(rows, 1):
+        try:
+            counts[_bring_one(row, f"Book {k} of {len(rows)}", req, library, opts, d, progress, lines)] += 1
+        except Cancelled:  # raised only from progress calls, before anything is moved
+            left = len(rows) - k + 1
+            lines.append(f"Stopped: {plural(left, 'download')} left in {row.path.parent.name}/.")
+            counts["stopped"] = left
+            break
+        except Exception as e:  # one odd book must not stop the rest
+            lines.append(f"FAILED  {shown_name(row.path)}: unexpected error {e!r}.")
+            counts["failed"] += 1
+    total = ", ".join(f"{n} {what}" for what, n in counts.items() if n)
+    return f"Downloads done: {total}.", lines
+
+
+def _bring_one(
+    row: Download, label: str, req: BringRequest, library: Path, opts: ScanOptions, d: Defaults,
+    progress: Progress, lines: list[str],
+) -> str:  # fmt: skip
+    """Bring one download in. Returns the count it adds to: 'updated', 'new' or 'failed'."""
+    name, folder = shown_name(row.path), row.path.parent
+    stay = f"(still in {folder.name}/)"
+    book_progress: Progress = lambda stage, done, total: progress(f"{label}: {name}\n{stage}", done, total)  # noqa: E731
+    update = str(row.target) if row.kind == FROM_OLD or row.log else None
+    try:
+        s = scan_book(row.path, replace(opts, update=update), book_progress, d)
+    except EpubError as e:
+        lines.append(f"FAILED  {name}: {e} {stay}")
+        return "failed"
+    choice: Optional[Choice]
+    target: Optional[Path]
+    if row.kind == UPDATE and row.target is not None:
+        fmt, target, expect = fmt_of(row.target), row.target, row.stamp
+        choice = auto_choice(s, fmt, req.repair, [])[0] or (set(), fmt, False)  # the newer text replaces it anyway
+    else:
+        fmt, target, expect = req.fmt, None, (0, 0)
+        choice = auto_choice(s, fmt, req.repair, [])[0]
+    book_progress("Writing", 0, 0)  # the last point where a stop is safe
+    if target is None:
+        target = move_to(row.path, library)
+        expect = file_stamp(target)
+    final = target
+    if choice is not None:
+        try:
+            final, archived, other, outcome = write_in_place(
+                target, fmt, lambda out: apply_and_write(s, choice, out), expect=expect
+            )
+        except (EpubError, MetadataError, OSError) as e:
+            if row.kind != UPDATE:
+                move_to(target, folder, row.path.name)  # back where it was
+            lines.append(f"FAILED  {name}: {e} {stay}")
+            return "failed"
+        warning = write_log(side_file(archived, ".changes.json"), outcome)
+        lines.append(f"OK      {with_format(final)}: {summary(outcome)}")
+        if other is not None:
+            lines.append(f"        the older {with_format(other)} was moved to {OLD_DIR}/")
+        if warning:
+            lines.append(f"        {warning}")
+    else:
+        lines.append(f"OK      {with_format(final)}: nothing to fix")
+    if row.kind == UPDATE:
+        with folder_lock(library):
+            move_to(row.path, library / OLD_DIR)
+        lines.append(f"        replaced the older copy (moved to {OLD_DIR}/)")
+    if req.rename and d.rename_pattern:
+        rename_final(final, d.rename_pattern, lines)
+    return "updated" if row.kind == UPDATE else "new"
 
 
 # Sending to a reader
