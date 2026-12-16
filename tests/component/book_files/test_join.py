@@ -175,3 +175,82 @@ def test_contents_from_an_epub2_part_reach_the_nav_page(tmp_path):
     assert "Long Road 2" in nav_text and "Chapter 6: Part 6" in nav_text
     assert "Chapter 6: Part 6" in ncx_labels(book)
     assert missing_targets(book) == {}
+
+
+# Identity, fonts and metadata
+
+UUID_A = "urn:uuid:0f8fad5b-d9cb-469f-a165-70867728950e"
+UUID_B = "urn:uuid:7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+
+def test_joined_book_has_its_own_stable_id(tmp_path):
+    from sift.epub.metadata import read_metadata
+
+    a = make_part_epub(tmp_path / "a.epub", 1, 3, uid=UUID_A)
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, uid=UUID_B)
+    one, two = build_joined(plan_join([a, b])), build_joined(plan_join([a, b]))
+    uid = read_metadata(one).identifier
+    assert uid == read_metadata(two).identifier and uid not in (UUID_A, UUID_B)
+    ncx = one.get_doc("OEBPS/toc.ncx").tree.getroot()
+    assert [m.get("content") for m in ncx.iter("{*}meta") if m.get("name") == "dtb:uid"] == [uid]
+
+
+def test_title_and_series_after_joining_volumes(tmp_path):
+    from sift.epub.metadata import read_metadata
+
+    a = make_part_epub(tmp_path / "a.epub", 1, 5, title="Long Road Vol. 1", series="Long Road", series_index="1")
+    b = make_part_epub(tmp_path / "b.epub", 6, 9, title="Long Road Vol. 2", series="Long Road", series_index="2")
+    meta = read_metadata(build_joined(plan_join([a, b])))
+    assert (meta.title, meta.series, meta.series_index) == ("Long Road", "", "")
+    assert read_metadata(build_joined(plan_join([a, b]), title="My Omnibus")).title == "My Omnibus"
+
+
+def _with_font(path, uid):
+    import zipfile
+
+    from sift.epub.book import EpubBook
+    from sift.epub.obfuscation import IDPF, LENGTH, _xor, font_keys
+
+    plain = bytes(range(256)) * 10  # stands in for a font file
+    key = font_keys(EpubBook(path))[IDPF]
+    enc = (
+        '<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+        'xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData>'
+        f'<enc:EncryptionMethod Algorithm="{IDPF}"/><enc:CipherData>'
+        '<enc:CipherReference URI="OEBPS/Fonts/f.otf"/></enc:CipherData></enc:EncryptedData></encryption>'
+    )
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr("META-INF/encryption.xml", enc)
+        zf.writestr("OEBPS/Fonts/f.otf", _xor(plain, key, LENGTH[IDPF]))
+    return plain
+
+
+def test_obfuscated_fonts_from_every_part_still_decode(tmp_path):
+    from sift.epub.obfuscation import IDPF, LENGTH, _xor, font_keys, obfuscated_fonts
+
+    a = make_part_epub(tmp_path / "a.epub", 1, 3, uid=UUID_A)
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, uid=UUID_B)
+    plain = _with_font(a, UUID_A)
+    _with_font(b, UUID_B)
+    book = build_joined(plan_join([a, b]))
+    key = font_keys(book)[IDPF]
+    assert set(obfuscated_fonts(book)) == {"OEBPS/Fonts/f.otf", "OEBPS/part2/OEBPS/Fonts/f.otf"}
+    for name in obfuscated_fonts(book):
+        assert _xor(book.data[name], key, LENGTH[IDPF]) == plain, name
+
+
+def test_split_volumes_join_back_to_the_original_chapters(tmp_path):
+    from samples import make_chapters_epub
+    from sift.epub.book import EpubBook
+    from sift.epub.metadata import read_metadata
+    from sift.epub.split import DEFAULT_PATTERN, plan_volumes, read_contents, write_volumes
+
+    book = EpubBook(make_chapters_epub(tmp_path / "long.epub", n=12))
+    contents = read_contents(book)
+    vols, _ = plan_volumes("every 5", contents)
+    outs = [tmp_path / f"v{v.n}.epub" for v in vols]
+    write_volumes(book, contents, vols, DEFAULT_PATTERN, outs)
+    joined = build_joined(plan_join(outs))
+    assert [c.label for c in read_contents(joined).chapters] == [c.label for c in contents.chapters]
+    assert read_metadata(joined).title == "Long Road"
+    assert missing_targets(joined) == {}

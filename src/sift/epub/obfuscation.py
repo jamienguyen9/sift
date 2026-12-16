@@ -56,9 +56,13 @@ def _xor(data: bytes, key: bytes, length: int) -> bytes:
     return head + data[length:]
 
 
-def rekey_fonts(book: EpubBook, old: dict[str, Optional[bytes]], new: dict[str, Optional[bytes]]) -> None:
-    """Re-obfuscate fonts after the identifier changed from old keys to new keys."""
+def rekey_fonts(
+    book: EpubBook, old: dict[str, Optional[bytes]], new: dict[str, Optional[bytes]], only: Optional[set[str]] = None
+) -> None:
+    """Re-obfuscate fonts after the identifier changed from old keys to new keys (only these fonts, if given)."""
     for name, algorithm in obfuscated_fonts(book).items():
+        if only is not None and name not in only:
+            continue
         before, after = old.get(algorithm), new.get(algorithm)
         if name in book.data and before and after and before != after:
             plain = _xor(book.data[name], before, LENGTH[algorithm])

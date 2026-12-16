@@ -16,12 +16,23 @@ from lxml import etree
 
 from sift.common.filenames import book_stem, shown_name
 from sift.common.textutil import squash
-from sift.epub.book import EpubBook
-from sift.epub.metadata import OPF, cover_item, read_metadata
-from sift.epub.prune import EPUB_TYPE, NCX_TYPE, ncx_docs, remove_documents, renumber_play_order, resolve
-from sift.epub.split import Chapter, Contents, read_contents
+from sift.epub.book import EpubBook, xml_parser
+from sift.epub.metadata import OPF, apply_metadata, cover_item, read_metadata, with_changes
+from sift.epub.obfuscation import ENC_NS, font_keys, obfuscated_fonts, rekey_fonts
+from sift.epub.prune import (
+    EPUB_TYPE,
+    NCX_TYPE,
+    ncx_docs,
+    remove_documents,
+    renumber_play_order,
+    resolve,
+    set_ncx_uid,
+)
+from sift.epub.split import Chapter, Contents, new_identifier, read_contents
 
 NCX_NS = "http://www.daisy.org/z3986/2005/ncx/"
+CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
+ENCRYPTION = "META-INF/encryption.xml"
 XHTML_NS = "http://www.w3.org/1999/xhtml"
 MIN_CHARS = 500  # like duplicate_chapter: short pages ('Chapter coming soon') are never called repeats
 BODY_TEXT = (
@@ -325,8 +336,41 @@ def merge_contents(book: EpubBook, part: JoinPart, k: int, cover_href: Optional[
             book.get_doc(book.nav_href).dirty = True
 
 
-def build_joined(plan: JoinPlan) -> EpubBook:
-    """One book from the planned parts: a copy of part 1 with each later part under part{k}/."""
+def _merge_encryption(book: EpubBook, plan: JoinPlan) -> None:
+    """List every part's obfuscated fonts, at their new paths, in the joined META-INF/encryption.xml."""
+    base_dir = posixpath.dirname(book.opf_path)
+    added = []
+    for k, part in enumerate(plan.parts[1:], 2):
+        raw = part.book.data.get(ENCRYPTION)
+        if not raw or not obfuscated_fonts(part.book):
+            continue
+        for ed in etree.fromstring(raw, xml_parser()).iter(f"{{{ENC_NS}}}EncryptedData"):
+            ref = ed.find(f".//{{{ENC_NS}}}CipherReference")
+            if ref is not None and ref.get("URI", "") in obfuscated_fonts(part.book):
+                ref.set("URI", part_path(k, ref.get("URI", ""), base_dir))
+                added.append(ed)
+    if not added:
+        return
+    raw = book.data.get(ENCRYPTION)
+    root = etree.fromstring(raw, xml_parser()) if raw else etree.Element(f"{{{CONTAINER_NS}}}encryption")
+    root.extend(added)
+    book.set_entry(ENCRYPTION, etree.tostring(root, encoding="utf-8", xml_declaration=True))
+
+
+def _identity(book: EpubBook, plan: JoinPlan) -> None:
+    """A new id for the joined book (the same each time these parts are joined), fonts re-keyed to it."""
+    base_dir = posixpath.dirname(book.opf_path)
+    old = [(font_keys(p.book), set(obfuscated_fonts(p.book))) for p in plan.parts]
+    others = "+".join(read_metadata(p.book).identifier for p in plan.parts[1:])
+    set_ncx_uid(book, new_identifier(book, f"#joined-{others}"))
+    new = font_keys(book)
+    for k, (keys, fonts) in enumerate(old, 1):
+        rekey_fonts(book, keys, new, only=fonts if k == 1 else {part_path(k, f, base_dir) for f in fonts})
+
+
+def build_joined(plan: JoinPlan, title: Optional[str] = None) -> EpubBook:
+    """One book from the planned parts: a copy of part 1 with each later part under part{k}/,
+    its own id, and the given title (else the plan's)."""
     book = plan.parts[0].book.clone()
     left_out = _left_out(plan.parts[0])
     for k, part in enumerate(plan.parts[1:], 2):
@@ -336,4 +380,10 @@ def build_joined(plan: JoinPlan) -> EpubBook:
     book.opf_doc().dirty = True
     book.refresh_package()
     remove_documents(book, left_out)
+    _merge_encryption(book, plan)
+    _identity(book, plan)
+    meta = read_metadata(book)
+    name = title or plan.title
+    series = "" if name == meta.series else meta.series  # joined volumes are the whole series now
+    apply_metadata(book, with_changes(meta, {"title": name, "series": series, "series_index": ""}))
     return book

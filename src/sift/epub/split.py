@@ -246,8 +246,8 @@ def volume_names(src: Path, count: int) -> list[str]:
 # Building a volume
 
 
-def _new_identifier(book: EpubBook, n: int) -> str:
-    """Give the volume its own id (readers would treat volumes with one id as the same book)."""
+def new_identifier(book: EpubBook, seed_suffix: str) -> str:
+    """Give the book its own id, made from its old one and seed_suffix (readers treat one id as one book)."""
     root = book.opf_doc().tree.getroot()
     md = root.find(f"{OPF}metadata")
     ids = md.findall(f"{DC}identifier")
@@ -255,10 +255,10 @@ def _new_identifier(book: EpubBook, n: int) -> str:
     if main is None:
         main = etree.SubElement(md, f"{DC}identifier", id="volume-id")
         root.set("unique-identifier", "volume-id")
-    seed = (main.text or "").strip() + f"#volume-{n}"
+    seed = (main.text or "").strip() + seed_suffix
     uid = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, seed)}"
     main.text = uid
-    for i in ids:  # an ISBN belongs to the whole book, not one volume
+    for i in ids:  # an ISBN belongs to the book it came with
         scheme = " ".join(v for k, v in i.attrib.items() if k.endswith("scheme")).lower()
         if i is not main and ("isbn" in scheme or "isbn" in (i.text or "").lower()):
             md.remove(i)
@@ -271,7 +271,7 @@ def build_volume(book: EpubBook, contents: Contents, vol: Volume, title: str) ->
     keep = set(contents.front) | {h for c in vol.chapters for h in c.hrefs}
     remove_documents(v, {h for h in book.spine if h not in keep})
     keys = font_keys(v)
-    set_ncx_uid(v, _new_identifier(v, vol.n))
+    set_ncx_uid(v, new_identifier(v, f"#volume-{vol.n}"))
     rekey_fonts(v, keys, font_keys(v))  # obfuscated fonts are keyed to the id
 
     meta = read_metadata(v)
