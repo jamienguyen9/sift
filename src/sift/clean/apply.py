@@ -306,13 +306,10 @@ def _apply_structural(structural: list[Issue], applied: list[Issue], skipped: li
             skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
 
 
-def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
-    """Apply the chosen issues. Returns (applied issues, skip messages).
-    Pass book when removing whole chapters: the spine and contents need updating."""
+def _partition(issues: Iterable[Issue]) -> tuple[dict[int, tuple[Paragraph, list[Issue]]], list[Issue]]:
+    """The fixable issues as (text edits by paragraph, structural ops)."""
     by_para: dict[int, tuple[Paragraph, list[Issue]]] = {}
     structural: list[Issue] = []
-    applied: list[Issue] = []
-    skipped: list[str] = []
     issues = [i for i in issues if i.fixable]
     cut = {(id(i.para), i.f.start, i.f.end) for i in issues if i.f.op in (Op.REPLACE, Op.REMOVE_BLOCK)}
     for i in issues:
@@ -322,19 +319,11 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
             by_para.setdefault(id(i.para), (i.para, []))[1].append(i)
         else:
             structural.append(i)
-    quotes = [i for i in structural if i.f.op == Op.CONVERT_QUOTES]
-    structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
-    if quotes and book is None:
-        skipped.append("quotes not converted (no book given)")
-    elif quotes and book is not None:
-        _expand_quotes(quotes[0], book, by_para)
-    for para, items in by_para.values():
-        done = apply_text_edits(para, items, skipped)
-        if done:
-            para.doc.dirty = True
-            applied.extend(done)
-    strips = [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]
-    structural = [i for i in structural if i.f.op != Op.STRIP_INVISIBLE]  # one pass: list.remove was quadratic
+    return by_para, structural
+
+
+def _strip_invisible(strips: list[Issue], applied: list[Issue]) -> None:
+    """Remove stray zero-width characters, one pass per paragraph."""
     for i in strips:
         changed = False
         text = i.para.text
@@ -352,6 +341,44 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
         if changed:
             i.para.doc.dirty = True
             applied.append(i)
+
+
+def _remove_title_lines(applied: list[Issue], skipped: list[str]) -> None:
+    """Drop the title line a heading took. Runs late: another fix may already have removed it."""
+    for i in sorted((i for i in applied if i.f.op == Op.RETITLE), key=lambda i: i.para.index, reverse=True):
+        if not remove_title_line(i.para):
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 2}: title line kept (it changed)")
+
+
+def _remove_chapters(docs: list[Issue], book: Optional[EpubBook], applied: list[Issue], skipped: list[str]) -> None:
+    """Remove whole chapter files. Runs last: other fixes may touch these pages."""
+    if docs and book is None:
+        skipped.extend(f"{i.para.doc.href}: chapter not removed (no book given)" for i in docs)
+    elif docs and book is not None:
+        remove_documents(book, {i.para.doc.href for i in docs})
+        applied.extend(docs)
+
+
+def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
+    """Apply the chosen issues. Returns (applied issues, skip messages).
+    Pass book when removing whole chapters: the spine and contents need updating."""
+    applied: list[Issue] = []
+    skipped: list[str] = []
+    by_para, structural = _partition(issues)
+    quotes = [i for i in structural if i.f.op == Op.CONVERT_QUOTES]
+    structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
+    if quotes and book is None:
+        skipped.append("quotes not converted (no book given)")
+    elif quotes and book is not None:
+        _expand_quotes(quotes[0], book, by_para)
+    for para, items in by_para.values():
+        done = apply_text_edits(para, items, skipped)
+        if done:
+            para.doc.dirty = True
+            applied.extend(done)
+    strips = [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]
+    structural = [i for i in structural if i.f.op != Op.STRIP_INVISIBLE]  # one pass: list.remove was quadratic
+    _strip_invisible(strips, applied)
     if book is not None:
         _sync_labels(applied, book)
     docs = [i for i in structural if i.f.op == Op.REMOVE_DOC]
@@ -360,12 +387,6 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
     notes = [i for i in applied if i.f.op == Op.FOOTNOTE]
     if notes:
         add_footnotes(notes, book is not None and book.epub_version.startswith("3"), skipped)
-    for i in sorted((i for i in applied if i.f.op == Op.RETITLE), key=lambda i: i.para.index, reverse=True):
-        if not remove_title_line(i.para):  # last: another fix may already have removed that line
-            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 2}: title line kept (it changed)")
-    if docs and book is None:
-        skipped.extend(f"{i.para.doc.href}: chapter not removed (no book given)" for i in docs)
-    elif docs and book is not None:
-        remove_documents(book, {i.para.doc.href for i in docs})  # last: other fixes may touch these pages
-        applied.extend(docs)
+    _remove_title_lines(applied, skipped)
+    _remove_chapters(docs, book, applied, skipped)
     return applied, skipped

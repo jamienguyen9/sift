@@ -332,42 +332,55 @@ class EpubBook:
         self._note_empty_files()
         as_html: list[str] = []
         for href in self.spine:
-            try:
-                tree, html = self.parse_content(href)
-            except TooDeep as e:
-                self.errors.append(f"{href}: {e}; skipped")
-                tick()
-                continue
-            except etree.XMLSyntaxError as e:
-                self.errors.append(f"{href}: not well-formed XML or HTML, skipped ({e})")
-                tick()
-                continue
-            if html:
+            if self._load_chapter(href, lang):
                 as_html.append(posixpath.basename(href))
-            doc = ContentDoc(href, posixpath.basename(href), tree, html=html)
-            body = tree.xpath("//*[local-name()='body']")
-            for el in body[0].iter() if body else []:
-                name = local(el.tag)
-                if name not in BLOCK and name not in CONTAINERS:
-                    continue
-                if any(local(a.tag) in SKIP for a in el.iterancestors()):
-                    continue
-                text, segs, virtual = collect(el, lang)  # a container's own blocks are virtual breaks here
-                if name == "p" or text.strip(V_BREAK + V_OBJECT + " \t\r\u00a0"):
-                    doc.paragraphs.append(Paragraph(doc, len(doc.paragraphs), el, segs, text, virtual))
-                    self.word_count += len(WORD_COUNT_RX.findall(text))
-            self._add_meta(doc, tree.xpath("//*[local-name()='head']/*[local-name()='title']"), lang)
-            self.docs.append(doc)
             tick()
         if not self.docs:
             first = next((e for e in self.errors if "skipped" in e), "")  # say why, e.g. nested too deep
             raise EpubError("None of the content documents could be parsed" + (f" ({first})" if first else ""))
+        self._note_loose_html(as_html)
+        self._add_package_fields()
+        self._load_toc(lang)
+        self._add_lang_attrs()
+        self._add_titles()
+
+    def _load_chapter(self, href: str, lang: str) -> bool:
+        """Read one spine document into docs (or errors). True if it was read as loose HTML."""
+        try:
+            tree, html = self.parse_content(href)
+        except TooDeep as e:
+            self.errors.append(f"{href}: {e}; skipped")
+            return False
+        except etree.XMLSyntaxError as e:
+            self.errors.append(f"{href}: not well-formed XML or HTML, skipped ({e})")
+            return False
+        doc = ContentDoc(href, posixpath.basename(href), tree, html=html)
+        body = tree.xpath("//*[local-name()='body']")
+        for el in body[0].iter() if body else []:
+            name = local(el.tag)
+            if name not in BLOCK and name not in CONTAINERS:
+                continue
+            if any(local(a.tag) in SKIP for a in el.iterancestors()):
+                continue
+            text, segs, virtual = collect(el, lang)  # a container's own blocks are virtual breaks here
+            if name == "p" or text.strip(V_BREAK + V_OBJECT + " \t\r\u00a0"):
+                doc.paragraphs.append(Paragraph(doc, len(doc.paragraphs), el, segs, text, virtual))
+                self.word_count += len(WORD_COUNT_RX.findall(text))
+        self._add_meta(doc, tree.xpath("//*[local-name()='head']/*[local-name()='title']"), lang)
+        self.docs.append(doc)
+        return html
+
+    def _note_loose_html(self, as_html: list[str]) -> None:
+        """Say which chapters weren't XHTML."""
         if as_html:
             names = ", ".join(as_html[:3]) + (f" and {len(as_html) - 3} more" if len(as_html) > 3 else "")
             self.errors.append(
                 f"{plural(len(as_html), 'chapter')} written as loose HTML, not XHTML ({names}): read as HTML; "
                 "changed ones are written as XHTML (or HTML if the book declares them text/html)"
             )
+
+    def _add_package_fields(self) -> None:
+        """The package language, title and authors, as meta paragraphs."""
         opf = self.opf_doc()
         for el in opf.tree.iter(f"{{{DC_NS}}}language"):
             if el.text and el.text.strip() != normalize_lang(el.text):
@@ -376,6 +389,9 @@ class EpubBook:
             for el in opf.tree.iter(f"{{{DC_NS}}}{tag}"):
                 if el.text and el.text.strip() and not len(el):
                     self._add_package_field(opf, el, role)
+
+    def _load_toc(self, lang: str) -> None:
+        """Read the contents documents (nav, toc.ncx) as meta paragraphs."""
         for href in self.toc_docs:
             html = False
             try:
@@ -399,8 +415,6 @@ class EpubBook:
                 if local(p.block.getparent().tag) == "docTitle":
                     p.role = "title"
             self.docs.append(doc)
-        self._add_lang_attrs()
-        self._add_titles()
 
     def _add_titles(self) -> None:
         """Give each chapter a title: its contents label, else its first heading or <title>."""
