@@ -205,4 +205,3 @@ def build_parser() -> Parser:
 def parse(argv: list[str]) -> argparse.Namespace:
     """Parse a command line (without the program name)."""
     return build_parser().parse_args(with_command(argv))
-
