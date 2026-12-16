@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import NoReturn
 
 from sift import __version__
@@ -43,10 +44,14 @@ class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         if message.startswith(UNRECOGNIZED):
             for arg in message[len(UNRECOGNIZED) :].split():
-                flag = arg.split("=", 1)[0]
-                if flag in OLD_FLAGS:
-                    self.exit(2, f"{flag} is now: {OLD_FLAGS[flag]}\n")
+                self.hint(arg)
         super().error(message)
+
+    def hint(self, arg: str) -> None:
+        """Stop with the replacement if arg is a removed flag (`--split` or `--split=...`)."""
+        flag = arg.split("=", 1)[0]
+        if flag in OLD_FLAGS:
+            self.exit(2, f"{flag} is now: {OLD_FLAGS[flag]}\n")
 
 
 def non_negative(text: str) -> int:
@@ -61,10 +66,11 @@ def non_negative(text: str) -> int:
 
 
 def with_command(argv: list[str]) -> list[str]:
-    """argv with its command: `sift BOOK` cleans, `sift` (with options or nothing) opens the library."""
+    """argv with its command: `sift BOOK` cleans, `sift` (with options or nothing) opens the library.
+    One argument that is a file is a book too: the launcher passes EPUBs matched by type, not name."""
     if argv and (argv[0] in COMMANDS or argv[0] in TOP_LEVEL):
         return argv
-    if any(arg.casefold().endswith(".epub") for arg in argv):
+    if any(arg.casefold().endswith(".epub") for arg in argv) or (len(argv) == 1 and Path(argv[0]).is_file()):
         return ["clean", *argv]
     return ["library", *argv]
 
@@ -202,6 +208,17 @@ def build_parser() -> Parser:
     return ap
 
 
+POSITIONALS = ("epub", "book", "dir", "fonts", "split")
+
+
 def parse(argv: list[str]) -> argparse.Namespace:
     """Parse a command line (without the program name)."""
-    return build_parser().parse_args(with_command(argv))
+    parser, full = build_parser(), with_command(argv)
+    a = parser.parse_args(full)
+    for name in POSITIONALS:  # argparse reads an unknown `--split=every 500` (with a space) as a positional
+        value = getattr(a, name, None)
+        for arg in value if isinstance(value, list) else [value] if value else []:
+            parser.hint(arg)
+    if a.command == "library" and a.dir and full[0] != argv[0]:  # only `sift library DIR` changes the saved folder
+        parser.exit(2, f"Not an EPUB file: {a.dir} (to use a folder as your library: sift library DIR)\n")
+    return a

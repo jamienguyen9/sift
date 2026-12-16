@@ -63,8 +63,9 @@ sift cache clear                                                      (--clear-c
 ## Calls left to the builder (marked as mine)
 
 - **The shortcut rule.** When the first argument isn't a command, `-h`, `--help` or `--version`: if any
-  argument ends in `.epub` (any case), run `clean`; otherwise run `library`. So `sift --no-spelling
-  book.epub` cleans, and `sift --theme galaxy` opens the library.
+  argument ends in `.epub` (any case), or the only argument is a file, run `clean`; otherwise run `library`.
+  So `sift --no-spelling book.epub` cleans, and `sift --theme galaxy` opens the library. Only `sift library DIR`
+  sets the folder: `sift ~/Downloads` is refused (after review: it silently replaced the saved folder).
 - **Hints for removed flags** fire only where the flag isn't valid (`--set` is fine under `meta`,
   `--to-kobo` under `fonts`). One way: a parser subclass whose `error()` looks up the unrecognised
   flag in a table of old flag to new form.

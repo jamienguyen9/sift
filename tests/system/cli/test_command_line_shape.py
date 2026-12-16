@@ -111,3 +111,32 @@ def test_fonts_needs_paths_or_list_but_not_both(capsys):
 
 def test_forget_takes_no_folder(tmp_path, capsys):
     assert cli.main(["library", str(tmp_path), "--forget"]) == 2 and "takes no folder" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv, hint",
+    [
+        (["book.epub", "--split=every 500"], "--split is now: sift split BOOK RANGES"),  # argparse reads it as a book
+        (["book.epub", "--set=title=My Book"], "--set is now: sift meta BOOK --set FIELD=VALUE"),
+        (["--dir=My Books"], "--dir is now: sift library DIR"),
+    ],
+)
+def test_removed_flags_with_spaced_values_still_get_their_hint(argv, hint, capsys):
+    with pytest.raises(SystemExit) as stop:
+        parse(argv)
+    assert stop.value.code == 2 and capsys.readouterr().err.strip().endswith(hint)
+
+
+def test_a_book_without_the_epub_extension_cleans(tmp_path):
+    book = tmp_path / "Book"  # the launcher passes files matched by type, not by name
+    book.write_bytes(b"")
+    assert parse([str(book)]).command == "clean"
+    assert parse(["--rules", str(book)]).command == "library"  # an option's value is not a book
+
+
+def test_only_sift_library_sets_the_folder(tmp_path, capsys):
+    for argv in ([str(tmp_path)], ["typo.epbu"]):  # a folder or a mistyped book must not become your library
+        with pytest.raises(SystemExit) as stop:
+            parse(argv)
+        assert stop.value.code == 2 and "sift library DIR" in capsys.readouterr().err
+    assert parse(["library", str(tmp_path)]).dir == str(tmp_path)
