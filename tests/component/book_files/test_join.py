@@ -273,3 +273,88 @@ def test_chapters_nested_under_a_left_out_page_are_listed_once(tmp_path):
     hrefs = Counter(a.get("href") for a in nav.iter("{*}a"))
     assert [h for h, n in hrefs.items() if n > 1] == []
     assert [c.number for c in read_contents(book).chapters] == [1, 2, 3, 4, 5, 6]
+
+
+# Found in review
+
+
+def test_joining_a_joined_book_with_a_new_part_keeps_every_part(tmp_path):
+    from collections import Counter
+
+    from sift.epub.writer import write_epub
+
+    a = make_part_epub(tmp_path / "a.epub", 1, 3, css="p{color:red}")
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, css="p{color:blue}")
+    c = make_part_epub(tmp_path / "c.epub", 7, 9, css="p{color:green}")
+    ab = tmp_path / "ab.epub"
+    write_epub(build_joined(plan_join([a, b])), ab)
+    book = build_joined(plan_join([ab, c]))
+    ids = Counter(e.get("id") for e in book.opf_doc().tree.getroot().iter("{*}item"))
+    assert [i for i, n in ids.items() if n > 1] == []
+    styles = {book.data[n] for n in book.data if n.endswith("s.css")}
+    assert styles == {b"p{color:red}", b"p{color:blue}", b"p{color:green}"}
+    assert missing_targets(book) == {}
+    assert len([h for h in book.spine if h.endswith("cover.xhtml")]) == 3
+
+
+def test_a_part_that_only_repeats_adds_nothing(tmp_path):
+    a = make_part_epub(tmp_path / "a.epub", 1, 5)
+    b = make_part_epub(tmp_path / "b.epub", 3, 5, title="Other")
+    plan = plan_join([a, b])
+    assert any("nothing new" in w for w in plan.warnings)
+    book = build_joined(plan)
+    assert not any("part2" in h for h in book.spine)
+    assert "Other" not in ncx_labels(book)
+
+
+def test_nav_headings_without_a_link_keep_their_chapters(tmp_path):
+    import zipfile
+
+    src = make_part_epub(tmp_path / "src.epub", 4, 6)
+    b = tmp_path / "b.epub"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(b, "w") as zout:
+        for info in zin.infolist():
+            if info.filename.endswith("toc.ncx"):
+                continue  # a nav-only EPUB 3 part
+            data = zin.read(info)
+            if info.filename.endswith("nav.xhtml"):
+                data = data.replace(
+                    b'<nav epub:type="toc"><ol>', b'<nav epub:type="toc"><ol><li><span>Volume 2</span><ol>'
+                )
+                data = data.replace(b"</ol></nav>", b"</ol></li></ol></nav>")
+            if info.filename.endswith("content.opf"):
+                data = data.replace(b'<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>', b"")
+                data = data.replace(b' toc="ncx"', b"")
+            zout.writestr(info, data)
+    book = build_joined(plan_join([make_part_epub(tmp_path / "a.epub", 1, 3), b]))
+    assert "Chapter 5: Part 5" in ncx_labels(book)
+
+
+def test_a_made_cover_page_links_an_image_name_with_a_space(tmp_path):
+    import zipfile
+
+    src = make_part_epub(tmp_path / "src.epub", 4, 6, cover_page=False)
+    b = tmp_path / "b.epub"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(b, "w") as zout:
+        for info in zin.infolist():
+            data = zin.read(info).replace(b"Images/cover.jpg", b"Images/my%20cover.jpg")
+            info.filename = info.filename.replace("cover.jpg", "my cover.jpg")
+            zout.writestr(info, data)
+    book = build_joined(plan_join([make_part_epub(tmp_path / "a.epub", 1, 3), b]))
+    page = next(h for h in book.spine if "part2" in h and "cover" in h)
+    assert b"my%20cover.jpg" in book.data[page]
+
+
+def test_a_broken_contents_file_is_a_join_error(tmp_path):
+    """Callers report JoinError; a raw XMLSyntaxError ended --join in a traceback."""
+    import zipfile
+
+    src = make_part_epub(tmp_path / "src.epub", 1, 3)
+    a = tmp_path / "a.epub"
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(a, "w") as zout:
+        for info in zin.infolist():
+            broken = info.filename.endswith("toc.ncx")
+            zout.writestr(info, b"<ncx><navMap><broken" if broken else zin.read(info))
+    b = make_part_epub(tmp_path / "b.epub", 4, 6)
+    with pytest.raises(JoinError):
+        build_joined(plan_join([a, b]))

@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import posixpath
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -114,7 +115,10 @@ def plan_join(paths: list[Path]) -> JoinPlan:
     """Open the parts and work out their order, the repeats to leave out and the warnings."""
     if len(paths) < 2:
         raise JoinError("Joining needs at least two books.")
-    parts = [_open(p) for p in paths]
+    try:
+        parts = [_open(p) for p in paths]
+    except (etree.XMLSyntaxError, KeyError) as e:
+        raise JoinError(f"A part's files could not be read: {e}") from e
     warnings: list[str] = []
     if all(p.contents.numbered and p.contents.chapters for p in parts):
         parts.sort(key=lambda p: p.contents.chapters[0].number)  # stable: equal starts keep the given order
@@ -137,6 +141,10 @@ def plan_join(paths: list[Path]) -> JoinPlan:
                 seen[key] = ch.label
             numbered.setdefault(ch.number, (key, name))
             part.keep.append(ch)
+    for part in parts[1:]:
+        if not part.keep:
+            name = shown_name(part.path)
+            warnings.append(f"{name} has nothing new (every chapter is in an earlier part), so it is left out.")
     if all(p.contents.numbered for p in parts):
         for prev, nxt in zip(parts, parts[1:]):
             if prev.keep and nxt.keep and nxt.keep[0].number > prev.keep[-1].number + 1:
@@ -210,13 +218,16 @@ def _add_part(book: EpubBook, part: JoinPart, k: int) -> tuple[set[str], Optiona
         manifest.append(new)
     cover = part_path(k, part.cover_page, base_dir) if part.cover_page else None
     first_chapter = part.keep[0].hrefs[0] if part.keep else None
+    items = {i.get("id"): i for i in src_root.iter(f"{OPF}item")}
     for ref in src_root.iter(f"{OPF}itemref"):
         if ref.get("idref") not in ids:
             continue
-        item = next(i for i in src_root.iter(f"{OPF}item") if i.get("id") == ref.get("idref"))
+        item = items[ref.get("idref")]
         if cover is None and part.cover_image and resolve(src_dir, item.get("href", "")) == first_chapter:
             cover = part_path(k, posixpath.join(src_dir, "sift-cover.xhtml"), base_dir)
-            image = posixpath.relpath(part_path(k, part.cover_image, base_dir), posixpath.dirname(cover))
+            image = quote(
+                posixpath.relpath(part_path(k, part.cover_image, base_dir), posixpath.dirname(cover)), safe="/"
+            )
             book.set_entry(cover, _cover_page_bytes(image, part.title, epub3))
             etree.SubElement(
                 manifest,
@@ -246,14 +257,15 @@ def _target(base: str, href: str) -> Optional[str]:
 def _ncx_entries(book: EpubBook, path: str) -> list[Entry]:
     base = posixpath.dirname(path)
 
-    def read(point: etree._Element) -> Optional[Entry]:
+    def read(point: etree._Element) -> list[Entry]:
+        """The entry, or its children when it links nowhere."""
         label, c = point.find("{*}navLabel"), point.find("{*}content")
         target = _target(base, c.get("src", "")) if c is not None else None
-        kids = [e for e in map(read, point.findall("{*}navPoint")) if e]
-        return (squash("".join(label.itertext())) if label is not None else "", target, kids) if target else None
+        kids = [e for p in point.findall("{*}navPoint") for e in read(p)]
+        return [(squash("".join(label.itertext())) if label is not None else "", target, kids)] if target else kids
 
     navmap = book.get_doc(path).tree.getroot().find("{*}navMap")
-    return [e for e in map(read, navmap.findall("{*}navPoint")) if e] if navmap is not None else []
+    return [e for p in navmap.findall("{*}navPoint") for e in read(p)] if navmap is not None else []
 
 
 def _toc_list(book: EpubBook, path: str) -> Optional[etree._Element]:
@@ -267,14 +279,15 @@ def _toc_list(book: EpubBook, path: str) -> Optional[etree._Element]:
 def _nav_entries(book: EpubBook, path: str) -> list[Entry]:
     base = posixpath.dirname(path)
 
-    def read(li: etree._Element) -> Optional[Entry]:
+    def read(li: etree._Element) -> list[Entry]:
+        """The entry, or its children when it is a heading without a link."""
         a, sub = li.find("{*}a"), li.find("{*}ol")
         target = _target(base, a.get("href", "")) if a is not None else None
-        kids = [e for e in map(read, sub.findall("{*}li")) if e] if sub is not None else []
-        return (squash("".join(a.itertext())), target, kids) if a is not None and target else None
+        kids = [e for i in sub.findall("{*}li") for e in read(i)] if sub is not None else []
+        return [(squash("".join(a.itertext())), target, kids)] if a is not None and target else kids
 
     ol = _toc_list(book, path)
-    return [e for e in map(read, ol.findall("{*}li")) if e] if ol is not None else []
+    return [e for i in ol.findall("{*}li") for e in read(i)] if ol is not None else []
 
 
 def _relative(target: str, page: str) -> str:
@@ -345,11 +358,28 @@ def merge_contents(book: EpubBook, part: JoinPart, k: int, cover_href: Optional[
             book.get_doc(book.nav_href).dirty = True
 
 
-def _merge_encryption(book: EpubBook, plan: JoinPlan) -> None:
+Placed = list[tuple[int, JoinPart]]  # the later parts that add something, with their part{k} numbers
+
+
+def _free_numbers(book: EpubBook, n: int) -> list[int]:
+    """n part numbers part 1 doesn't use yet: a book joined before already holds part2/ and p2- ids."""
+    base_dir = posixpath.dirname(book.opf_path)
+    folder = re.compile(re.escape(posixpath.join(base_dir, "part")) + r"(\d+)/")
+    used = [int(m[1]) for name in book.data if (m := folder.match(name))]
+    used += [
+        int(m[1])
+        for i in book.opf_doc().tree.getroot().iter(f"{OPF}item")
+        if (m := re.match(r"p(\d+)-", i.get("id", "")))
+    ]
+    start = max(used, default=1) + 1
+    return list(range(start, start + n))
+
+
+def _merge_encryption(book: EpubBook, placed: Placed) -> None:
     """List every part's obfuscated fonts, at their new paths, in the joined META-INF/encryption.xml."""
     base_dir = posixpath.dirname(book.opf_path)
     added = []
-    for k, part in enumerate(plan.parts[1:], 2):
+    for k, part in placed:
         raw = part.book.data.get(ENCRYPTION)
         if not raw or not obfuscated_fonts(part.book):
             continue
@@ -366,31 +396,42 @@ def _merge_encryption(book: EpubBook, plan: JoinPlan) -> None:
     book.set_entry(ENCRYPTION, etree.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-def _identity(book: EpubBook, plan: JoinPlan) -> None:
+def _identity(book: EpubBook, first: JoinPart, placed: Placed) -> None:
     """A new id for the joined book (the same each time these parts are joined), fonts re-keyed to it."""
     base_dir = posixpath.dirname(book.opf_path)
-    old = [(font_keys(p.book), set(obfuscated_fonts(p.book))) for p in plan.parts]
-    others = "+".join(read_metadata(p.book).identifier for p in plan.parts[1:])
+    old = [(font_keys(p.book), set(obfuscated_fonts(p.book))) for _, p in placed]
+    others = "+".join(read_metadata(p.book).identifier for _, p in placed)
+    first_keys, first_fonts = font_keys(first.book), set(obfuscated_fonts(first.book))
     set_ncx_uid(book, new_identifier(book, f"#joined-{others}"))
     new = font_keys(book)
-    for k, (keys, fonts) in enumerate(old, 1):
-        rekey_fonts(book, keys, new, only=fonts if k == 1 else {part_path(k, f, base_dir) for f in fonts})
+    rekey_fonts(book, first_keys, new, only=first_fonts)
+    for (k, _), (keys, fonts) in zip(placed, old):
+        rekey_fonts(book, keys, new, only={part_path(k, f, base_dir) for f in fonts})
 
 
 def build_joined(plan: JoinPlan, title: Optional[str] = None) -> EpubBook:
     """One book from the planned parts: a copy of part 1 with each later part under part{k}/,
     its own id, and the given title (else the plan's)."""
+    try:
+        return _build(plan, title)
+    except (etree.XMLSyntaxError, KeyError) as e:
+        raise JoinError(f"A part's files could not be read: {e}") from e
+
+
+def _build(plan: JoinPlan, title: Optional[str]) -> EpubBook:
     book = plan.parts[0].book.clone()
+    later = [p for p in plan.parts[1:] if p.keep]  # a part with nothing new adds nothing, not even its cover
+    placed = list(zip(_free_numbers(book, len(later)), later))
     left_out = _left_out(plan.parts[0])
-    for k, part in enumerate(plan.parts[1:], 2):
+    for k, part in placed:
         files, cover = _add_part(book, part, k)
         merge_contents(book, part, k, cover)
         left_out |= files
     book.opf_doc().dirty = True
     book.refresh_package()
     remove_documents(book, left_out)
-    _merge_encryption(book, plan)
-    _identity(book, plan)
+    _merge_encryption(book, placed)
+    _identity(book, plan.parts[0], placed)
     meta = read_metadata(book)
     name = title or plan.title
     series = "" if name == meta.series else meta.series  # joined volumes are the whole series now
