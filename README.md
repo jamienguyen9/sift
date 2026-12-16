@@ -9,7 +9,8 @@ app, you choose which fixes to apply, and it saves a clean copy as an EPUB or as
 It was built for real-world books, especially web novels saved from websites, which tend to
 collect site watermarks, stray spaces and broken chapter titles.
 
-Sift can also edit a book's metadata, split a very long book into volumes, copy books to a Kobo
+Sift can also edit a book's metadata, split a very long book into volumes or join the parts of one
+story into one book, copy books to a Kobo
 e-reader, and install fonts on the Kobo with their kerning fixed for KEPUB books.
 
 Sift keeps your original file. When you clean a single book, the cleaned copy is saved next to

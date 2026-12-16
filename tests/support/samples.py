@@ -576,8 +576,10 @@ def make_part_epub(
     text: dict[int, str] | None = None,
     epub: int = 3,
     numbered: bool = True,
+    nested: bool = False,
 ) -> Path:
-    """One part of a story (chapters first..last) for join tests: cover, info page, styles, nav and toc.ncx."""
+    """One part of a story (chapters first..last) for join tests: cover, info page, styles, nav and toc.ncx.
+    nested: the contents list the chapters under the info page's entry (Lord of the Mysteries volumes)."""
     text = text or {}
     nums = range(first, last + 1)
 
@@ -612,6 +614,10 @@ def make_part_epub(
         f'<navPoint id="p{k}" playOrder="{k}"><navLabel><text>{t}</text></navLabel><content src="{h}"/></navPoint>'
         for k, (h, t) in enumerate(pages, 1)
     )
+    if nested:  # the info entry holds every chapter entry
+        head, _, chapters = points.partition('<navPoint id="p' + str(len(pages) - len(nums) + 1) + '"')
+        info = head.rindex("</navPoint>")
+        points = head[:info] + '<navPoint id="p' + str(len(pages) - len(nums) + 1) + '"' + chapters + "</navPoint>"
     ncx = (
         '<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
         f'<head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{title}</text></docTitle>'

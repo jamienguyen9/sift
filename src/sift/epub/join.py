@@ -292,10 +292,19 @@ def merge_contents(book: EpubBook, part: JoinPart, k: int, cover_href: Optional[
     except etree.XMLSyntaxError:
         found = []  # unreadable contents: its chapters are still in the reading order
 
-    def moved(e: Entry) -> Entry:
-        return (e[0], part_path(k, e[1], base_dir), [moved(c) for c in e[2]])
+    gone = set(part.contents.front) | _left_out(part)  # its cover too: it gets the titled entry below
 
-    entries = [moved(e) for e in found if e[1].partition("#")[0] != part.cover_page]
+    def moved(entries: list[Entry]) -> list[Entry]:
+        """Move entries under part{k}/; one for a page left out gives way to its children."""
+        out: list[Entry] = []
+        for label, target, kids in entries:
+            if target.partition("#")[0] in gone:
+                out.extend(moved(kids))
+            else:
+                out.append((label, part_path(k, target, base_dir), moved(kids)))
+        return out
+
+    entries = moved(found)
     if cover_href:
         entries.insert(0, (part.title, cover_href, []))
     for path in ncx_docs(book)[:1]:

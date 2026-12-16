@@ -254,3 +254,22 @@ def test_split_volumes_join_back_to_the_original_chapters(tmp_path):
     assert [c.label for c in read_contents(joined).chapters] == [c.label for c in contents.chapters]
     assert read_metadata(joined).title == "Long Road"
     assert missing_targets(joined) == {}
+
+
+def test_chapters_nested_under_a_left_out_page_are_listed_once(tmp_path):
+    """Lord of the Mysteries volumes nest every chapter under the info page: EPUBCheck saw each first chapter twice."""
+    from collections import Counter
+
+    from sift.epub.split import read_contents
+
+    a = make_part_epub(tmp_path / "a.epub", 1, 3, nested=True)
+    b = make_part_epub(tmp_path / "b.epub", 4, 6, nested=True)
+    book = build_joined(plan_join([a, b]))
+    ncx = book.get_doc("OEBPS/toc.ncx").tree.getroot()
+    targets = Counter(p.find("{*}content").get("src") for p in ncx.iter("{*}navPoint"))
+    assert [t for t, n in targets.items() if n > 1] == []
+    assert "Chapter 4: Part 4" in ncx_labels(book)
+    nav = book.get_doc(book.nav_href).tree.getroot()
+    hrefs = Counter(a.get("href") for a in nav.iter("{*}a"))
+    assert [h for h, n in hrefs.items() if n > 1] == []
+    assert [c.number for c in read_contents(book).chapters] == [1, 2, 3, 4, 5, 6]

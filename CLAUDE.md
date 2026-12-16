@@ -9,7 +9,7 @@ a Textual terminal UI, applies only what the user selects, and writes a new EPUB
 `sift book.epub` cleans one file; plain `sift` opens a library browser for a saved folder, where
 cleaned books replace the originals and the originals move to `old/`. It can also edit metadata
 (`m` in either UI, or `--meta` / `--set FIELD=VALUE`), split a book into volumes by chapter
-ranges (`v`, `--split`), copy books to a Kobo or PocketBook and eject it, or to a send folder
+ranges (`v`, `--split`), join the parts of one story into one book (`j`, `--join`), copy books to a Kobo or PocketBook and eject it, or to a send folder
 (`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `--auto`), rename files from metadata (`n`),
 install fonts on a Kobo (`f`), and apply your own find-and-replace rules from rules.toml (`u`).
 Defaults live in settings.json (`s`), and scans are cached. Originals are never modified or
@@ -34,6 +34,7 @@ sift --dir ~/Books                       # library mode on a folder (remembered)
 sift book.epub --set title="X"           # metadata only, writes book.fixed.epub
 sift book.epub --chapters                # how the splitter numbers the chapters
 sift book.epub --split "every 500"       # volumes next to the book
+sift --join part1.epub part2.epub        # one book next to the first part (parts unchanged)
 sift book.epub --test-rules              # what your rules.toml would change
 SIFT_KOBO=/tmp/fake-kobo sift            # test reader features with a folder containing .kobo/ (or system/config/)
 nix flake check                          # build the Nix package (runs the tests), lint, security floors
@@ -56,6 +57,7 @@ src/sift/
     metadata.py       read, check and write metadata in the .opf (EPUB 2 and 3), cover swaps
     split.py          split into volumes: chapter numbers, range parsing, building each volume
     prune.py          remove whole chapter files and fix spine, contents, links (split + duplicates)
+    join.py           join parts of one story: order, exact repeats left out, later parts under part{k}/
     obfuscation.py    embedded-font obfuscation keys; split re-keys fonts for each volume's new id
   clean/              finding and fixing text problems
     replay.py         --update / library d: a newer download repeats the last clean's decisions (paragraph hashes)
@@ -88,7 +90,7 @@ src/sift/
                       progress.py (WorkScreen: background job + progress bar), base.py (SiftApp: what
                       every app shares), help.py (? help, Ctrl+P actions), widgets.py (AppHeader, compact Button),
                       sift.tcss (the shared Posting-style look), theme.py (our themes, themes.toml,
-                      colour roles for Rich text), metadata.py, split.py, send.py, batch.py,
+                      colour roles for Rich text), metadata.py, split.py, join.py, send.py, batch.py,
                       rename.py, settings.py, fonts.py, rules.py (editors and dialogs),
                       paths.py (PathScreen, PathSuggester), screens.py (Confirm and other dialogs),
                       render.py (labels/previews)
@@ -275,6 +277,9 @@ New modules must be imported in `checkers/__init__.py`.
 - An element removed from an lxml tree still answers `getroottree()` with its old document: test
   `root in el.iterancestors()` to know whether it is still in the page (`apply.add_footnotes` does).
 - The nav page goes in every volume (`EpubBook.nav_href`), even when the spine lists it after the last chapter.
+- Joining copies each later part's whole ZIP tree under `<OPF dir>/part{k}/`, so its links and styles work
+  untouched; only the package, toc.ncx and nav are built anew. Its covers stay (before its chapters, with a
+  contents entry); its other front matter and exact repeats (`join.chapter_key`) go through `remove_documents`.
 - Splitting works on whole files: a volume never cuts a file in half. `build_volume` starts from
   `EpubBook.clone()`, which copies the file's original bytes, not unsaved edits.
 - The library runs splits and Kobo copies in a background thread (`run_worker(thread=True)`),
