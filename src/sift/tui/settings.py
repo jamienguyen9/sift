@@ -65,6 +65,20 @@ def check_send_folder(text: str) -> str:
     return text
 
 
+def check_downloads_folder(text: str) -> str:
+    """The downloads folder as typed, or ValueError: it must exist and not be the library or inside it."""
+    text = text.strip()
+    if not text:
+        return ""
+    folder = Path(text).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        raise ValueError(f"Downloads folder {text} is not a folder (give the full path, e.g. ~/Downloads).")
+    library = get_library()
+    if library is not None and folder.resolve().is_relative_to(library.resolve()):
+        raise ValueError("The downloads folder can't be the library folder or inside it.")
+    return text
+
+
 class SettingsScreen(ModalScreen[Optional[Defaults]]):
     """Edit the saved defaults. Closes with the new Defaults, or None if cancelled."""
 
@@ -130,6 +144,9 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
                     classes="note",
                 )
                 with Horizontal(classes="row"):
+                    yield Label("Downloads folder")
+                    yield Input(value=d.downloads_folder, placeholder="empty = ~/Downloads", id="downloads-folder")
+                with Horizontal(classes="row"):
                     yield Label("Rename pattern")
                     yield Input(
                         value=d.rename_pattern, placeholder="{author} - {series} {index} - {title}", id="rename"
@@ -186,6 +203,7 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         if d.kobo_folder != "/".join(p.strip() for p in folder.split("/") if p.strip()):
             raise ValueError("Folder on the reader can't use '..', hidden folders or characters a reader can't store.")
         d.send_folder = check_send_folder(self.query_one("#send-folder", Input).value)
+        d.downloads_folder = check_downloads_folder(self.query_one("#downloads-folder", Input).value)
         d.rename_pattern = self.query_one("#rename", Input).value.strip()
         if d.rename_pattern:
             check_pattern(d.rename_pattern)

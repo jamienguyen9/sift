@@ -535,6 +535,14 @@ def join_in_library(plan: JoinPlan, title: str, stamps: list[tuple[int, int]]) -
     return Report("\n".join([text, *details[1:]]), "warning" if plan.warnings else "information")
 
 
+# Bringing in downloads
+
+
+def downloads_folder(d: Defaults) -> Path:
+    """Where i in the library looks for downloads: your setting, else ~/Downloads."""
+    return Path(d.downloads_folder).expanduser() if d.downloads_folder else Path.home() / "Downloads"
+
+
 # Sending to a reader
 
 
