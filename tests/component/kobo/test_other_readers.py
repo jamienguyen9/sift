@@ -14,6 +14,7 @@ from sift.common.filenames import with_format
 from sift.device.koreader import koreader_started, partial_md5
 from sift.device.reader import FOLDER, KOBO, KOBO_ENV, POCKETBOOK, Reader, find_reader, find_target, send
 from sift.files.settings import Defaults, set_library
+from sift.session import sending
 from sift.tui.settings import check_send_folder
 
 
@@ -168,7 +169,7 @@ def test_sending_to_the_folder_never_ejects_or_deletes(tmp_path, monkeypatch):
     folder = tmp_path / "Sync"
     book = make_meta_epub(tmp_path / "Story.epub")
     old = _sideload(folder, "Story - Author.kepub.epub", book)
-    monkeypatch.setattr(session, "eject", lambda r: pytest.fail("a folder was ejected"))
+    monkeypatch.setattr(sending, "eject", lambda r: pytest.fail("a folder was ejected"))
     d = Defaults(send_folder=str(folder), eject=True)
     reports = session.copy_then_eject([book], True, d)
     assert old.exists() and (folder / "Story - Author.epub").exists()  # EPUB (KEPUB is for Kobos), next to it
@@ -179,7 +180,7 @@ def test_one_failed_copy_does_not_stop_the_rest_and_ejects_once(tmp_path, monkey
     _drive(tmp_path, monkeypatch, "system/config")
     a, c = make_epub(tmp_path / "A.epub", ch1=CH1), make_epub(tmp_path / "C.epub", ch1=CH1)
     ejected = []
-    monkeypatch.setattr(session, "eject", lambda r: (ejected.append(r) or True, "ejected."))
+    monkeypatch.setattr(sending, "eject", lambda r: (ejected.append(r) or True, "ejected."))
     report = session.send_books([a, tmp_path / "gone.epub", c], find_reader(), False, True, Defaults())
     assert report.text.startswith(f"Copied to DRIVE: {with_format(a)}, {with_format(c)}. Failed: Could not copy gone")
     assert report.text.endswith(" ejected.") and report.level == "warning" and len(ejected) == 1
@@ -188,7 +189,7 @@ def test_one_failed_copy_does_not_stop_the_rest_and_ejects_once(tmp_path, monkey
 def test_a_stop_between_copies_leaves_the_reader_connected(tmp_path, monkeypatch):
     _drive(tmp_path, monkeypatch, "system/config")
     books = [make_epub(tmp_path / f"{n}.epub", ch1=CH1) for n in "AB"]
-    monkeypatch.setattr(session, "eject", lambda r: pytest.fail("ejected after a stop"))
+    monkeypatch.setattr(sending, "eject", lambda r: pytest.fail("ejected after a stop"))
     stages = []
 
     def progress(stage, done, total):

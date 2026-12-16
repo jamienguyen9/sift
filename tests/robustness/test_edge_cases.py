@@ -10,7 +10,7 @@ from sift.epub.book import EpubBook
 from sift.epub.metadata import apply_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
 from sift.files import library
-from sift.session import BatchRequest, ScanOptions, run_batch
+from sift.session import BatchRequest, ScanOptions, batch, run_batch, scanning
 from sift.tui.library import BookTable, LibraryApp
 from sift.tui.progress import WorkScreen
 from sift.tui.review import ReviewScreen
@@ -63,7 +63,7 @@ async def test_esc_stops_opening_a_book(tmp_path, monkeypatch):
     lib = tmp_path / "Books"
     lib.mkdir()
     original = make_epub(lib / "Story.epub", ch1=CH1).read_bytes()
-    started, release = hold(monkeypatch, session, "scan")
+    started, release = hold(monkeypatch, scanning, "scan")
     app = LibraryApp(lib)
     async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
@@ -107,7 +107,7 @@ async def test_quit_while_opening_stops_the_scan_then_quits(tmp_path, monkeypatc
     lib = tmp_path / "Books"
     lib.mkdir()
     make_epub(lib / "Story.epub", ch1=CH1)
-    started, release = hold(monkeypatch, session, "scan")
+    started, release = hold(monkeypatch, scanning, "scan")
     app = LibraryApp(lib)
     async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
@@ -239,7 +239,7 @@ async def test_second_ctrl_q_leaves_a_stuck_scan(tmp_path, monkeypatch):
     lib = tmp_path / "Books"
     lib.mkdir()
     make_epub(lib / "Story.epub", ch1=CH1)
-    started, release = hold(monkeypatch, session, "scan")  # stands in for a rule that never finishes
+    started, release = hold(monkeypatch, scanning, "scan")  # stands in for a rule that never finishes
     app = LibraryApp(lib)
     try:
         async with app.run_test(size=(120, 36)) as pilot:
@@ -276,7 +276,7 @@ def test_one_odd_book_does_not_stop_a_batch(tmp_path, monkeypatch):
             raise ValueError("something unexpected")
         return real(s, choice, out)
 
-    monkeypatch.setattr(session, "apply_and_write", odd)
+    monkeypatch.setattr(batch, "apply_and_write", odd)
     message, lines = run_batch(BatchRequest(books, "epub", False, False, False), ScanOptions())
     assert "2 cleaned, 1 failed" in message and any("unexpected error" in line for line in lines)
 

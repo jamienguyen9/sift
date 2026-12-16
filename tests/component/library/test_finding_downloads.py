@@ -9,7 +9,7 @@ import pytest
 
 from samples import make_toc_epub
 from sift.files.library import OLD_DIR, file_stamp, list_books
-from sift.session import FROM_OLD, NEW, SKIP, UPDATE, BatchRequest, ScanOptions, find_downloads, run_batch
+from sift.session import FROM_OLD, NEW, SKIP, UPDATE, BatchRequest, ScanOptions, downloads, find_downloads, run_batch
 
 OLD = ["<h1>Chapter 1</h1><p>He waited... and waited.</p>"]
 NEWER = OLD + ["<h1>Chapter 2</h1><p>Dawn came... at last.</p>"]
@@ -135,13 +135,11 @@ def test_a_download_older_than_the_last_clean_comes_unticked(tmp_path):
 
 
 def test_logs_of_stories_with_no_download_are_not_read(tmp_path, monkeypatch):
-    from sift import session
-
     lib, dl = folders(tmp_path)
     cleaned(lib, name="Other.epub", title="Other", author="Jo")
     (lib / "Other.epub").unlink()  # only its original and log are left in old/
     make_toc_epub(dl / "new.epub", NEWER, **JANE)
     read = []
-    monkeypatch.setattr(session, "cleaned", lambda log: read.append(log) or True)
+    monkeypatch.setattr(downloads, "cleaned", lambda log: read.append(log) or True)
     [row] = find(lib, dl)
     assert row.kind == NEW and read == []

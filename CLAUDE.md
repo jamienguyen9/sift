@@ -48,8 +48,14 @@ uv export --locked --all-extras --no-emit-project --format requirements-txt | uv
 src/sift/
   cli.py              entry point: runs each command (clean, report, meta, split, join, fonts...)
   cliargs.py          the command line: subcommands, the sift BOOK shortcut, hints for removed flags
-  session.py          the UI-free steps both modes share: scan, save picks, apply + write, metadata, split,
-                      sending, batch, log. Results are `Report(text, level)`; options are `ScanOptions`
+  session/            the UI-free steps both modes share. Import from `sift.session`; results are `Report(text, level)`
+    base.py           the shared types: Report, ScanOptions, Scanned, Outcome...
+    scanning.py       scan, repeat a last clean, unattended picks, save the review's picks
+    writing.py        apply + write, the change log, rename
+    edits.py          metadata, split, join
+    downloads.py      bring in downloads
+    sending.py        copy to the reader or send folder, eject
+    batch.py          unattended cleaning of several books
   epub/               the EPUB container
     book.py           EpubBook, ContentDoc, Paragraph, Segment (load + text/node map)
     htmlparse.py      loose-HTML chapters: parse into an XHTML tree, write back as XHTML or HTML
@@ -169,9 +175,9 @@ New modules must be imported in `checkers/__init__.py`.
 - The spelling checker learns from the whole book in `prepare()` before checking anything.
 - Library mode is one app. Enter pushes `WorkScreen(scan_book)`, then `ReviewScreen`, then
   `WorkScreen(write_in_library)`; `b` runs `session.run_batch` the same way. Jobs report through a
-  `Progress` callback `(stage, done, total)`, so session.py never imports Textual. A `WorkScreen`
+  `Progress` callback `(stage, done, total)`, so session/ never imports Textual. A `WorkScreen`
   dismisses itself when its worker succeeds, never from inside the thread.
-- Every flow both front ends offer (clean, metadata, split, sending, batch) lives in `session.py`; screens
+- Every flow both front ends offer (clean, metadata, split, sending, batch) lives in `session/`; screens
   and `cli.py` only ask and show. Unattended cleans pick fixes with `session.auto_choice` (default ticks
   minus skip patterns) and copy to the reader with `session.copy_then_eject`, in `sift clean --auto` and library batches.
   Session functions return `Report`s: show `report.text` with

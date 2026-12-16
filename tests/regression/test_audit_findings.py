@@ -25,6 +25,7 @@ from sift.epub.metadata import apply_metadata, peek_metadata, read_metadata, wit
 from sift.epub.writer import write_epub
 from sift.files.library import final_name, list_books, write_in_place
 from sift.files.rename import rename_book
+from sift.session import sending
 from timing import assert_no_slower, timed
 
 
@@ -266,7 +267,7 @@ def kobo_device(tmp_path, monkeypatch):
     root = tmp_path / "KOBOeReader"
     (root / ".kobo").mkdir(parents=True)
     monkeypatch.setenv(KOBO_ENV, str(root))
-    monkeypatch.setattr(session, "eject", lambda k: (True, "ejected"))
+    monkeypatch.setattr(sending, "eject", lambda k: (True, "ejected"))
     return Reader(root, root.name)
 
 
