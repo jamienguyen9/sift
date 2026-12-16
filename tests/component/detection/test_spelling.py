@@ -136,3 +136,37 @@ def test_dictionary_suggestion_only_worked_out_when_used(tmp_path, monkeypatch):
     _, issues = scan_chapter(tmp_path / "s.epub", ch1)
     assert "bloodred" not in asked  # a compound of known words: no slow suggestion search for it
     assert "recieve" in asked and found(issues, "spelling", key="recieve")[0].replacement == "receive"
+
+
+def test_letters_swapped_into_another_real_word_are_listed_unticked(tmp_path):
+    from samples import make_toc_epub
+    from sift.clean.scan import scan
+    from sift.clean.spell import SpellBackend
+    from sift.common.config import Config
+    from sift.epub.book import EpubBook
+
+    story = (
+        "<p>He was a slave of the clan, and a slave never rests.</p><p>He was born a slave.</p>"
+        "<p>He stayed calm. His calm voice was steady.</p><p>Her silver sword caught the light.</p>"
+        "<p>We will meet later, and later the rain came.</p><p>The arms were tired. He kept a ram.</p>"
+    ) * 25
+    odd = (
+        "<p>Everyone knew how he ended up a salve.</p>"  # Shadow Slave: a slip
+        "<p>His clam voice echoed.</p>"  # The Author's POV: a slip
+        "<p>The healer spread a healing salve on the cut.</p>"  # red herring: 'healing slave' is never said
+        "<p>There was only a sliver of hope.</p>"  # red herring: 'a silver of' is never said
+        "<p>He had an alter ego.</p>"  # red herring
+        "<p>The rams were tired.</p>"  # red herring: the book says 'ram' too, so 'rams' is its word
+    )
+    book = EpubBook(make_toc_epub(tmp_path / "s.epub", [story, odd]))
+    book.load("en")
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    issues = scan(book, cfg)
+    got = [(i.original, i.replacement, i.para.text) for i in found(issues, "swapped_letters")]
+    assert sorted(got) == [
+        ("clam", "calm", "His clam voice echoed."),
+        ("salve", "slave", "Everyone knew how he ended up a salve."),
+    ]
+    assert not any(i.default for i in found(issues, "swapped_letters"))
+    assert "“salve” 2× or “slave” 75×" in found(issues, "swapped_letters", "salve")[0].f.group

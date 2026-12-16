@@ -158,6 +158,19 @@ def _number(text: str) -> float:
         return float("inf")
 
 
+PLACEHOLDER_TITLES = {"", "untitled", "unknown", "no title", "book"}  # these say nothing about which book it is
+
+
+def book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
+    """What makes two files the same book, or None if they don't say enough to tell."""
+    if meta is None or fold(meta.title.strip()) in PLACEHOLDER_TITLES:
+        return None
+    authors = [fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)]
+    if not authors:
+        return None
+    return fold(meta.title.strip()), tuple(sorted(authors)), fold(meta.series.strip()), meta.series_index.strip()
+
+
 def fold(text: str) -> str:
     """Lower case without accents, for searching and sorting: 'Éclair' -> 'eclair', 'İstanbul' -> 'istanbul'.
     Only accents on Latin, Greek and Cyrillic letters go; marks other scripts need are kept."""
@@ -285,6 +298,61 @@ def replace_with_many(
     finally:
         for t in temps:
             t.unlink(missing_ok=True)
+
+
+def replace_many_with_one(
+    srcs: list[Path], name: str, write: Callable[[Path], T], expects: list[tuple[int, int]]
+) -> tuple[Path, list[Path], T]:
+    """Write one file made from srcs (a joined book) via write(temp path), then move every src to old/
+    (expects: their file_stamps when read). On failure nothing changes. Returns (new file, archived, result)."""
+    folder = srcs[0].parent
+    tmp = scratch(folder, ".epub")
+    try:
+        result = write(tmp)
+        with folder_lock(folder):  # names are checked and taken in one turn
+            for src, expect in zip(srcs, expects):  # no stamps given: nothing to compare
+                _check_unchanged(src, expect)
+            moved: list[tuple[Path, Path]] = []
+            try:
+                for src in srcs:
+                    old = src.parent / OLD_DIR
+                    old.mkdir(exist_ok=True)
+                    archived = unique_path(old / src.name)
+                    shutil.move(str(src), str(archived))
+                    moved.append((src, archived))
+                final = unique_path(folder / name)
+                tmp.replace(final)
+            except OSError:
+                for src, archived in reversed(moved):
+                    shutil.move(str(archived), str(src))
+                raise
+        return final, [a for _, a in moved], result
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _same_device(a: Path, b: Path) -> bool:
+    return a.stat().st_dev == b.stat().st_dev
+
+
+def move_to(src: Path, folder: Path, name: Optional[str] = None) -> Path:
+    """Move src into folder under a name nothing there has yet (its own, or name). Returns where it went.
+    Across drives it copies to a temp name first: a failed copy never leaves half a book."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with folder_lock(folder):
+        dest = unique_path(folder / (name or src.name))
+        if _same_device(src, folder):
+            shutil.move(str(src), str(dest))
+            return dest
+        tmp = scratch(folder, ".part")
+        try:
+            shutil.copy2(src, tmp)
+            tmp.replace(dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        src.unlink()
+    return dest
 
 
 class BookChanged(OSError):

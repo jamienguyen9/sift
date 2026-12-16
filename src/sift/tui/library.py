@@ -18,6 +18,7 @@ from sift.common.filenames import fmt_of, shown_name, with_format
 from sift.common.textutil import plural
 from sift.device.reader import Reader
 from sift.epub.book import EpubBook
+from sift.epub.join import JoinError, JoinPlan, plan_join
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.epub.split import Contents, read_contents
 from sift.files.library import OLD_DIR, SORTS, BookFile, file_stamp, list_books, matches, sort_books
@@ -26,12 +27,17 @@ from sift.files.rename import RenameError, rename_book
 from sift.files.settings import Defaults, get_setting, load_defaults, save_defaults, set_library, set_setting
 from sift.session import (
     BatchRequest,
+    BringRequest,
     Cancelled,
     Report,
     ReviewResult,
     Scanned,
     ScanOptions,
+    bring_in,
+    downloads_folder,
+    find_downloads,
     find_send_target,
+    join_in_library,
     run_batch,
     save_metadata_in_library,
     save_review,
@@ -42,8 +48,10 @@ from sift.session import (
 )
 from sift.tui.base import SiftApp
 from sift.tui.batch import BatchScreen, ReportScreen
+from sift.tui.downloads import DownloadsScreen
 from sift.tui.fonts import FontsScreen
 from sift.tui.help import show_help
+from sift.tui.join import JoinScreen
 from sift.tui.metadata import MetadataScreen
 from sift.tui.paths import PathScreen, PathSuggester, home_short  # noqa: F401 (PathScreen used by tests too)
 from sift.tui.progress import Failed, WorkScreen
@@ -93,12 +101,13 @@ class SearchBox(Input):
 GUIDE = (
     "Your books, with title, author and series. Cleaning a book puts the cleaned copy\n"
     "here and moves the original into old/, so nothing is ever lost.\n"
-    "Mark books with space, then b, k or n work on all the marked ones."
+    "Mark books with space, then b, k, n or j work on all the marked ones.\n"
+    "i brings in new downloads: newer ones replace their book, cleaned like last time."
 )
 
 # Library keys only work while the library itself is showing (not under the review screen)
 LIBRARY_ACTIONS = {
-    "mark", "mark_all", "batch", "edit_metadata", "split", "update", "send", "rename", "search", "fonts",
+    "mark", "mark_all", "batch", "edit_metadata", "split", "join", "bring_in", "update", "send", "rename", "search", "fonts",
     "rules", "sort", "settings", "change_folder", "refresh", "quit_app", "help",
 }  # fmt: skip
 
@@ -113,11 +122,13 @@ class LibraryApp(SiftApp[None]):
     #search.shown { display: block; }
     """
     BINDINGS = [
-        Binding("space", "mark", "Mark", tooltip="mark or unmark; b, k and n then work on the marked books"),
+        Binding("space", "mark", "Mark", tooltip="mark or unmark; b, k, n and j then work on the marked books"),
         Binding("a", "mark_all", "Mark all", show=False, tooltip="mark every book shown (again: clear)"),
         Binding("b", "batch", "Clean marked", tooltip="clean the marked books with the default fixes, no review"),
         Binding("m", "edit_metadata", "Metadata", tooltip="title, authors, series, cover..."),
         Binding("v", "split", "Split", show=False, tooltip="split a huge book into volumes by chapter ranges"),
+        Binding("j", "join", "Join", show=False, tooltip="join the marked books (parts of one story) into one"),
+        Binding("i", "bring_in", "Downloads", show=False, tooltip="bring in the books in your downloads folder"),
         Binding(
             "d", "update", "Update", show=False, tooltip="clean a newer download like this book; review only new text"
         ),
@@ -590,6 +601,75 @@ class LibraryApp(SiftApp[None]):
         except Exception as e:  # a bug must not leave the library stuck on "still working"
             report = Report(f"Split failed, nothing was changed: {e!r}", "error")
         self.call_from_thread(self._job_done, report)
+
+    # Bring in downloads
+
+    def action_bring_in(self) -> None:
+        """i: bring the books in your downloads folder into the library, cleaned."""
+        if self.folder is None:
+            return
+        if self.busy:
+            self.notify("Still working on the last job. Please wait.", severity="warning")
+            return
+        folder = downloads_folder(self.defaults)
+        if not folder.is_dir():
+            self.notify(f"No downloads folder at {home_short(folder)}: set one in Settings (s).", severity="error")
+            return
+        try:
+            rows = find_downloads(folder, self.folder, self.books)
+        except (ValueError, OSError) as e:
+            self.notify(f"Could not read {home_short(folder)}: {e}", severity="error")
+            return
+        if not rows:
+            self.notify(f"No EPUBs in {home_short(folder)}.")
+            return
+        self.push_screen(DownloadsScreen(rows, self.defaults), self._start_bring_in)
+
+    def _start_bring_in(self, req: Optional[BringRequest]) -> None:
+        if req is None or self.folder is None:
+            return
+        library = self.folder
+        job = WorkScreen(
+            f"Bringing in {plural(len(req.downloads), 'download')}",
+            lambda progress: bring_in(req, library, self.options, progress, self.defaults),
+            can_stop=True,
+        )
+        self.push_screen(job, self._batch_done)
+
+    # Join
+
+    def action_join(self) -> None:
+        """j: join the marked books (parts of one story) into one book."""
+        paths = self._targets()
+        if not paths:
+            return
+        if len(paths) < 2 or not self.marked:
+            self.notify("Mark the parts of one story with space, then press j to join them.", severity="warning")
+            return
+        stamps = {p: file_stamp(p) for p in paths}
+        try:
+            plan = plan_join(paths)
+        except (JoinError, EpubError, OSError) as e:
+            self.notify(f"Could not join: {e}", severity="error")
+            return
+        self.push_screen(JoinScreen(plan), lambda title: self._start_join(plan, title, stamps))
+
+    def _start_join(self, plan: JoinPlan, title: Optional[str], stamps: dict[Path, tuple[int, int]]) -> None:
+        if title is None:
+            return
+        self.busy = True
+        self.notify(f"Joining {plural(len(plan.parts), 'book')}...")
+        ordered = [stamps[p.path] for p in plan.parts]
+        self.run_worker(lambda: self._join_job(plan, title, ordered), thread=True, group="jobs")
+
+    def _join_job(self, plan: JoinPlan, title: str, stamps: list[tuple[int, int]]) -> None:
+        """Runs in a background thread so the screen stays responsive."""
+        try:
+            report = join_in_library(plan, title, stamps)
+        except Exception as e:  # a bug must not leave the library stuck on "still working"
+            report = Report(f"Join failed, nothing was changed: {e!r}", "error")
+        self.call_from_thread(self._job_done, report)
+        self.marked.clear()
 
     # Send to your reader
 

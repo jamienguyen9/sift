@@ -92,6 +92,7 @@ class Defaults:
     eject: bool = True  # eject the reader after sending
     kobo_folder: str = ""  # folder on the reader for new books; empty = the top of the drive
     send_folder: str = ""  # where cleaned books go when no reader is plugged in (a synced folder)
+    downloads_folder: str = ""  # where i in the library looks for new downloads; empty = ~/Downloads
     rename_pattern: str = ""  # e.g. "{author} - {series} {index} - {title}"; empty = never rename
     rename_after_clean: bool = False  # rename books with the pattern after cleaning them
     cache: bool = True  # remember scans so reopening a book is instant

@@ -207,3 +207,63 @@ def test_damaged_saved_listing_is_ignored(tmp_path):
     wrong = {"a.epub": [st.st_mtime_ns, st.st_size, {"title": ["not", "text"]}]}
     saved.write_bytes(gzip.compress(json.dumps(wrong).encode()))
     assert list_books(lib)[0].title == title  # this very file version, but not text: read again
+
+
+def test_replace_many_with_one_moves_the_parts_to_old(tmp_path):
+    from sift.files.library import replace_many_with_one
+
+    a, b = tmp_path / "a.epub", tmp_path / "b.epub"
+    a.write_bytes(b"A")
+    b.write_bytes(b"B")
+    final, archived, result = replace_many_with_one(
+        [a, b], "Joined.epub", lambda out: (out.write_bytes(b"AB"), 7)[1], []
+    )
+    assert (final.name, final.read_bytes(), result) == ("Joined.epub", b"AB", 7)
+    assert [p.read_bytes() for p in archived] == [b"A", b"B"] and all(p.parent.name == "old" for p in archived)
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "cache") == ["Joined.epub", "old"]
+
+
+def test_replace_many_with_one_puts_everything_back_on_failure(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from sift.files.library import replace_many_with_one
+
+    a, b = tmp_path / "a.epub", tmp_path / "b.epub"
+    a.write_bytes(b"A")
+    b.write_bytes(b"B")
+
+    def broken(self, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", broken)  # the joined book can't be moved into place
+    with pytest.raises(OSError):
+        replace_many_with_one([a, b], "Joined.epub", lambda out: out.write_bytes(b"AB"), [])
+    monkeypatch.undo()
+    assert (a.read_bytes(), b.read_bytes()) == (b"A", b"B")
+    assert not (tmp_path / "Joined.epub").exists()
+    assert sorted(p.name for p in tmp_path.glob("*.epub")) == ["a.epub", "b.epub"]
+
+
+def test_move_to_another_drive_never_leaves_half_a_file(tmp_path, monkeypatch):
+    import shutil as sh
+
+    from sift.files import library
+
+    src, folder = tmp_path / "dl" / "story.epub", tmp_path / "lib"
+    src.parent.mkdir()
+    folder.mkdir()
+    src.write_bytes(b"x" * 1000)
+    monkeypatch.setattr(library, "_same_device", lambda a, b: False)
+
+    def half(a, b, **kw):
+        Path(b).write_bytes(b"x" * 10)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sh, "copy2", half)
+    with pytest.raises(OSError):
+        library.move_to(src, folder)
+    assert list(folder.iterdir()) == [] and src.read_bytes() == b"x" * 1000
+    monkeypatch.undo()
+    monkeypatch.setattr(library, "_same_device", lambda a, b: False)
+    dest = library.move_to(src, folder)
+    assert dest == folder / "story.epub" and dest.read_bytes() == b"x" * 1000 and not src.exists()

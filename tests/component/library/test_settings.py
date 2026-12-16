@@ -52,3 +52,28 @@ def test_unwritable_settings_are_reported_not_fatal():
 def test_counts_read_as_words():
     assert plural(1, "fix", "fixes") == "1 fix" and plural(12, "fix", "fixes") == "12 fixes"
     assert plural(0, "book") == "0 books" and plural(1_234, "book") == "1,234 books"
+
+
+def test_downloads_folder_defaults_to_home_downloads(tmp_path):
+    from pathlib import Path
+
+    from sift import session
+
+    assert session.downloads_folder(Defaults()) == Path.home() / "Downloads"
+    assert session.downloads_folder(Defaults(downloads_folder=str(tmp_path))) == tmp_path
+
+
+def test_downloads_folder_stays_out_of_the_library(tmp_path):
+    import pytest
+
+    from sift.files.settings import set_library
+    from sift.tui.settings import check_downloads_folder
+
+    lib = tmp_path / "Books"
+    (lib / "in").mkdir(parents=True)
+    set_library(lib)
+    assert check_downloads_folder("") == ""
+    assert check_downloads_folder(str(tmp_path)) == str(tmp_path)  # the library inside it is fine
+    for bad in (lib, lib / "in", tmp_path / "missing"):
+        with pytest.raises(ValueError):
+            check_downloads_folder(str(bad))

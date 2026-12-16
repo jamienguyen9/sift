@@ -23,6 +23,7 @@ from sift.common.filenames import fmt_of, unique_path
 from sift.common.textutil import normalize_lang, plural
 from sift.device.reader import eject, find_kobo
 from sift.epub.book import EpubBook
+from sift.epub.join import JoinError, plan_join
 from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
 from sift.epub.split import DEFAULT_PATTERN, SplitError, plan_volumes, read_contents, volume_names, write_volumes
 from sift.epub.writer import output_path, write_epub
@@ -34,6 +35,8 @@ from sift.session import (
     ScanOptions,
     apply_and_write,
     backup,
+    join_books,
+    joined_name,
     log_path,
     send_to_reader,
     summary,
@@ -49,6 +52,7 @@ MODES = {
     "set": "--set",
     "chapters": "--chapters",
     "split": "--split",
+    "join": "--join",
     "test_rules": "--test-rules",
     "fonts": "--fonts",
     "kobo_fonts": "--kobo-fonts",
@@ -119,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--split-title", default=DEFAULT_PATTERN, help=f'volume title pattern (default "{DEFAULT_PATTERN}")'
+    )
+    ap.add_argument(
+        "--join", action="store_true", help="join the books given (parts of one story) into one, in chapter order"
+    )
+    ap.add_argument(
+        "--join-title", metavar="TITLE", help="title of the joined book (default: the series or first title)"
     )
     ap.add_argument(
         "-o", "--output", help="output file for one book, or a folder ending in / (default: <name>.fixed.epub)"
@@ -551,10 +561,28 @@ def conflicts(a: argparse.Namespace) -> str:
     return ""
 
 
+def join_command(a: argparse.Namespace) -> int:
+    """--join: write one book from the parts, next to the first one. The parts are not changed."""
+    try:
+        plan = plan_join([Path(f) for f in a.epub])
+    except (JoinError, EpubError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    out = unique_path(plan.parts[0].path.with_name(joined_name(plan, a.join_title)))
+    report = join_books(plan, out, a.join_title)
+    print(report.text, file=sys.stderr if report.failed else sys.stdout)
+    return 1 if report.failed else 0
+
+
 def usage_problem(a: argparse.Namespace) -> str:
     """What is wrong with these options for a book run ('' if nothing). Checked before anything is read."""
     if a.rules and not Path(a.rules).expanduser().is_file():
         return f"Rules file not found: {a.rules}"
+    if a.join:
+        if len(a.epub) < 2:
+            return "--join needs at least two books, like: sift --join part1.epub part2.epub"
+        missing = [f for f in a.epub if not Path(f).is_file()]
+        return f"File not found: {', '.join(missing)}" if missing else ""
     if len(a.epub) > 1 and not a.auto:
         return "To clean several files at once, add --auto (no review screen)."
     if a.update and (len(a.epub) != 1 or a.meta or a.set or a.chapters or a.split or a.test_rules):
@@ -616,6 +644,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return 2
+    if a.join:
+        return join_command(a)
     if a.auto:
         return auto_many(a)
     if a.epub:
