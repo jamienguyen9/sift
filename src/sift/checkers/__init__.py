@@ -4,6 +4,7 @@ To add a checker module, import it here and list it in __all__."""
 from __future__ import annotations
 
 from sift.checkers import (
+    apostrophes,
     boilerplate,
     chapters,
     grammar,
@@ -20,6 +21,7 @@ from sift.checkers.base import REGISTRY, SECTION_ORDER, Checker
 
 __all__ = [
     "all_checkers",
+    "apostrophes",
     "boilerplate",
     "chapters",
     "grammar",

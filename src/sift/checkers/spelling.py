@@ -49,6 +49,9 @@ class Spelling(Checker):
     ON_PURPOSE_MIN = 30  # unknown words a chapter needs before it can count as misspelled on purpose
     on_purpose: set[str] = set()  # words of chapters that misspell on purpose
 
+    def ignore_word(self, para, f):
+        return para.text[f.start : f.end]
+
     def _candidate(self, para: Paragraph, m: re.Match) -> Optional[tuple[str, int, int]]:
         """The word to check at match m, or None to skip it."""
         raw = m.group()

@@ -46,6 +46,11 @@ a / n      tick all / none in the section
 )
 
 
+def _word(issue: Issue) -> Optional[str]:
+    """What 'ignore' would remember for an issue; None: not a word."""
+    return issue.checker.ignore_word(issue.para, issue.f)
+
+
 class IssueTree(Tree[NodeRef]):
     """The issue tree, with x/space bound to toggle selection."""
 
@@ -365,12 +370,12 @@ class ReviewScreen(Screen[ReviewResult]):
     def action_ignore(self) -> None:
         """i: ignore a spelling now and in future scans."""
         ref = self._cursor_ref()
-        if not ref or not ref.grp or ref.grp.checker.id != "spelling":
+        if not ref or not ref.grp or _word(ref.group.issues[0]) is None:
             self.notify("Ignore works on spelling groups (e.g. character names).", severity="warning")
             return
         g = ref.group
         g.ignored = not g.ignored
-        words = {ignore_form(i.original) for i in g.issues}  # the words, never the group's label
+        words = {ignore_form(_word(i) or i.original) for i in g.issues}  # the words, never the group's label
         if g.ignored:
             self.new_ignores |= words
             self.selected.difference_update(i.id for i in g.issues)
