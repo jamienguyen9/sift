@@ -35,7 +35,13 @@ def test_other_slips(tmp_path):
         "<p>The legendary story'Demon King' replied.</p>",
     )
     ticked = sorted(i.f.group for i in got if i.default)
-    assert ticked == ["'I'Il' → 'I'll'", "'I'llbe' → 'I'll be'", "'i'ts' → 'it's'", "'would'v' → 'would've'"]
+    assert ticked == [
+        "'I'Il' → 'I'll'",
+        "'I'llbe' → 'I'll be'",
+        "'group'sinfluence' → 'group's influence'",
+        "'i'ts' → 'it's'",
+        "'would'v' → 'would've'",
+    ]
     [v] = [i for i in got if "would" in i.f.group]
     assert (v.original, v.f.replacement) == ("v", "ve")  # stays inside the word
     assert sorted(i.f.group for i in got) == [
@@ -51,15 +57,16 @@ def test_other_slips(tmp_path):
     ]
 
 
-def test_missing_space_after_a_possessive_the_book_uses(tmp_path):
+def test_missing_space_after_a_possessive(tmp_path):
     got = hits(
         tmp_path / "b.epub",
-        "<p>The group's plan was the group's aim.</p><p>It spread the group'sinfluence.</p>"
-        "<p>He saw Gilbert'sforehead once.</p>",  # no 'Gilbert's' to go by
+        "<p>Zarvok's plan was Zarvok's aim.</p><p>It spread Zarvok'sinfluence and the group'sinfluence.</p>"
+        "<p>He saw Quibbet'sforehead once.</p>",  # a name the book never writes with 's
     )
     assert sorted((i.f.group, i.default) for i in got) == [
-        ("'Gilbert'sforehead' → 'Gilbert's forehead'", False),
-        ("'group'sinfluence' → 'group's influence'", True),
+        ("'Quibbet'sforehead' → 'Quibbet's forehead'", False),
+        ("'Zarvok'sinfluence' → 'Zarvok's influence'", True),  # the book's own name
+        ("'group'sinfluence' → 'group's influence'", True),  # a dictionary word
     ]
 
 

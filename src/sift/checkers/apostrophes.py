@@ -111,7 +111,7 @@ class OddApostrophe(Checker):
         for end in ENDINGS:
             rest = tail[len(end) :]
             if tail.startswith(end) and len(rest) >= 2 and known(rest.lower()):
-                owned = end == "s" and len(rest) >= 3 and self.owned[head] >= self.OWNED
+                owned = end == "s" and len(rest) >= 4 and (self.owned[head] >= self.OWNED or known(head.lower()))
                 return f"{head}{mark}{end} {rest}", sure or owned  # 'I'llbe', 'group'sinfluence'
         pair = head.lower() != tail.lower() and len(head) >= 2 and len(tail) >= 2  # not 'En'en'
         if tail in ("I", "A") or (pair and known(tail.lower()) and known(head.lower())):
