@@ -15,12 +15,14 @@ from sift.epub.book import Paragraph
 
 ENDINGS = ("ll", "re", "ve", "s", "t", "d", "m")  # what normally follows the apostrophe
 SLIPS = {"v": "ve", "l": "ll", "il": "ll", "r": "re"}  # 'would'v', 'I'Il'
+# after these, a garbled ending has only one reading
+SURE_HEADS = {"i", "you", "he", "she", "it", "we", "they", "would", "could", "should"}
 FINE = {"ma'am", "hold'em", "cap'n", "ne'er", "e'er", "o'er"}
 
 
 @register
 class OddApostrophe(Checker):
-    """Ticked only for 'a typed for 's with the real possessive in the book; the rest is listed."""
+    """Ticked: 'a for 's with the real possessive in the book, and clear slips after SURE_HEADS."""
 
     id, section, title, languages = "odd_apostrophe", SPELL, "Unusual apostrophe", {"en"}
     default_selected = False
@@ -93,20 +95,20 @@ class OddApostrophe(Checker):
             return f"{head}{mark}s", owned and capital
         if self.spell is None:
             return None
-        known = self.spell.known
+        known, sure = self.spell.known, head.lower() in SURE_HEADS
         if tail.lower() in SLIPS:
-            return f"{head}{mark}{SLIPS[tail.lower()]}", False
+            return f"{head}{mark}{SLIPS[tail.lower()]}", sure and tail == "Il"  # 'I'Il': a capital I for l
         if len(head) == 1 and head.lower() not in "iw":
             return None  # 'O'Valley', 'd'état', 'N'Gai', 'C'mon'
         if tail[1:].lower() in ENDINGS and known((head + tail[0]).lower()):
-            return f"{head}{tail[0]}{mark}{tail[1:]}", False  # 'i'ts'
+            return f"{head}{tail[0]}{mark}{tail[1:]}", sure  # 'i'ts'
         joined = head + tail
         if (len(joined) >= 4 or head.lower() == "w") and known(joined.lower()):
             return joined, False  # 'w'as', 'gen'ius'
         for end in ENDINGS:
             rest = tail[len(end) :]
             if tail.startswith(end) and len(rest) >= 2 and known(rest.lower()):
-                return f"{head}{mark}{end} {rest}", False  # 'I'llbe': a missing space
+                return f"{head}{mark}{end} {rest}", sure  # 'I'llbe': a missing space
         pair = head.lower() != tail.lower() and len(head) >= 2 and len(tail) >= 2  # not 'En'en'
         if tail in ("I", "A") or (pair and known(tail.lower()) and known(head.lower())):
             return f"{head}{mark} {tail}", False  # 'story'Demon': a closing quote, then a word
