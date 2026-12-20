@@ -51,6 +51,18 @@ def test_other_slips(tmp_path):
     ]
 
 
+def test_missing_space_after_a_possessive_the_book_uses(tmp_path):
+    got = hits(
+        tmp_path / "b.epub",
+        "<p>The group's plan was the group's aim.</p><p>It spread the group'sinfluence.</p>"
+        "<p>He saw Gilbert'sforehead once.</p>",  # no 'Gilbert's' to go by
+    )
+    assert sorted((i.f.group, i.default) for i in got) == [
+        ("'Gilbert'sforehead' → 'Gilbert's forehead'", False),
+        ("'group'sinfluence' → 'group's influence'", True),
+    ]
+
+
 def test_normal_apostrophes_are_left_alone(tmp_path):
     assert not hits(
         tmp_path / "b.epub",
