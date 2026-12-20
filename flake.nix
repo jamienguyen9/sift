@@ -75,10 +75,10 @@
                 tag = "lxml-${version}";
                 hash = "sha256-WTkqOvfIu9sGw0AfZp43/6K3Ww3ml4GN1SVElFF+WqY=";
               };
-              # It asks for Cython 3.3.2; nixpkgs may have an older 3.3 (nixpkgs relaxes the pin too)
+              # It asks for Cython 3.3.2; an older nixpkgs (a flake following another) still has 3.2
               postPatch = ''
                 substituteInPlace pyproject.toml \
-                  --replace-fail "Cython>=3.3.2 ; python_version >= '3.10'" "Cython>=3.3"
+                  --replace-fail "Cython>=3.3.2 ; python_version >= '3.10'" "Cython>=3.2"
               '';
             })
           else

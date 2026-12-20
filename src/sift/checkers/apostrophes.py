@@ -24,14 +24,14 @@ CLOSES = re.compile(r"(?<=[^\s'‘])['’](?!\w)")  # and one that closes: King'
 
 @register
 class OddApostrophe(Checker):
-    """Ticked: 'a for 's with the real possessive in the book, and clear slips after SURE_HEADS."""
+    """Ticked: 'a or a missing space where the book has the real 's, and clear slips after SURE_HEADS."""
 
     id, section, title, languages = "odd_apostrophe", SPELL, "Unusual apostrophe", {"en"}
     default_selected = False
     # one apostrophe, not before a normal ending; the lookarounds keep the search cheap
     rx = re.compile(rf"(?<![\w'’])[^\W\d_]+['’](?!(?i:{'|'.join(ENDINGS)})(?![\w'’]))[^\W\d_]+(?![\w'’])")
     REPEATS = 3  # a form this frequent is how the book spells it: a name, dialect
-    OWNED = 2  # times 'Name's' must appear to tick 'Name'a'
+    OWNED = 2  # times 'Name's' must appear to tick 'Name'a' or 'Name'sword''
 
     def prepare(self, book, cfg):
         self.spell = cfg.spell if cfg.spelling else None  # without it, only the 'a rule
@@ -44,7 +44,7 @@ class OddApostrophe(Checker):
                 for m in self.rx.finditer(text):
                     head, tail = self._split(m.group())
                     self.forms[ignore_form(m.group())] += 1
-                    if tail == "a":
+                    if tail == "a" or (tail[0] == "s" and len(tail) > 3):
                         stems.add(head)
         self.owned: Counter[str] = Counter()
         if stems:
@@ -111,7 +111,8 @@ class OddApostrophe(Checker):
         for end in ENDINGS:
             rest = tail[len(end) :]
             if tail.startswith(end) and len(rest) >= 2 and known(rest.lower()):
-                return f"{head}{mark}{end} {rest}", sure  # 'I'llbe': a missing space
+                owned = end == "s" and len(rest) >= 4 and (self.owned[head] >= self.OWNED or known(head.lower()))
+                return f"{head}{mark}{end} {rest}", sure or owned  # 'I'llbe', 'group'sinfluence'
         pair = head.lower() != tail.lower() and len(head) >= 2 and len(tail) >= 2  # not 'En'en'
         if tail in ("I", "A") or (pair and known(tail.lower()) and known(head.lower())):
             return _spaced_quote(head, tail, mark, before, after), False

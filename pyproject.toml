@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sift"
-version = "0.5.0"
+version = "1.0.0"
 description = "Find and fix text problems in EPUB files, review them in a terminal UI, export EPUB or KEPUB."
 readme = "README.md"
 requires-python = ">=3.11"

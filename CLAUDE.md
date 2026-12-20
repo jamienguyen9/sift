@@ -113,6 +113,11 @@ uv.lock             exact, hashed versions for development and CI (regenerate wi
 .github/            CI (tests, lint, pip-audit, nix), Dependabot, weekly flake.lock update
 ```
 
+## Releases
+
+Before tagging `vX.Y.Z`, set `version = "X.Y.Z"` in pyproject.toml (the only copy; the Nix package and
+`sift --version` read it), run `uv lock`, commit, and tag that commit.
+
 ## Nix
 
 `flake.nix` reads the version from pyproject.toml. When you add a Python dependency, add it to
