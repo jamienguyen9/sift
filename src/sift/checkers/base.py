@@ -26,6 +26,10 @@ class Checker:
     def prepare(self, book: EpubBook, cfg: Config) -> None:
         """Optional whole-book pass (statistics, external tools)."""
 
+    def ignore_word(self, para: Paragraph, f: Finding) -> Optional[str]:
+        """The word 'ignore' would remember for this finding; None: it can't be ignored."""
+        return None
+
     def check(self, para: Paragraph) -> Iterator[Finding]:
         raise NotImplementedError
 

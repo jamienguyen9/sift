@@ -118,7 +118,8 @@ def load_scan(key: str, book: EpubBook, cfg: Config) -> Optional[list[Issue]]:
             finding = Finding(*f)
             if para.text[finding.start : finding.end] != original:
                 return None  # the book does not match what was saved
-            if checker_id == "spelling" and ignore_form(original) in cfg.ignore:
+            word = checkers[checker_id].ignore_word(para, finding)
+            if word is not None and ignore_form(word) in cfg.ignore:
                 continue
             if "selected" in data:
                 default = pos in selected
