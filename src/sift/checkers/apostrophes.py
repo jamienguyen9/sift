@@ -18,6 +18,8 @@ SLIPS = {"v": "ve", "l": "ll", "il": "ll", "r": "re"}  # 'would'v', 'I'Il'
 # after these, a garbled ending has only one reading
 SURE_HEADS = {"i", "you", "he", "she", "it", "we", "they", "would", "could", "should"}
 FINE = {"ma'am", "hold'em", "cap'n", "ne'er", "e'er", "o'er"}
+OPENS = re.compile(r"(?<!\w)['‘](?=\w)")  # a single quote that opens: 'Demon
+CLOSES = re.compile(r"(?<=[^\s'‘])['’](?!\w)")  # and one that closes: King'
 
 
 @register
@@ -67,7 +69,8 @@ class OddApostrophe(Checker):
             form = ignore_form(word)
             if form in self.ignore or form in FINE or self.forms[form] >= self.REPEATS:
                 continue
-            judged = self._judge(*self._split(word), "’" if "’" in word else "'")
+            mark = "’" if "’" in word else "'"
+            judged = self._judge(*self._split(word), mark, text[: m.start()], text[m.end() :])
             if judged is None or (
                 self._split(word)[1].lower() in SLIPS and text[m.end() : m.end() + 1] in (*DASHES, "…")
             ):
@@ -86,7 +89,7 @@ class OddApostrophe(Checker):
         head, tail = word.replace("’", "'").split("'")
         return head, tail
 
-    def _judge(self, head: str, tail: str, mark: str) -> Optional[tuple[Optional[str], bool]]:
+    def _judge(self, head: str, tail: str, mark: str, before: str, after: str) -> Optional[tuple[Optional[str], bool]]:
         """(the fixed word or None, ticked), or None if the word is fine."""
         if tail == "a" and len(head) >= 2:
             owned, capital = self.owned[head] >= self.OWNED, head[0].isupper()
@@ -97,7 +100,7 @@ class OddApostrophe(Checker):
             return None
         known, sure = self.spell.known, head.lower() in SURE_HEADS
         if tail.lower() in SLIPS:
-            return f"{head}{mark}{SLIPS[tail.lower()]}", sure and tail == "Il"  # 'I'Il': a capital I for l
+            return f"{head}{mark}{SLIPS[tail.lower()]}", sure and tail in ("Il", "v")  # 'I'Il', 'would'v'
         if len(head) == 1 and head.lower() not in "iw":
             return None  # 'O'Valley', 'd'état', 'N'Gai', 'C'mon'
         if tail[1:].lower() in ENDINGS and known((head + tail[0]).lower()):
@@ -111,8 +114,19 @@ class OddApostrophe(Checker):
                 return f"{head}{mark}{end} {rest}", sure  # 'I'llbe': a missing space
         pair = head.lower() != tail.lower() and len(head) >= 2 and len(tail) >= 2  # not 'En'en'
         if tail in ("I", "A") or (pair and known(tail.lower()) and known(head.lower())):
-            return f"{head}{mark} {tail}", False  # 'story'Demon': a closing quote, then a word
+            return _spaced_quote(head, tail, mark, before, after), False
         return None, False
+
+
+def _spaced_quote(head: str, tail: str, mark: str, before: str, after: str) -> Optional[str]:
+    """A quote mark missing its space: which side, going by the paragraph's other quotes."""
+    opened = max((m.end() for m in OPENS.finditer(before)), default=-1)
+    if opened > max((m.end() for m in CLOSES.finditer(before)), default=-1):
+        return f"{head}{mark} {tail}"  # 'Eating Rat'is: it closes the quote open before it
+    closing, opening = CLOSES.search(after), OPENS.search(after)
+    if closing and not (opening and opening.start() < closing.start()):
+        return f"{head} {'‘' if mark == '’' else mark}{tail}"  # story'Demon King': it opens one
+    return None
 
 
 def _changed(word: str, fixed: str) -> tuple[int, int, str]:

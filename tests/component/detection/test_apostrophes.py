@@ -31,10 +31,11 @@ def test_other_slips(tmp_path):
         tmp_path / "b.epub",
         "<p>He w'as sure i'ts fine, and I would'v known. I'llbe there, I'tn said.</p>"
         "<p>The constellation 'Nail-Eating Rat'is delighted.</p>"
-        "<p>I'Il go. The group'sinfluence grew.</p>",
+        "<p>I'Il go. The group'sinfluence grew.</p>"
+        "<p>The legendary story'Demon King' replied.</p>",
     )
     ticked = sorted(i.f.group for i in got if i.default)
-    assert ticked == ["'I'Il' → 'I'll'", "'I'llbe' → 'I'll be'", "'i'ts' → 'it's'"]
+    assert ticked == ["'I'Il' → 'I'll'", "'I'llbe' → 'I'll be'", "'i'ts' → 'it's'", "'would'v' → 'would've'"]
     [v] = [i for i in got if "would" in i.f.group]
     assert (v.original, v.f.replacement) == ("v", "ve")  # stays inside the word
     assert sorted(i.f.group for i in got) == [
@@ -44,6 +45,7 @@ def test_other_slips(tmp_path):
         "'Rat'is' → 'Rat' is'",
         "'group'sinfluence' → 'group's influence'",
         "'i'ts' → 'it's'",
+        "'story'Demon' → 'story 'Demon'",
         "'w'as' → 'was'",
         "'would'v' → 'would've'",
     ]
