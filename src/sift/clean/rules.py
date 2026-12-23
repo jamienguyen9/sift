@@ -315,7 +315,7 @@ def report(
     rules: list[Rule], title: str, file_name: str, paragraphs: Iterable[Para], max_examples: int = 3
 ) -> list[RuleReport]:
     """Count each rule's matches in paragraphs, given as (where, text, is_title, virtual offsets):
-    the same matches the scan offers."""
+    the scan's matches on the text as it is. Cleaning can find more, in text other fixes change."""
     reports = [RuleReport(r, r.applies_to(title, file_name)) for r in rules]
     for where, text, is_title, virtual in paragraphs:
         for rep in reports:

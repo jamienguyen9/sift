@@ -8,7 +8,8 @@ from samples import HEAD, TAIL, found, make_epub
 from sift import cli
 from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
-from sift.clean.cache import scan_key
+from sift.clean.cache import load_scan, save_scan, scan_key
+from sift.clean.replay import Decisions, para_hash, replay
 from sift.clean.rules import EXAMPLE, Rule, matches, parse_rules, try_rules
 from sift.clean.scan import scan
 from sift.common.config import Config
@@ -251,3 +252,66 @@ def test_an_unticked_rule_leaves_the_other_fix_in_place(tmp_path):
     )
     assert not found(issues, "user_rule")
     assert any(i.original == "..." and i.default for i in issues)
+
+
+SCARRY = "<p>He heard it... Scarry. That was all.</p>"
+SCARY = '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\n'
+
+
+def _cleaned(book, chosen, path):
+    applied, skipped = apply_fixes(chosen, book)
+    assert not skipped
+    write_epub(book, path)
+    fixed = EpubBook(path)
+    fixed.load("en")
+    return " ".join(p.text for d in fixed.docs for p in d.paragraphs)
+
+
+def test_without_the_rule_the_fixes_it_included_still_apply(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    chosen = [i for i in issues if i.default and i.checker.id != "user_rule"]
+    assert "He heard it\u2026 Scarry." in _cleaned(book, chosen, tmp_path / "out.epub")
+
+
+def test_a_typed_fix_beats_the_rule_that_includes_it(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    next(i for i in issues if i.original == "...").custom = "!"
+    chosen = [i for i in issues if i.default]
+    assert "He heard it! Scarry." in _cleaned(book, chosen, tmp_path / "out.epub")
+
+
+def test_saved_scan_keeps_ids_and_what_a_rule_includes(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY + "<p>It was the the end.</p>", SCARY)
+    assert [i.id for i in issues] == list(range(len(issues)))
+    save_scan("k", issues, [])
+    loaded = load_scan("k", book, Config(lang="en", rules=parse_rules(SCARY)[0]))
+    assert [(i.id, i.original, [c.id for c in i.covers]) for i in loaded] == [
+        (i.id, i.original, [c.id for c in i.covers]) for i in issues
+    ]
+
+
+def test_a_newer_download_does_not_ask_again_about_included_fixes(tmp_path):
+    _, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    rule = next(i for i in issues if i.checker.id == "user_rule")
+    decided = Decisions(seen={para_hash(rule.para.text)}, declined=set())
+    decided.add(para_hash(rule.para.text), "user_rule", "replace", rule.original, rule.replacement)
+    chosen, new = replay(issues, decided)
+    assert {c.id for c in rule.covers} <= chosen and not {c.id for c in rule.covers} & {i.id for i in new}
+
+
+def test_a_rule_leaves_invisible_character_removal_alone(tmp_path):
+    body = "<p>He\u200b\u200b he\u200bard it... Scarry. That\u200b was\u200b all.</p>"
+    book, issues = _scan_with_rules(tmp_path / "t.epub", body, SCARY)
+    assert "\u200b" not in _cleaned(book, [i for i in issues if i.default], tmp_path / "out.epub")
+
+
+def test_a_paragraph_that_cannot_be_removed_keeps_its_fixes(tmp_path):
+    toml = '[[rule]]\nfind = "He heard it\u2026 Scarry. That was all."\nremove_paragraph = true\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY.replace("<p>", '<p id="x">'), toml)
+    assert "He heard it\u2026 Scarry." in _cleaned(book, [i for i in issues if i.default], tmp_path / "out.epub")
+
+
+def test_a_rule_that_reverses_a_fix_wins(tmp_path):
+    toml = '[[rule]]\nfind = "\u2026"\nreplace = "..."\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, toml)
+    assert "He heard it... Scarry." in _cleaned(book, [i for i in issues if i.default], tmp_path / "out.epub")

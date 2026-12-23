@@ -359,12 +359,26 @@ def _remove_chapters(docs: list[Issue], book: Optional[EpubBook], applied: list[
         applied.extend(docs)
 
 
+def _without_covered(issues: Iterable[Issue]) -> list[Issue]:
+    """Leave out fixes a chosen rule already includes. A fix you typed beats the rule instead."""
+    chosen = list(issues)
+    picked = {id(i) for i in chosen}
+    drop: set[int] = set()
+    for rule in chosen:
+        if rule.covers and rule.fixable:
+            if rule.custom is None and any(c.custom is not None and id(c) in picked for c in rule.covers):
+                drop.add(id(rule))
+            else:
+                drop.update(id(c) for c in rule.covers)
+    return [i for i in chosen if id(i) not in drop]
+
+
 def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
     """Apply the chosen issues. Returns (applied issues, skip messages).
     Pass book when removing whole chapters: the spine and contents need updating."""
     applied: list[Issue] = []
     skipped: list[str] = []
-    by_para, structural = _partition(issues)
+    by_para, structural = _partition(_without_covered(issues))
     quotes = [i for i in structural if i.f.op == Op.CONVERT_QUOTES]
     structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
     if quotes and book is None:

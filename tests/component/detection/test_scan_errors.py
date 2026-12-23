@@ -77,3 +77,11 @@ def test_mojibake_a_grave_before_two_spaces(tmp_path):
     assert [(i.original, i.replacement, i.default) for i in found(issues, "mojibake")] == [
         ("\u00c3  ", "\u00e0 ", True)
     ]
+
+
+def test_a_lost_a_grave_in_a_garbled_word(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + "<p>A sense of d\u00c3\u00a9j\u00c3  vu overcame him.</p>" + TAIL
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    assert [i.replacement for i in found(issues, "mojibake")] == ["d\u00e9j\u00e0 "]

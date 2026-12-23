@@ -95,12 +95,14 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                 except Exception as e:
                     cfg.warnings.append(f"{rules.id}: error in {doc.href} ¶{para.index + 1}: {e!r}")
         tick()
+    for k, i in enumerate(issues):  # saved scans restore your picks by position
+        i.id = k
     return issues
 
 
 def _rules_after_fixes(rules: UserRules, para: Paragraph, here: list[Issue], ids: Iterator[int]) -> list[Issue]:
     """Also run your rules on the text as the ticked fixes will leave it ('...' is '\u2026' by then).
-    A rule that matches changed text takes over those fixes, so one pass is enough."""
+    A rule that matches changed text includes those fixes: apply uses the rule instead while it is picked."""
     fixes = sorted(
         (i for i in here if i.default and i.f.op == Op.REPLACE and i.f.replacement is not None and i.checker != rules),
         key=lambda i: (i.f.start, i.f.end),
@@ -119,8 +121,9 @@ def _rules_after_fixes(rules: UserRules, para: Paragraph, here: list[Issue], ids
     starts, ends = [x[2] for x in changed], [x[3] for x in changed]
     grown = [0, *itertools.accumulate((d - c) - (b - a) for a, b, c, d in changed)]
     moved = {v + grown[bisect.bisect_right(changed, v, key=lambda x: x[1])] for v in para.virtual}
-    spans = Spans([(k, i.f.start, max(i.f.end, i.f.start + 1), i.f.op) for k, i in enumerate(here)])
-    gone: set[int] = set()  # fixes a rule has taken over
+    edits = (*TEXT_OPS, Op.REMOVE_BLOCK)  # other fixes apply alongside a rule's edit
+    spans = Spans([(k, i.f.start, max(i.f.end, i.f.start + 1), i.f.op) for k, i in enumerate(here) if i.f.op in edits])
+    used: set[int] = set()  # fixes a rule already includes
     added: list[Issue] = []
     for f in list(rules.check_text(para, view, moved)):
         first, last = bisect.bisect_right(ends, f.start), bisect.bisect_left(starts, f.end)
@@ -132,16 +135,22 @@ def _rules_after_fixes(rules: UserRules, para: Paragraph, here: list[Issue], ids
         if f.op == Op.REPLACE:
             rep = view[vs : f.start] + (f.replacement or "") + view[f.end : ve]
             f = f._replace(start=start, end=end, replacement=rep)
-        else:  # the whole paragraph goes
+            if para.touches_virtual(start, end):
+                continue
+        else:  # the whole paragraph goes, or a note that it can't
             f = f._replace(start=0, end=len(para.text))
         taken = {k for k, s, e, _ in spans.near(f.start, f.end) if s < f.end and f.start < e}
-        if taken & gone or any(here[k].checker.priority >= rules.priority for k in taken):
+        if taken & used or any(
+            here[k].checker.priority >= rules.priority or (here[k].f.op != Op.REPLACE and here[k].default)
+            for k in taken
+        ):
             continue
-        if f.op == Op.REPLACE and (para.touches_virtual(f.start, f.end) or para.text[f.start : f.end] == f.replacement):
-            continue
-        gone |= taken
-        added.append(Issue(next(ids), rules, para, f, para.text[f.start : f.end], True))
-    return [i for k, i in enumerate(here) if k not in gone] + added
+        covers: tuple[Issue, ...] = ()
+        if f.op == Op.REPLACE:
+            used |= taken
+            covers = tuple(here[k] for k in sorted(taken) if here[k].f.op == Op.REPLACE)
+        added.append(Issue(next(ids), rules, para, f, para.text[f.start : f.end], True, covers=covers))
+    return here + added
 
 
 def group_issues(issues: list[Issue]) -> dict[str, list[IssueGroup]]:

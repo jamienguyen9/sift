@@ -30,11 +30,24 @@ class Mojibake(Checker):
         if t.isascii():
             return
         lost = [m.span() for m in LOST_A_GRAVE_RX.finditer(t)]
+        taken: list[tuple[int, int]] = []
         for s, e in lost:
-            yield Finding(s, e, "\u00e0 ", "repairable (a lost 'à')", f"“{t[s:e]}” → “à ”")
+            word, repair = s, "\u00e0 "
+            while word > 0 and not t[word - 1].isspace():
+                word -= 1
+            if MOJIBAKE_RX.search(t, word, s):  # 'dÃ©jÃ  vu': repair the start of the word with it
+                for enc in ("cp1252", "latin-1"):
+                    try:
+                        repair = t[word:s].encode(enc).decode("utf-8") + repair
+                    except UnicodeError:
+                        continue
+                    s = word
+                    break
+            taken.append((s, e))
+            yield Finding(s, e, repair, "repairable (a lost 'à')", f"“{t[s:e]}” → “{repair}”")
         last = -1
         for m in MOJIBAKE_RX.finditer(t):
-            if m.start() < last or any(s <= m.start() < e for s, e in lost):
+            if m.start() < last or any(s <= m.start() < e for s, e in taken):
                 continue
             s = m.start()
             while s > 0 and not t[s - 1].isspace():

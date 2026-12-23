@@ -358,6 +358,7 @@ def test_rules_command(src: Path, a: argparse.Namespace) -> int:
         )
         for ex in rep.examples:
             print(f"    {ex}")
+    print("Counted in the text as it is: cleaning also matches text that other fixes change.")
     return 1 if problems else 0
 
 

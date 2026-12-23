@@ -355,12 +355,14 @@ class Spelling(Checker):
         if not ocr_sug and self._derivable(lw, dict_sug):
             return  # 'bloodred', 'datapad', 'spasming', 'unmoored'
         book_sug = self._book_suggest(lw, tot)
-        sug = ocr_sug or book_sug or self._run_together(lw) or dict_sug() or self._split(lw)
+        split = None if ocr_sug or book_sug else self._run_together(lw)
+        sug = ocr_sug or book_sug or split or dict_sug() or self._split(lw)
         from_book = sug is not None and sug == book_sug
         if (
             cfg.spell_freq_ignore
             and tot >= cfg.spell_freq_ignore
             and not from_book
+            and not split  # two words are never "used" by the book as one
             and self.book_lower.get((sug or "").lower(), 0) < 10 * tot
         ):
             return  # recurring term the book never 'corrects': jargon
