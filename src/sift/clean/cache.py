@@ -97,10 +97,7 @@ def _write(key: str, data: dict) -> None:
 
 def save_scan(key: str, issues: list[Issue], warnings: list[str]) -> None:
     """Save a finished scan."""
-    rows = [
-        [i.para.doc.href, i.para.index, i.checker.id, list(i.f), i.original, i.default, [c.id for c in i.covers]]
-        for i in issues
-    ]
+    rows = [[i.para.doc.href, i.para.index, i.checker.id, list(i.f), i.original, i.default] for i in issues]
     _write(key, {"version": VERSION, "issues": rows, "warnings": warnings})
 
 
@@ -112,13 +109,12 @@ def load_scan(key: str, book: EpubBook, cfg: Config) -> Optional[list[Issue]]:
         return None
     docs = {d.href: d for d in book.docs}
     checkers = {c.id: c() for c in all_checkers()}
+    checkers["user_rule"].prepare(book, cfg)  # applying a rule needs the rules themselves
     selected = set(data.get("selected", []))
     custom = data.get("custom", {})
     issues: list[Issue] = []
-    at: dict[int, Issue] = {}
-    covers: list[tuple[Issue, list[int]]] = []
     try:
-        for pos, (href, index, checker_id, f, original, default, covered) in enumerate(data["issues"]):
+        for pos, (href, index, checker_id, f, original, default) in enumerate(data["issues"]):
             para = docs[href].paragraphs[index]
             finding = Finding(*f)
             if para.text[finding.start : finding.end] != original:
@@ -128,12 +124,7 @@ def load_scan(key: str, book: EpubBook, cfg: Config) -> Optional[list[Issue]]:
                 continue
             if "selected" in data:
                 default = pos in selected
-            at[pos] = Issue(pos, checkers[checker_id], para, finding, original, default, custom.get(str(pos)))
-            issues.append(at[pos])
-            if covered:
-                covers.append((at[pos], covered))
-        for issue, covered in covers:
-            issue.covers = tuple(at[k] for k in covered if k in at)
+            issues.append(Issue(pos, checkers[checker_id], para, finding, original, default, custom.get(str(pos))))
     except (KeyError, IndexError, TypeError, ValueError):
         return None
     cfg.warnings.extend(w for w in data.get("warnings", []) if w not in cfg.warnings)  # no repeats

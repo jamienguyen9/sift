@@ -60,7 +60,6 @@ class Issue:
     original: str
     default: bool
     custom: Optional[str] = None  # user-typed replacement from the TUI
-    covers: tuple[Issue, ...] = field(default=(), repr=False, compare=False)  # fixes this one includes
 
     @property
     def replacement(self) -> Optional[str]:

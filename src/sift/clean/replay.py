@@ -111,8 +111,4 @@ def replay(issues: list[Issue], d: Decisions) -> tuple[set[int], list[Issue]]:
             new.append(i)  # not offered last time (a check added or improved since): yours to decide
             continue
         i.default = i.id in chosen  # --auto and the review screen start from these
-    # fixes a chosen rule includes were never logged on their own: they are decided with the rule
-    covered = {c.id: c for i in issues if i.id in chosen for c in i.covers}
-    for c in covered.values():
-        c.default = True
-    return chosen | set(covered), [i for i in new if i.id not in covered]
+    return chosen, new
