@@ -162,6 +162,17 @@ class Spelling(Checker):
                 return f"{a} {b}"
         return None
 
+    def _run_together(self, lw: str) -> Optional[str]:
+        """'atthem' -> 'at them': a split sure enough to beat the dictionary's one word."""
+        split = self._split(lw)
+        if not split:
+            return None
+        a, b = split.split()
+        if a in CLOSED_CLASS and b in CLOSED_CLASS:
+            return split
+        other = b if a in CLOSED_CLASS else a
+        return split if len(other) >= 4 and self.book_lower.get(other, 0) >= 3 else None
+
     def _joins_neighbour(self, text: str, last: Optional[re.Match], s: int, e: int) -> bool:
         """True if the word and the one beside it make a known word: 'dr eam' is 'dream' split apart."""
         word = text[s:e]
@@ -344,7 +355,7 @@ class Spelling(Checker):
         if not ocr_sug and self._derivable(lw, dict_sug):
             return  # 'bloodred', 'datapad', 'spasming', 'unmoored'
         book_sug = self._book_suggest(lw, tot)
-        sug = ocr_sug or book_sug or dict_sug() or self._split(lw)
+        sug = ocr_sug or book_sug or self._run_together(lw) or dict_sug() or self._split(lw)
         from_book = sug is not None and sug == book_sug
         if (
             cfg.spell_freq_ignore

@@ -218,3 +218,21 @@ def test_swapped_letters_guards(tmp_path, common, uses, rare):
     ch = HEAD + f"<p>Then old {common} spoke to them.</p>" * uses + f"<p>Then old {rare} spoke to them.</p>" + TAIL
     _, issues = scan_chapter(tmp_path / "b.epub", ch)
     assert not found(issues, "spelling", key=rare.lower())
+
+
+def test_run_together_words_are_suggested_as_two(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>He raised his left hand, and she looked at them while the ride went on for him.</p>" * 4
+        + "<p>Now it was to hisleft, so she looked atthem and glared at himfor a while.</p>"
+        + "<p>It was the whitch that he had seen, and nothing else would come to mind.</p>"
+        + TAIL
+    )
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    got = {i.original: i.replacement for i in issues if i.checker.id == "spelling"}
+    assert got["hisleft"] == "his left"
+    assert got["atthem"] == "at them"
+    assert got["himfor"] == "him for"
+    assert got.get("whitch") != "w hitch"  # a typo is not two words
