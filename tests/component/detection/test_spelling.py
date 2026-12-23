@@ -170,3 +170,82 @@ def test_letters_swapped_into_another_real_word_are_listed_unticked(tmp_path):
     ]
     assert not any(i.default for i in found(issues, "swapped_letters"))
     assert "“salve” 2× or “slave” 75×" in found(issues, "swapped_letters", "salve")[0].f.group
+
+
+def test_name_with_two_letters_swapped(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>They entered the Labyrinth.</p>" * 12
+        + "<p>It was a labyrinth.</p>" * 12
+        + "<p>You saw them in the Labirynth.</p>"  # the i and y, two letters apart
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = found(issues, "spelling", key="labirynth")
+    assert len(hits) == 1 and hits[0].replacement == "Labyrinth" and not hits[0].default
+    assert "two letters swapped from “labyrinth” (used 24×)" in hits[0].f.message
+
+
+@pytest.mark.parametrize("uses", [30, 2])
+def test_swapped_letters_red_herrings(tmp_path, uses):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + "<p>Then old Mordane spoke to them.</p>" * 30 + "<p>Then old Modrane spoke to them.</p>" * uses + TAIL
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = [
+        i
+        for check in ("spelling", "name_variant")
+        for i in found(issues, check)
+        if i.original in ("Mordane", "Modrane")
+    ]
+    if uses == 30:
+        assert not hits  # two names used equally: nobody's typo
+    assert not any(i.default for i in hits)
+
+
+@pytest.mark.parametrize(
+    "common, uses, rare",
+    [
+        ("Kamot", 25, "Tamok"),  # under 6 letters
+        ("Masolek", 19, "Kasolem"),  # one use under the threshold
+    ],
+)
+def test_swapped_letters_guards(tmp_path, common, uses, rare):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + f"<p>Then old {common} spoke to them.</p>" * uses + f"<p>Then old {rare} spoke to them.</p>" + TAIL
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    assert not found(issues, "spelling", key=rare.lower())
+
+
+def test_run_together_words_are_suggested_as_two(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>He raised his left hand, and she looked at them while the ride went on for him.</p>" * 4
+        + "<p>Now it was to hisleft, so she looked atthem and glared at himfor a while.</p>"
+        + "<p>It was the whitch that he had seen, and nothing else would come to mind.</p>"
+        + TAIL
+    )
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    got = {i.original: i.replacement for i in issues if i.checker.id == "spelling"}
+    assert got["hisleft"] == "his left"
+    assert got["atthem"] == "at them"
+    assert got["himfor"] == "him for"
+    assert got.get("whitch") != "w hitch"  # a typo is not two words
+
+
+def test_a_run_together_word_seen_often_is_still_listed(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>She looked at them, and then she looked back at them.</p>" * 4
+        + "<p>Now she looked atthem and waited.</p>" * 6
+        + TAIL
+    )
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    assert {i.replacement for i in issues if i.original == "atthem"} == {"at them"}

@@ -109,6 +109,7 @@ def load_scan(key: str, book: EpubBook, cfg: Config) -> Optional[list[Issue]]:
         return None
     docs = {d.href: d for d in book.docs}
     checkers = {c.id: c() for c in all_checkers()}
+    checkers["user_rule"].prepare(book, cfg)  # applying a rule needs the rules themselves
     selected = set(data.get("selected", []))
     custom = data.get("custom", {})
     issues: list[Issue] = []

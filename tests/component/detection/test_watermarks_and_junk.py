@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from samples import ZW, ZW_PARA, found
+from samples import HEAD, TAIL, ZW, ZW_PARA, found, scan_chapter
 from sift.clean.apply import apply_fixes
+from sift.clean.scan import scan
+from sift.clean.spell import SpellBackend
+from sift.common.config import Config
 from sift.common.textutil import detection_view
+from sift.epub.book import EpubBook
+from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
 
 
@@ -106,3 +111,107 @@ def test_priority_overlap_lookup_finds_what_checking_every_span_finds():
         e = max(s + rng.choice([0, 1, 3, 100]), s + 1)
         hits = lambda found: {x for x in found if s <= x[2] and x[1] < e}  # noqa: E731 (scan's overlap test)
         assert hits(index.near(s, e)) == hits(spans)
+
+
+PROMO = [  # (paragraph, what is left of it)
+    ("Do you want to read more chapters?", ""),
+    ("[Do you want to read more chapters ? ] Out there he waited.", "Out there he waited."),
+    ("Sunny stared at him. Do you want to read more chapters?", "Sunny stared at him."),
+    ('"Have you seen Sunny?" Do you want to read more chapters?', '"Have you seen Sunny?"'),
+    ("Read First at meownovel.com", ""),
+    ("Latest Update on meow novel.com", ""),
+    ("me ow no vel.com is releasing your favorite novel", ""),
+    ("You can read this novel at m eow no vel.com for better experience", ""),
+    ("meow novel . com will be your favorite novel site", ""),
+    ("Read only at m e o w n o v e l . c o m", ""),
+    ("Please read this chapter at www.lightnovelreader.com for faster releases", ""),
+    ("He left. \u201d Search Freewebnovel.com. on google\u201d.", "He left."),
+    ("You can read the novel online free at LatestNovel.Net or NovelZone.Net", ""),
+    ("This chapter upload first at NovelNext.com", ""),
+    ("Thank you for reading this story at novelsemperor.com", ""),
+    ("Visit our comic site Webnovel.live", ""),
+    (
+        "*** Can\u2019t wait until tomorrow to see more? Want to show your support? "
+        "to read premium additional chapters ahead of time!",
+        "",
+    ),
+    ("[T/N Note: To Get more Free chapters Quickly Support us on Patreon]", ""),
+    (
+        "For more and better novels updates. If you have any suggestions, "
+        "please give it on the comment box or contact us on",
+        "",
+    ),
+    (  # an ad with story after it: only the ad goes
+        "To get more free chapters quickly support us on Patreon. Sunny opened his eyes and looked at the sky, "
+        "then he stood up slowly and he screamed at it.",
+        "Sunny opened his eyes and looked at the sky, then he stood up slowly and he screamed at it.",
+    ),
+    (
+        "For more and better novels updates. Please contact us on Sunny woke up in the dark and stood.",
+        "Sunny woke up in the dark and stood.",
+    ),
+    (
+        "For more and better novels updates. Please contact us on discord.gg/abc Sunny woke up in the dark.",
+        "Sunny woke up in the dark.",
+    ),
+    ("Latest Update on m e ow novel.com", ""),
+    ("to read premium additional chapters ahead of time!", ""),
+    (
+        "He sat. Please read this chapter at www.lightnovelreader.com for faster releases. He stood.",
+        "He sat. He stood.",
+    ),
+    ("Read First at meownovel.com. Sunny woke up.", "Sunny woke up."),
+    ("Sunny woke up. Read First at meownovel.com. He sat.", "Sunny woke up. He sat."),
+    ("He sat. Read First at meownovel.com. Latest Update on meownovel.com. He stood.", "He sat. He stood."),
+    ("He ran. Read First at meownovel.com. This chapter upload first at NovelNext.com", "He ran."),
+    ("He hid. Do you want to read more chapters? Do you want to read more chapters?", "He hid."),
+    ("He swam. Do you want to read more chapters? Read only at meownovel.com", "He swam."),
+    ("Do you want to read more chapters? Do you want to read more chapters?", ""),
+    ("He woke.<br/>Do you want to read more chapters?", "He woke."),
+    ("He rose. Do you want to read more chapters?<br/>", "He rose."),
+    ('"What?!" Do you want to read more chapters ? ', '"What?!"'),
+    ("Story here. Read First at meownovel.com \nLatest Update on meownovel.com", "Story here."),
+]
+KEPT = [
+    '"Do you want to read more chapters?"',
+    "\u2018Do you want to read more chapters?\u2019",
+    '"Well. Do you want to read more chapters?"',
+    "\u201cDo you want to read more chapters?\u201d she asked.",
+    "Do you want to read more chapters of the grimoire, or shall we sleep?",
+    "He could read the novel online, free of charge.",
+    "Read only at night, he thought, as the cat gave a meow.",
+    "Please read this chapter of the grimoire for faster releases of its seals.",
+    '"Search freewebnovels on google," Effie said.',
+    "You can read the novel online for free in the NovelZone archive.",
+    "This chapter was the one to upload first.",
+    '"Thank you for reading this story," said the novelsemperor.',
+    '"Visit our comic site, it is webnovel.lively," Kai said.',
+    '"Can\'t wait until tomorrow to see more?" Nephis asked about the premium additional chapters.',
+    'Sunny opened the site. "Can\'t wait until tomorrow to see more?" it said. Sunny laughed and closed it. '
+    "Then he paid to read premium additional chapters ahead of time.",
+    "\u201cFor more and better novels updates,\u201d Kai read aloud, \u201cyou should contact us on Discord,\u201d "
+    "and he laughed.",
+    "He paid extra to read premium additional chapters ahead of time!",
+    "He paid extra\nto read premium additional chapters ahead of time!",  # a source line wrap
+    "Sunny wondered whether he should ask, so\ndo you want to read more chapters?",
+    "He needed to get more free chapters quickly, and nobody would support us.",
+    "She hoped for more and better novels updates from the library.",
+]
+_QUOTES = str.maketrans("\u201c\u201d\u2018\u2019", "\"\"''")  # default fixes may restyle quotes
+
+
+def test_promo_lines_are_removed(tmp_path):
+    lines = [line for line, _ in PROMO] + KEPT
+    ch = HEAD + "".join(f"<p>{line}</p>" for line in lines) + TAIL
+    book, issues = scan_chapter(tmp_path / "p.epub", ch)
+    apply_fixes([i for i in issues if i.default and i.fixable], book)
+    doc = next(d for d in book.docs if d.href.endswith("ch1.xhtml"))
+    left = ["".join(el.itertext()) for el in doc.tree.iter("{*}p")]
+    expected = [rest for _, rest in PROMO if rest] + KEPT
+    assert [t.translate(_QUOTES) for t in left if t] == [t.translate(_QUOTES) for t in expected]
+    write_epub(book, tmp_path / "out.epub")
+    again = EpubBook(tmp_path / "out.epub")
+    again.load("en")
+    cfg = Config(lang="en")
+    cfg.spell = SpellBackend.create(cfg)
+    assert not [(i.checker.id, i.original) for i in scan(again, cfg) if i.default and i.fixable]

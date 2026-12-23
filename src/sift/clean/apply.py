@@ -10,6 +10,7 @@ from lxml import etree
 from sift.clean.headings import clean_heading, label_target
 from sift.clean.issues import TEXT_OPS, Finding, Issue, Op
 from sift.clean.notes import note_body
+from sift.clean.rulefix import RULE_ID, resolve, still_removes
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
@@ -359,12 +360,26 @@ def _remove_chapters(docs: list[Issue], book: Optional[EpubBook], applied: list[
         applied.extend(docs)
 
 
+def _check_removals(
+    structural: list[Issue], by_para: dict[int, tuple[Paragraph, list[Issue]]], skipped: list[str]
+) -> list[Issue]:
+    """Drop rule removals that only matched with a fix you then left unpicked."""
+    kept = []
+    for i in structural:
+        if i.checker.id == RULE_ID and not still_removes(i, by_para.get(id(i.para), (i.para, []))[1]):
+            skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: rule “{i.f.group}” no longer matches, skipped")
+        else:
+            kept.append(i)
+    return kept
+
+
 def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tuple[list[Issue], list[str]]:
     """Apply the chosen issues. Returns (applied issues, skip messages).
     Pass book when removing whole chapters: the spine and contents need updating."""
     applied: list[Issue] = []
     skipped: list[str] = []
     by_para, structural = _partition(issues)
+    structural = _check_removals(structural, by_para, skipped)
     quotes = [i for i in structural if i.f.op == Op.CONVERT_QUOTES]
     structural = [i for i in structural if i.f.op != Op.CONVERT_QUOTES]
     if quotes and book is None:
@@ -372,10 +387,12 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
     elif quotes and book is not None:
         _expand_quotes(quotes[0], book, by_para)
     for para, items in by_para.values():
-        done = apply_text_edits(para, items, skipped)
+        edits, carried = resolve(para, items, skipped)
+        done = apply_text_edits(para, edits, skipped)
         if done:
             para.doc.dirty = True
-            applied.extend(done)
+            for i in done:  # report what you picked, not the combined edit
+                applied.extend(carried.get(id(i), [i]))
     strips = [i for i in structural if i.f.op == Op.STRIP_INVISIBLE]
     structural = [i for i in structural if i.f.op != Op.STRIP_INVISIBLE]  # one pass: list.remove was quadratic
     _strip_invisible(strips, applied)

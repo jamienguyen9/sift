@@ -8,12 +8,13 @@ from samples import HEAD, TAIL, found, make_epub
 from sift import cli
 from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
-from sift.clean.cache import scan_key
-from sift.clean.rules import EXAMPLE, Rule, parse_rules, try_rules
+from sift.clean.cache import load_scan, save_scan, scan_key
+from sift.clean.rules import EXAMPLE, Rule, matches, parse_rules, try_rules
 from sift.clean.scan import scan
 from sift.common.config import Config
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
+from timing import assert_no_slower, timed
 
 STORY = (
     HEAD
@@ -203,3 +204,197 @@ def test_the_slow_pattern_check_still_has_pythons_regex_parser():
     # it uses a private part of Python (re._parser); a release that moves it must fail here, not go quiet
     assert rules_module.sre_parse is not None
     assert rules_module.nested_repeat("(a+)+") and not rules_module.nested_repeat("a+b+")
+
+
+def test_a_word_split_by_invisible_characters_still_matches():
+    rule = parse_rules('[[rule]]\nfind = "Gunalug"\nreplace = "Gunlaug"\n')[0][0]
+    assert matches(rule, "Lord Guna\u200blug spoke.") == [(5, 13, "Gunlaug")]
+
+
+def test_rules_that_find_nothing_cost_little():
+    rule = parse_rules('[[rule]]\nfind = "Gunalug"\nreplace = "Gunlaug"\nwhole_word = true\n')[0][0]
+    text = "The story goes on without that name. " * 60
+
+    def run(sample):
+        return lambda: [matches(rule, sample) for _ in range(20000)]
+
+    assert_no_slower(timed(run(text))[0], timed(run(""))[0])
+
+
+def _scan_with_rules(path, body, toml):
+    book = EpubBook(make_epub(path, ch1=HEAD + body + TAIL))
+    book.load("en")
+    cfg = Config(lang="en", rules=parse_rules(toml)[0])
+    return book, scan(book, cfg)
+
+
+def test_a_rule_matches_text_that_another_fix_changes(tmp_path):
+    book, issues = _scan_with_rules(
+        tmp_path / "t.epub",
+        "<p>He heard it... Scarry. That was all.</p>",
+        '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\n',
+    )
+    applied, skipped = apply_fixes([i for i in issues if i.default], book)
+    assert not skipped
+    write_epub(book, tmp_path / "out.epub")
+    fixed = EpubBook(tmp_path / "out.epub")
+    fixed.load("en")
+    text = " ".join(p.text for d in fixed.docs for p in d.paragraphs)
+    assert "He heard it\u2026 Scary. That was all." in text
+
+
+def test_an_unticked_rule_leaves_the_other_fix_in_place(tmp_path):
+    _, issues = _scan_with_rules(
+        tmp_path / "t.epub",
+        "<p>He heard it... Scarry. That was all.</p>",
+        '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\nselected = false\n',
+    )
+    assert not any(i.default for i in found(issues, "user_rule"))
+    assert any(i.original == "..." and i.default for i in issues)
+
+
+SCARRY = "<p>He heard it... Scarry. That was all.</p>"
+SCARY = '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\n'
+
+
+def _cleaned(book, chosen, path):
+    applied, skipped = apply_fixes(chosen, book)
+    write_epub(book, path)
+    fixed = EpubBook(path)
+    fixed.load("en")
+    return " ".join(p.text for d in fixed.docs for p in d.paragraphs), applied, skipped
+
+
+def _picked(issues):
+    return [i for i in issues if i.default]
+
+
+def test_without_the_rule_the_other_fix_still_applies(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    chosen = [i for i in _picked(issues) if i.checker.id != "user_rule"]
+    assert "He heard it\u2026 Scarry." in _cleaned(book, chosen, tmp_path / "out.epub")[0]
+
+
+def test_a_fix_you_untick_is_not_applied_by_a_rule(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    text, _, skipped = _cleaned(book, [i for i in _picked(issues) if i.original != "..."], tmp_path / "out.epub")
+    assert "He heard it... Scarry." in text and "no longer matches" in skipped[0]
+
+
+def test_a_removing_rule_needs_the_fix_it_matched_on(tmp_path):
+    toml = '[[rule]]\nfind = "He heard it\u2026 Scarry. That was all."\nremove_paragraph = true\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, toml)
+    chosen = [i for i in _picked(issues) if i.original != "..."]
+    assert "That was all." in _cleaned(book, chosen, tmp_path / "out.epub")[0]
+
+
+def test_a_rule_includes_a_fix_you_typed(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    next(i for i in issues if i.original == "...").custom = "!"
+    text, _, skipped = _cleaned(book, _picked(issues), tmp_path / "out.epub")
+    assert "He heard it! Scarry." in text and len(skipped) == 1
+
+
+def test_a_suggestion_you_tick_is_never_lost(tmp_path):
+    toml = '[[rule]]\nfind = "Wait\u2026 he said -"\nreplace = "Wait\u2026 she said -"\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", "<p>Wait... he said - now go.</p>", toml)
+    dash = next(i for i in issues if i.checker.id == "dash_style")
+    text, _, skipped = _cleaned(book, _picked(issues) + [dash], tmp_path / "out.epub")
+    assert dash.replacement.strip() in text and "he said - now" not in text and skipped
+
+
+def test_two_rules_on_the_same_fixed_text_keep_the_other_fix(tmp_path):
+    toml = (
+        '[[rule]]\nfind = "\u2026 two three"\nreplace = "\u2026 2 3"\n'
+        '[[rule]]\nfind = "three \u2014 four"\nreplace = "3 \u2014 four"\n'
+    )
+    book, issues = _scan_with_rules(tmp_path / "t.epub", "<p>one... two three -- four</p>", toml)
+    assert "one\u2026 2 3\u2014four" in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0].replace(
+        " \u2014 ", "\u2014"
+    )
+
+
+def test_a_rule_for_the_end_of_a_paragraph_matches_once_the_ad_is_cut(tmp_path):
+    toml = "[[rule]]\nfind = 'early$'\nreplace = 'late.'\nregex = true\n"
+    book, issues = _scan_with_rules(tmp_path / "t.epub", "<p>He left early Read first at meownovel.com.</p>", toml)
+    assert "He left late." in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0]
+
+
+def test_applied_fixes_are_the_ones_you_picked(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, SCARY)
+    chosen = _picked(issues)
+    text, applied, skipped = _cleaned(book, chosen, tmp_path / "out.epub")
+    assert "He heard it\u2026 Scary." in text and not skipped
+    assert sorted(i.id for i in applied) == sorted(i.id for i in chosen)
+
+
+def test_a_rule_still_applies_from_a_saved_scan(tmp_path):
+    path = tmp_path / "t.epub"
+    _, issues = _scan_with_rules(path, SCARRY + "<p>It was the the end.</p>", SCARY)
+    assert [i.id for i in issues] == list(range(len(issues)))
+    save_scan("k", issues, [])
+    book = EpubBook(path)
+    book.load("en")
+    loaded = load_scan("k", book, Config(lang="en", rules=parse_rules(SCARY)[0]))
+    assert "He heard it\u2026 Scary." in _cleaned(book, _picked(loaded), tmp_path / "out.epub")[0]
+
+
+def test_a_rule_leaves_invisible_character_removal_alone(tmp_path):
+    body = "<p>He\u200b\u200b he\u200bard it... Scarry. That\u200b was\u200b all.</p>"
+    book, issues = _scan_with_rules(tmp_path / "t.epub", body, SCARY)
+    assert "\u200b" not in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0]
+
+
+def test_a_paragraph_that_cannot_be_removed_keeps_its_fixes(tmp_path):
+    toml = '[[rule]]\nfind = "He heard it\u2026 Scarry. That was all."\nremove_paragraph = true\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY.replace("<p>", '<p id="x">'), toml)
+    assert "He heard it\u2026 Scarry." in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0]
+
+
+def test_a_rule_that_reverses_a_fix_wins(tmp_path):
+    toml = '[[rule]]\nfind = "\u2026"\nreplace = "..."\n'
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, toml)
+    assert "He heard it... Scarry." in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0]
+
+
+HEARD = '[[rule]]\nfind = "heard it\\u2026 Scarry"\nreplace = "heard it\\u2026 Scary"\n'
+
+
+def test_typing_over_a_rule_match_keeps_what_you_typed(tmp_path):
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, HEARD)
+    next(i for i in issues if i.checker.id == "user_rule").custom = "TYPED"
+    chosen = _picked(issues)
+    text, applied, skipped = _cleaned(book, chosen, tmp_path / "out.epub")
+    assert "He TYPED. That was all." in text and not skipped and len(applied) == len(chosen)
+
+
+def test_an_unticked_rule_does_not_hide_a_ticked_one(tmp_path):
+    toml = '[[rule]]\nfind = "\\u2026 Scarry"\nreplace = "\\u2026 Scared"\nselected = false\n' + SCARY
+    book, issues = _scan_with_rules(tmp_path / "t.epub", SCARRY, toml)
+    assert "He heard it\u2026 Scary." in _cleaned(book, _picked(issues), tmp_path / "out.epub")[0]
+
+
+def test_a_match_on_text_another_rule_changed_is_not_offered(tmp_path):
+    toml = '[[rule]]\nfind = "end. "\nreplace = "close. "\n[[rule]]\nfind = " Then"\nreplace = " So"\n'
+    _, issues = _scan_with_rules(tmp_path / "t.epub", "<p>It was the end.Then we left.</p>", toml)
+    assert [i.original for i in found(issues, "user_rule") if i.original == "Then "] == []
+
+
+def test_a_report_only_finding_does_not_hide_a_rule(tmp_path):
+    body = "<p>He said d\u00c3\u00a9\u00c3 and left... quickly.</p>"
+    toml = '[[rule]]\nfind = "d\\u00c3\\u00a9\\u00c3 and left\\u2026"\nreplace = "so\\u2026"\n'
+    _, issues = _scan_with_rules(tmp_path / "t.epub", body, toml)
+    assert any(i.checker.id == "mojibake" and i.replacement is None for i in issues)
+    assert found(issues, "user_rule")
+
+
+def test_applying_many_rule_matches_in_one_paragraph_stays_quick(tmp_path):
+    toml = '[[rule]]\nfind = "\\u2026 room"\nreplace = "\\u2026 hall"\n[[rule]]\nfind = "quiet"\nreplace = "calm"\n'
+
+    def run(body, name):
+        book, issues = _scan_with_rules(tmp_path / name, body, toml)
+        return timed(lambda: apply_fixes(_picked(issues), book))[0]
+
+    assert_no_slower(
+        run("<p>" + "A quiet... room. " * 6000 + "</p>", "a.epub"), run("<p>A quiet... room. </p>" * 6000, "b.epub")
+    )

@@ -9,7 +9,9 @@ from typing import Callable, Iterator
 
 from sift.checkers import all_checkers
 from sift.checkers.base import SECTION_ORDER, Checker
+from sift.checkers.rules import UserRules
 from sift.clean.issues import TEXT_OPS, Finding, Issue, IssueGroup, Op
+from sift.clean.rulefix import preview
 from sift.common.config import Config
 from sift.epub.book import EpubBook
 
@@ -41,8 +43,10 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
         except Exception as e:  # one broken checker must not kill the scan
             c.enabled = False
             cfg.warnings.append(f"{c.id}: disabled after error in prepare(): {e!r}")
-    ids, issues = itertools.count(), []
+    ids = itertools.count()
+    issues: list[Issue] = []
     active = [c for c in checkers if c.enabled]
+    rules = next((c for c in active if isinstance(c, UserRules) and c.rules), None)
     for doc in book.docs:
         for para in doc.paragraphs:
             found: list[tuple[Checker, Finding]] = []
@@ -66,6 +70,7 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
             ]
             strong = Spans(spans) if spans else None  # most paragraphs have none
             tail_cuts = {(f.start, f.end) for c, f in found if c.priority and f.op in TEXT_OPS and f.replacement == ""}
+            first = len(issues)
             for c, f in found:
                 if (
                     strong
@@ -85,6 +90,11 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                     continue  # a space added before junk that is cut to the end would be left dangling
                 d = c.default_selected if f.default is None else f.default
                 issues.append(Issue(next(ids), c, para, f, para.text[f.start : f.end], d))
+            if rules and len(issues) > first:
+                try:
+                    issues += preview(rules, para, issues[first:], ids)
+                except Exception as e:
+                    cfg.warnings.append(f"{rules.id}: error in {doc.href} ¶{para.index + 1}: {e!r}")
         tick()
     return issues
 

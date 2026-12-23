@@ -162,6 +162,17 @@ class Spelling(Checker):
                 return f"{a} {b}"
         return None
 
+    def _run_together(self, lw: str) -> Optional[str]:
+        """'atthem' -> 'at them': a split sure enough to beat the dictionary's one word."""
+        split = self._split(lw)
+        if not split:
+            return None
+        a, b = split.split()
+        if a in CLOSED_CLASS and b in CLOSED_CLASS:
+            return split
+        other = b if a in CLOSED_CLASS else a
+        return split if len(other) >= 4 and self.book_lower.get(other, 0) >= 3 else None
+
     def _joins_neighbour(self, text: str, last: Optional[re.Match], s: int, e: int) -> bool:
         """True if the word and the one beside it make a known word: 'dr eam' is 'dream' split apart."""
         word = text[s:e]
@@ -193,6 +204,18 @@ class Spelling(Checker):
             if n >= max(10, 5 * tot) and (best is None or n > best[1]):
                 best = (c, n)
         return self.names.get(best[0], best[0]) if best else None
+
+    def _swapped(self, lw: str) -> Optional[str]:
+        """'labirynth' -> 'labyrinth': the most used book word two swapped letters away."""
+        if len(lw) < 6:
+            return None  # short words are a swap apart too often
+        best, most = None, 19
+        for i, j in itertools.combinations(range(len(lw)), 2):
+            if lw[i] != lw[j]:
+                c = lw[:i] + lw[j] + lw[i + 1 : j] + lw[i] + lw[j + 1 :]
+                if self.book_lower.get(c, 0) > most:
+                    best, most = c, self.book_lower[c]
+        return best
 
     def _fine_words(self, raw_counts: Counter[str], skip: dict[str, bool]) -> set[str]:
         """Words that never need counting: too short, ALL CAPS, MixedCase or known.
@@ -320,6 +343,10 @@ class Spelling(Checker):
                         None,
                         False,
                     )
+                elif c := self._swapped(lw):
+                    name = self.names.get(c, c)
+                    hint = f"seen {tot}×; two letters swapped from “{name}” (used {self.book_lower[c]}×)"
+                    self.flag[lw] = (name, hint, None, False)
             return
         if styled == tot:
             return  # always italic / other lang: foreign word, ship, title
@@ -328,12 +355,14 @@ class Spelling(Checker):
         if not ocr_sug and self._derivable(lw, dict_sug):
             return  # 'bloodred', 'datapad', 'spasming', 'unmoored'
         book_sug = self._book_suggest(lw, tot)
-        sug = ocr_sug or book_sug or dict_sug() or self._split(lw)
+        split = None if ocr_sug or book_sug else self._run_together(lw)
+        sug = ocr_sug or book_sug or split or dict_sug() or self._split(lw)
         from_book = sug is not None and sug == book_sug
         if (
             cfg.spell_freq_ignore
             and tot >= cfg.spell_freq_ignore
             and not from_book
+            and not split  # two words are never "used" by the book as one
             and self.book_lower.get((sug or "").lower(), 0) < 10 * tot
         ):
             return  # recurring term the book never 'corrects': jargon

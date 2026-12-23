@@ -62,3 +62,26 @@ def test_period_read_from_a_comma(tmp_path):
     _, issues = scan_chapter(tmp_path / "b.epub", ch)
     hits = found(issues, "ocr_period")
     assert [i.replacement for i in hits] == [","] and "fragments" in hits[0].para.text and not hits[0].default
+
+
+def test_mojibake_a_grave_before_two_spaces(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>A sense of d\u00e9j\u00c3  vu overcame him.</p>"
+        + "<p>Red herring: A MA\u00c7\u00c3  and an irm\u00e3  were there.</p>"
+        + TAIL
+    )
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    assert [(i.original, i.replacement, i.default) for i in found(issues, "mojibake")] == [
+        ("\u00c3  ", "\u00e0 ", True)
+    ]
+
+
+def test_a_lost_a_grave_in_a_garbled_word(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + "<p>A sense of d\u00c3\u00a9j\u00c3  vu overcame him.</p>" + TAIL
+    issues = scan_chapter(tmp_path / "t.epub", ch)[1]
+    assert [i.replacement for i in found(issues, "mojibake")] == ["d\u00e9j\u00e0 "]

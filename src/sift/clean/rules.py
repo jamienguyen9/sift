@@ -10,7 +10,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Collection, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Collection, Iterable, Iterator, Optional, Sequence
 
 from sift.common.config import config_dir
 from sift.common.constants import V_BREAK, V_OBJECT
@@ -224,14 +224,18 @@ def matches(rule: Rule, text: str, virtual: Collection[int] = ()) -> list[tuple[
     """(start, end, replacement) for each change, or one (0, len, None) when remove_paragraph matches
     the whole paragraph. Zero-width characters are ignored, a deletion takes one space with it
     ("a [TL] b" -> "a b"), and no change covers a <br> or image (offsets in virtual)."""
-    keep = [i for i, ch in enumerate(text) if not ZERO_WIDTH_RX.match(ch)]
+    # building the offsets per character is slow: only do it when there is something to skip
+    hidden = ZERO_WIDTH_RX.search(text) is not None
+    keep = [i for i, ch in enumerate(text) if not ZERO_WIDTH_RX.match(ch)] if hidden else range(len(text))
     if rule.remove_paragraph:
-        core = "".join(text[i] for i in keep).strip(PARA_JUNK)
+        core = ("".join(text[i] for i in keep) if hidden else text).strip(PARA_JUNK)
         m = rule.rx.match(core)
         return [(0, len(text), None)] if core and m and m.end() == len(core) else []
     out: list[tuple[int, int, Optional[str]]] = []
     for run in _runs(keep, virtual):  # each stretch between <br>s matched on its own, like a line
-        view = "".join(text[i] for i in run)  # without zero-width characters
+        view = "".join(text[i] for i in run) if hidden or virtual else text  # without zero-width characters
+        if not (rule.regex or rule.ignore_case) and rule.find not in view:
+            continue  # much faster than the pattern, and most paragraphs have no match
         for m in rule.rx.finditer(view):
             if m.start() == m.end():
                 continue
@@ -246,7 +250,7 @@ def matches(rule: Rule, text: str, virtual: Collection[int] = ()) -> list[tuple[
     return out
 
 
-def _runs(keep: list[int], virtual: Collection[int]) -> list[list[int]]:
+def _runs(keep: Sequence[int], virtual: Collection[int]) -> list[Sequence[int]]:
     """Split the kept offsets into runs at each virtual character (<br>, image), which joins no run."""
     if not virtual:
         return [keep]
@@ -311,7 +315,7 @@ def report(
     rules: list[Rule], title: str, file_name: str, paragraphs: Iterable[Para], max_examples: int = 3
 ) -> list[RuleReport]:
     """Count each rule's matches in paragraphs, given as (where, text, is_title, virtual offsets):
-    the same matches the scan offers."""
+    the scan's matches on the text as it is. Cleaning can find more, in text other fixes change."""
     reports = [RuleReport(r, r.applies_to(title, file_name)) for r in rules]
     for where, text, is_title, virtual in paragraphs:
         for rep in reports:
