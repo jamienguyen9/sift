@@ -169,6 +169,8 @@ PROMO = [  # (paragraph, what is left of it)
     ("Do you want to read more chapters? Do you want to read more chapters?", ""),
     ("He woke.<br/>Do you want to read more chapters?", "He woke."),
     ("He rose. Do you want to read more chapters?<br/>", "He rose."),
+    ('"What?!" Do you want to read more chapters ? ', '"What?!"'),
+    ("Story here. Read First at meownovel.com \nLatest Update on meownovel.com", "Story here."),
 ]
 KEPT = [
     '"Do you want to read more chapters?"',
@@ -190,6 +192,8 @@ KEPT = [
     "\u201cFor more and better novels updates,\u201d Kai read aloud, \u201cyou should contact us on Discord,\u201d "
     "and he laughed.",
     "He paid extra to read premium additional chapters ahead of time!",
+    "He paid extra\nto read premium additional chapters ahead of time!",  # a source line wrap
+    "Sunny wondered whether he should ask, so\ndo you want to read more chapters?",
     "He needed to get more free chapters quickly, and nobody would support us.",
     "She hoped for more and better novels updates from the library.",
 ]

@@ -186,6 +186,13 @@ _DIGITS_RX = re.compile(r"\d+")
 _GAP = " \u00a0\t"
 
 
+def _unwrap(text: str, virtual: frozenset[int]) -> str:
+    """Source line wraps as spaces (same offsets): only a '<br>' or block starts a line."""
+    if "\n" not in text and "\r" not in text:
+        return text
+    return "".join(" " if c in "\r\n" and i not in virtual else c for i, c in enumerate(text))
+
+
 def _site_hits(text: str) -> tuple[list[tuple[int, int, str]], str]:
     """Every SITE_JUNK match as (start, end, key), and the text with them blanked out."""
     hits: list[tuple[int, int, str]] = []
@@ -262,18 +269,19 @@ class SiteBoilerplate(Checker):
         t = para.squashed
         if not t:
             return
-        text = para.text
-        hits, rest = _site_hits(text)
+        view = _unwrap(para.text, para.virtual)
+        hits, rest = _site_hits(view)
         if hits:
             if not _squash(rest):
                 yield self._whole(para, hits[0][2], "Remove this site footer/ad")
                 return
             for start, end, key in hits:
-                if not text[:start].strip() or text[start - 1] in _GAP:  # leave no leading or double space
-                    while end < len(text) and text[end] in _GAP:
+                # leave no leading, double or trailing space
+                if not view[end:].strip() or not view[:start].strip() or view[start - 1] in _GAP:
+                    while end < len(view) and view[end] in _GAP:
                         end += 1
-                if not text[end:].strip():  # at paragraph end: drop the space (not a <br>) before it
-                    while start and (text[start - 1] in _GAP + "\n" and start - 1 not in para.virtual):
+                if not view[end:].strip():  # at paragraph end: the space before goes too (a <br> stays)
+                    while start and view[start - 1] in _GAP:
                         start -= 1
                 yield Finding(start, end, "", key, "Remove this site footer/ad")
             return
