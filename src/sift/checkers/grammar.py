@@ -59,10 +59,9 @@ class Grammar(Checker):
     STYLE_PREFIXES = ("EN_COMPOUNDS_",)
     # One wrong verb form, right on real books: 'casted', 'didn't had', 'did she left', 'didn't knew'.
     SAFE_RULES = {"CASTED", "DID_BASEFORM", "DID_PAST", "AUXILIARY_DO_WITH_INCORRECT_VERB_FORM"}
-    # One word mistaken for another, right on real books; ticked even where LT files it under TYPOS.
+    # One word mistaken for another, right on one real book; ticked even where LT files it under TYPOS.
     WORD_RULES = {
         "CAUSE_COURSE",
-        "LOOSE_LOSE",
         "ALONG_TIME",
         "FAIRED_AS_WELL",
         "FAIRED_BADLY",

@@ -154,6 +154,21 @@ PROMO = [  # (paragraph, what is left of it)
         "For more and better novels updates. Please contact us on discord.gg/abc Sunny woke up in the dark.",
         "Sunny woke up in the dark.",
     ),
+    ("Latest Update on m e ow novel.com", ""),
+    ("to read premium additional chapters ahead of time!", ""),
+    (
+        "He sat. Please read this chapter at www.lightnovelreader.com for faster releases. He stood.",
+        "He sat. He stood.",
+    ),
+    ("Read First at meownovel.com. Sunny woke up.", "Sunny woke up."),
+    ("Sunny woke up. Read First at meownovel.com. He sat.", "Sunny woke up. He sat."),
+    ("He sat. Read First at meownovel.com. Latest Update on meownovel.com. He stood.", "He sat. He stood."),
+    ("He ran. Read First at meownovel.com. This chapter upload first at NovelNext.com", "He ran."),
+    ("He hid. Do you want to read more chapters? Do you want to read more chapters?", "He hid."),
+    ("He swam. Do you want to read more chapters? Read only at meownovel.com", "He swam."),
+    ("Do you want to read more chapters? Do you want to read more chapters?", ""),
+    ("He woke.<br/>Do you want to read more chapters?", "He woke."),
+    ("He rose. Do you want to read more chapters?<br/>", "He rose."),
 ]
 KEPT = [
     '"Do you want to read more chapters?"',
@@ -163,13 +178,18 @@ KEPT = [
     "Do you want to read more chapters of the grimoire, or shall we sleep?",
     "He could read the novel online, free of charge.",
     "Read only at night, he thought, as the cat gave a meow.",
-    "Please read this chapter of the grimoire for faster results.",
-    '"Search for it on google," Effie said.',
+    "Please read this chapter of the grimoire for faster releases of its seals.",
+    '"Search freewebnovels on google," Effie said.',
     "You can read the novel online for free in the NovelZone archive.",
     "This chapter was the one to upload first.",
     '"Thank you for reading this story," said the novelsemperor.',
-    '"Visit our comic site some time, it is live," Kai said.',
-    '"Can\'t wait until tomorrow to see more?" Nephis asked.',
+    '"Visit our comic site, it is webnovel.lively," Kai said.',
+    '"Can\'t wait until tomorrow to see more?" Nephis asked about the premium additional chapters.',
+    'Sunny opened the site. "Can\'t wait until tomorrow to see more?" it said. Sunny laughed and closed it. '
+    "Then he paid to read premium additional chapters ahead of time.",
+    "\u201cFor more and better novels updates,\u201d Kai read aloud, \u201cyou should contact us on Discord,\u201d "
+    "and he laughed.",
+    "He paid extra to read premium additional chapters ahead of time!",
     "He needed to get more free chapters quickly, and nobody would support us.",
     "She hoped for more and better novels updates from the library.",
 ]
@@ -182,7 +202,7 @@ def test_promo_lines_are_removed(tmp_path):
     book, issues = scan_chapter(tmp_path / "p.epub", ch)
     apply_fixes([i for i in issues if i.default and i.fixable], book)
     doc = next(d for d in book.docs if d.href.endswith("ch1.xhtml"))
-    left = ["".join(el.itertext()).strip() for el in doc.tree.iter("{*}p")]
+    left = ["".join(el.itertext()) for el in doc.tree.iter("{*}p")]
     expected = [rest for _, rest in PROMO if rest] + KEPT
     assert [t.translate(_QUOTES) for t in left if t] == [t.translate(_QUOTES) for t in expected]
     write_epub(book, tmp_path / "out.epub")
@@ -190,5 +210,4 @@ def test_promo_lines_are_removed(tmp_path):
     again.load("en")
     cfg = Config(lang="en")
     cfg.spell = SpellBackend.create(cfg)
-    ticked = [i for i in scan(again, cfg) if i.default and i.fixable]
-    assert not [i for i in ticked if i.checker.id in ("boilerplate", "watermark")]
+    assert not [(i.checker.id, i.original) for i in scan(again, cfg) if i.default and i.fixable]

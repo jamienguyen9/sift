@@ -57,7 +57,8 @@ def test_only_safe_grammar_rules_are_ticked_and_comma_style_is_hidden(tmp_path):
 def test_wrong_word_rules_are_ticked_without_lt_spelling(tmp_path):
     text = (
         "Well, of cause. It took along time. Its late, said Zarq. Look at you go. You cant try to kill me. "
-        "What do people have? He had too clean of a record."
+        "What do people have? He had too clean of a record. "
+        "He could loose an arrow."
     )
     book = EpubBook(make_epub(tmp_path / "w.epub", ch1=f"<html><body><p>{text}</p></body></html>"))
     book.load("en")
@@ -82,8 +83,9 @@ def test_wrong_word_rules_are_ticked_without_lt_spelling(tmp_path):
         M("have", "have", "SENT_START_THEM", ["to"], "TYPOS"),
         M("do people", "do", "DO_TO", ["to"], "CONFUSED_WORDS"),
         M("had too clean", "too", "HAD_TOO", ["to"], "GRAMMAR"),
+        M("loose an arrow", "loose", "LOOSE_LOSE", ["lose"], "CONFUSED_WORDS"),  # valid prose
     ):
         g._map(m, text, [0], [para], Config(lang="en"))
     got = [(f.replacement, f.default) for f in g.results[id(para)]]
-    listed = [(r, False) for r in ("It's", None, "your", "can't", "to", "to", "to")]
+    listed = [(r, False) for r in ("It's", None, "your", "can't", "to", "to", "to", "lose")]
     assert got == [("of course", True), ("a long time", True), *listed]

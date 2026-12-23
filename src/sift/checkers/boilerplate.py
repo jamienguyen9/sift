@@ -46,8 +46,9 @@ SITE_JUNK = [
     ),
     (  # only alone, bracketed or ending a paragraph: the same words in quotes are dialogue
         re.compile(
-            r"\[\s*do you want to read more chapters\s*\?\s*\]\s*"
-            r"|(?:^\s*|(?<=[.!?…\"”'’\]])\s+)do you want to read more chapters\s*\?\s*$",
+            r"\[\s*do you want to read more chapters\s*\?\s*\]"
+            r"|(?:(?:^|(?<=\n))[ \u00a0\t]*|(?<=[.!?…\"”'’\]])[ \u00a0\t]+)"  # a line start: '<br>' too
+            r"do you want to read more chapters\s*\?(?=\s*$)",
             re.I,
         ),
         "site ad: “Do you want to read more chapters?”",
@@ -62,7 +63,14 @@ SITE_JUNK = [
             re.I,
         ),
         "site ad: “… meownovel.com …”",
-        ("meow", "me ow", "m eow", "m e o w"),
+        (  # the lead-ins: the name can be spaced out in too many ways
+            "read first at",
+            "latest update on",
+            "read only at",
+            "is releasing your favorite novel",
+            "you can read this novel at",
+            "will be your favorite novel site",
+        ),
     ),
     (
         re.compile(r"please read this chapter at (?:www\.)?lightnovelreader\.com for faster releases\.?", re.I),
@@ -99,8 +107,9 @@ SITE_JUNK = [
     ),
     (
         re.compile(
-            r"(?:(?<!\*)\*+\s*)?can[’']t wait until tomorrow to see more\?.{0,200}?"
-            r"premium additional chapters ahead of time!?",
+            r"(?:(?<!\*)\*+\s*)?can[’']t wait until tomorrow to see more\?\s*(?:want to show your support\?\s*)?"
+            r"to read premium additional chapters ahead of time!?"
+            r"|(?:^|(?<=\n))[ \u00a0\t]*to read premium additional chapters ahead of time!?(?=\s*$)",  # alone
             re.I,
         ),
         "site ad: “Can't wait until tomorrow to see more? …”",
@@ -117,7 +126,8 @@ SITE_JUNK = [
     ),
     (
         re.compile(  # after 'contact us on' take only an address, never the words that follow
-            r"for more and better novels? updates\b.{0,160}?contact us on\b"
+            r"for more and better novels? updates\b[.!]?\s*(?:please\s+)?"
+            r"(?:if you have any suggestions, please give it on the comment box or\s+)?contact us on\b"
             r"(?:\s+(?:https?://\S+|discord(?:\.gg|\.com)?\b(?:/[\w-]+)*"
             r"|(?:[\w-]+\.)+(?:com|net|org|gg)\b(?:/[\w-]+)*))?[.!]?",
             re.I,
@@ -173,6 +183,35 @@ _squash = squash  # short local name, used a lot below
 _DIGITS_RX = re.compile(r"\d+")
 
 
+_GAP = " \u00a0\t"
+
+
+def _site_hits(text: str) -> tuple[list[tuple[int, int, str]], str]:
+    """Every SITE_JUNK match as (start, end, key), and the text with them blanked out."""
+    hits: list[tuple[int, int, str]] = []
+    work = text
+    while True:  # again after blanking: one ad can hide that another ends the paragraph
+        low = work.lower()
+        new = [
+            (*m.span(), key)
+            for rx, key, hint in SITE_JUNK
+            if (hint in low if isinstance(hint, str) else any(h in low for h in hint))
+            for m in rx.finditer(work)
+        ]
+        if not new:
+            break
+        for s, e, key in new:
+            work = work[:s] + " " * (e - s) + work[e:]
+        hits += new
+    merged: list[tuple[int, int, str]] = []
+    for s, e, key in sorted(hits):  # overlapping or neighbouring ads become one cut
+        if merged and not text[merged[-1][1] : s].strip(_GAP):
+            first, end, key = merged.pop()
+            s, e = first, max(end, e)
+        merged.append((s, e, key))
+    return merged, work
+
+
 def _shape(text: str) -> str:
     """'Chapter 12 by X' and 'Chapter 13 by X' look the same: digits become '#'."""
     return _DIGITS_RX.sub("#", text.lower())
@@ -224,20 +263,20 @@ class SiteBoilerplate(Checker):
         if not t:
             return
         text = para.text
-        low = text.lower()
-        for rx, key, hint in SITE_JUNK:
-            found = hint in low if isinstance(hint, str) else any(h in low for h in hint)
-            hits = list(rx.finditer(text)) if found else None
-            if hits:
-                if not _squash(rx.sub("", text)):
-                    yield self._whole(para, key, "Remove this site footer/ad")
-                    return
-                for m in hits:
-                    s, e = m.start(), m.end()
-                    if not text[e:].strip():  # at paragraph end: drop the space before it
-                        s = len(text[:s].rstrip(" \u00a0\t"))
-                    yield Finding(s, e, "", key, "Remove this site footer/ad")
+        hits, rest = _site_hits(text)
+        if hits:
+            if not _squash(rest):
+                yield self._whole(para, hits[0][2], "Remove this site footer/ad")
                 return
+            for start, end, key in hits:
+                if not text[:start].strip() or text[start - 1] in _GAP:  # leave no leading or double space
+                    while end < len(text) and text[end] in _GAP:
+                        end += 1
+                if not text[end:].strip():  # at paragraph end: drop the space (not a <br>) before it
+                    while start and (text[start - 1] in _GAP + "\n" and start - 1 not in para.virtual):
+                        start -= 1
+                yield Finding(start, end, "", key, "Remove this site footer/ad")
+            return
         link = SOURCE_LINK_RX.match(t)
         if link:
             labelled = bool(link.group("label"))
