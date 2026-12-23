@@ -14,6 +14,8 @@ from sift.epub.book import Paragraph
 from sift.epub.xmlutil import local, special_context
 
 MOJIBAKE_RX = re.compile("[À-ï][\u0080-\u009f]|[ÂÃ][\u00a0-¿]|(?:[Ð-ï][¡-¿]){2,}")
+# 'à' is Ã plus a no-break space, often turned into a plain one: 'déjÃ  vu'
+LOST_A_GRAVE_RX = re.compile("(?<=[a-zß-ÿ])\u00c3[ \u00a0]{2}(?=\\w)")
 
 
 @register
@@ -27,9 +29,12 @@ class Mojibake(Checker):
         t = para.text
         if t.isascii():
             return
+        lost = [m.span() for m in LOST_A_GRAVE_RX.finditer(t)]
+        for s, e in lost:
+            yield Finding(s, e, "\u00e0 ", "repairable (a lost 'à')", f"“{t[s:e]}” → “à ”")
         last = -1
         for m in MOJIBAKE_RX.finditer(t):
-            if m.start() < last:
+            if m.start() < last or any(s <= m.start() < e for s, e in lost):
                 continue
             s = m.start()
             while s > 0 and not t[s - 1].isspace():

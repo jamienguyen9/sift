@@ -9,11 +9,12 @@ from sift import cli
 from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
 from sift.clean.cache import scan_key
-from sift.clean.rules import EXAMPLE, Rule, parse_rules, try_rules
+from sift.clean.rules import EXAMPLE, Rule, matches, parse_rules, try_rules
 from sift.clean.scan import scan
 from sift.common.config import Config
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
+from timing import assert_no_slower, timed
 
 STORY = (
     HEAD
@@ -203,3 +204,50 @@ def test_the_slow_pattern_check_still_has_pythons_regex_parser():
     # it uses a private part of Python (re._parser); a release that moves it must fail here, not go quiet
     assert rules_module.sre_parse is not None
     assert rules_module.nested_repeat("(a+)+") and not rules_module.nested_repeat("a+b+")
+
+
+def test_a_word_split_by_invisible_characters_still_matches():
+    rule = parse_rules('[[rule]]\nfind = "Gunalug"\nreplace = "Gunlaug"\n')[0][0]
+    assert matches(rule, "Lord Guna\u200blug spoke.") == [(5, 13, "Gunlaug")]
+
+
+def test_rules_that_find_nothing_cost_little():
+    rule = parse_rules('[[rule]]\nfind = "Gunalug"\nreplace = "Gunlaug"\nwhole_word = true\n')[0][0]
+    text = "The story goes on without that name. " * 60
+
+    def run(sample):
+        return lambda: [matches(rule, sample) for _ in range(20000)]
+
+    assert_no_slower(timed(run(text))[0], timed(run(""))[0])
+
+
+def _scan_with_rules(path, body, toml):
+    book = EpubBook(make_epub(path, ch1=HEAD + body + TAIL))
+    book.load("en")
+    cfg = Config(lang="en", rules=parse_rules(toml)[0])
+    return book, scan(book, cfg)
+
+
+def test_a_rule_matches_text_that_another_fix_changes(tmp_path):
+    book, issues = _scan_with_rules(
+        tmp_path / "t.epub",
+        "<p>He heard it... Scarry. That was all.</p>",
+        '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\n',
+    )
+    applied, skipped = apply_fixes([i for i in issues if i.default], book)
+    assert not skipped
+    write_epub(book, tmp_path / "out.epub")
+    fixed = EpubBook(tmp_path / "out.epub")
+    fixed.load("en")
+    text = " ".join(p.text for d in fixed.docs for p in d.paragraphs)
+    assert "He heard it\u2026 Scary. That was all." in text
+
+
+def test_an_unticked_rule_leaves_the_other_fix_in_place(tmp_path):
+    _, issues = _scan_with_rules(
+        tmp_path / "t.epub",
+        "<p>He heard it... Scarry. That was all.</p>",
+        '[[rule]]\nfind = "\u2026 Scarry."\nreplace = "\u2026 Scary."\nselected = false\n',
+    )
+    assert not found(issues, "user_rule")
+    assert any(i.original == "..." and i.default for i in issues)

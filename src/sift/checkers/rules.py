@@ -22,12 +22,16 @@ class UserRules(Checker):
         self.rules = [r for r in cfg.rules if r.applies_to(title, book.path.name)]
 
     def check(self, para):
+        yield from self.check_text(para, para.text, para.virtual)
+
+    def check_text(self, para, text, virtual):
+        """The findings for text, which is the paragraph's own or what it will be after other fixes."""
         if para.role in ("lang", "author"):
             return
         for rule in self.rules:
             if para.meta and not rule.titles:
                 continue
-            for start, end, replacement in matches(rule, para.text, para.virtual):
+            for start, end, replacement in matches(rule, text, virtual):
                 if rule.remove_paragraph:
                     if para.meta:
                         continue  # never remove a title; use a replace rule for those
@@ -35,5 +39,5 @@ class UserRules(Checker):
                     msg = f"Your rule “{rule.name}” removes this paragraph"
                     yield Finding(start, end, None, rule.name, msg, op=op, default=rule.selected)
                 else:
-                    msg = f"Your rule “{rule.name}”: “{para.text[start:end]}” → “{replacement}”"
+                    msg = f"Your rule “{rule.name}”: “{text[start:end]}” → “{replacement}”"
                     yield Finding(start, end, replacement, rule.name, msg, default=rule.selected)
