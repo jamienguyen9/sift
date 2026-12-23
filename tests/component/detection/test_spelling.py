@@ -170,3 +170,36 @@ def test_letters_swapped_into_another_real_word_are_listed_unticked(tmp_path):
     ]
     assert not any(i.default for i in found(issues, "swapped_letters"))
     assert "“salve” 2× or “slave” 75×" in found(issues, "swapped_letters", "salve")[0].f.group
+
+
+def test_name_with_two_letters_swapped(tmp_path):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = (
+        HEAD
+        + "<p>They entered the Labyrinth.</p>" * 12
+        + "<p>It was a labyrinth.</p>" * 12
+        + "<p>You saw them in the Labirynth.</p>"  # the i and y, two letters apart
+        + TAIL
+    )
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = found(issues, "spelling", key="labirynth")
+    assert len(hits) == 1 and hits[0].replacement == "Labyrinth" and not hits[0].default
+    assert "two letters swapped from “labyrinth” (used 24×)" in hits[0].f.message
+
+
+@pytest.mark.parametrize("uses", [30, 2])
+def test_swapped_letters_red_herrings(tmp_path, uses):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + "<p>Then Mordane spoke.</p>" * 30 + "<p>Then Modrane spoke.</p>" * uses + TAIL
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    hits = [
+        i
+        for check in ("spelling", "name_variant")
+        for i in found(issues, check)
+        if i.original in ("Mordane", "Modrane")
+    ]
+    if uses == 30:
+        assert not hits  # two names used equally: nobody's typo
+    assert not any(i.default for i in hits)

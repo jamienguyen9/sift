@@ -194,6 +194,18 @@ class Spelling(Checker):
                 best = (c, n)
         return self.names.get(best[0], best[0]) if best else None
 
+    def _swapped(self, lw: str) -> Optional[str]:
+        """'labirynth' -> 'labyrinth': the most used book word two swapped letters away."""
+        if len(lw) < 6:
+            return None  # short words are a swap apart too often
+        best, most = None, 19
+        for i, j in itertools.combinations(range(len(lw)), 2):
+            if lw[i] != lw[j]:
+                c = lw[:i] + lw[j] + lw[i + 1 : j] + lw[i] + lw[j + 1 :]
+                if self.book_lower.get(c, 0) > most:
+                    best, most = c, self.book_lower[c]
+        return best
+
     def _fine_words(self, raw_counts: Counter[str], skip: dict[str, bool]) -> set[str]:
         """Words that never need counting: too short, ALL CAPS, MixedCase or known.
         _candidate and _static_skip skip these wherever they appear."""
@@ -320,6 +332,10 @@ class Spelling(Checker):
                         None,
                         False,
                     )
+                elif c := self._swapped(lw):
+                    name = self.names.get(c, c)
+                    hint = f"seen {tot}×; two letters swapped from “{name}” (used {self.book_lower[c]}×)"
+                    self.flag[lw] = (name, hint, None, False)
             return
         if styled == tot:
             return  # always italic / other lang: foreign word, ship, title
