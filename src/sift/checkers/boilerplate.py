@@ -11,7 +11,11 @@ from sift.clean.notes import INLINE_NOTE_RX, LINE_NOTE_RX
 from sift.common.textutil import squash
 from sift.epub.xmlutil import local, removable
 
-# (pattern, group key, lowercase word it always contains: a cheap test before the regex runs)
+# 'meownovel.com' with spaces between the letters
+_MEOW = r"m\s?e\s?o\s?w\s?n\s?o\s?v\s?e\s?l\s*\.\s*c\s?o\s?m"
+
+
+# (pattern, group key, lowercase text it always contains, or a tuple of alternatives: a cheap test first)
 SITE_JUNK = [
     (
         re.compile(r"if you find any errors\s*\(\s*broken links.*?as soon as possible\.?", re.I | re.S),
@@ -36,6 +40,78 @@ SITE_JUNK = [
         ),
         "site ad: “search … remember to remove punctuation”",
         "punctuation",
+    ),
+    (  # only alone, bracketed or ending a paragraph: the same words in quotes are dialogue
+        re.compile(
+            r"\[\s*do you want to read more chapters\s*\?\s*\]\s*"
+            r"|(?:^\s*|(?<=[.!?…\"”'’\]])\s+)do you want to read more chapters\s*\?\s*$",
+            re.I,
+        ),
+        "site ad: “Do you want to read more chapters?”",
+        "read more chapters",
+    ),
+    (
+        re.compile(
+            rf"(?:read first at|latest update on|read only at) {_MEOW}\.?"
+            rf"|{_MEOW} is releasing your favorite novel\.?"
+            rf"|you can read this novel at {_MEOW} for better experience\.?"
+            rf"|{_MEOW} will be your favorite novel site\.?",
+            re.I,
+        ),
+        "site ad: “… meownovel.com …”",
+        ("meow", "me ow", "m eow", "m e o w"),
+    ),
+    (
+        re.compile(r"please read this chapter at (?:www\.)?lightnovelreader\.com for faster releases\.?", re.I),
+        "site ad: “read this chapter at lightnovelreader.com …”",
+        "faster releases",
+    ),
+    (
+        re.compile(
+            r"(?:(?<!\S)[”\"]\s*)?search\s+freewebnovel\s*\.\s*com\.?\s+on\s+google(?:[”\"]\.?|\.)?",
+            re.I,
+        ),
+        "site ad: “Search Freewebnovel.com on google”",
+        "freewebnovel",
+    ),
+    (
+        re.compile(r"you can read the novel online free at latestnovel\.net or novelzone\.net\.?", re.I),
+        "site ad: “read the novel online free at …”",
+        "novelzone",
+    ),
+    (
+        re.compile(r"this chapter upload first at novelnext\.com\.?", re.I),
+        "site ad: “This chapter upload first at NovelNext.com”",
+        "upload first",
+    ),
+    (
+        re.compile(r"thank you for reading this story at novelsemperor\.com\.?", re.I),
+        "site ad: “Thank you for reading this story at novelsemperor.com”",
+        "novelsemperor",
+    ),
+    (
+        re.compile(r"visit our comic site webnovel\.live\.?", re.I),
+        "site ad: “Visit our comic site Webnovel.live”",
+        "webnovel.live",
+    ),
+    (
+        re.compile(
+            r"(?:\*+\s*)?can[’']t wait until tomorrow to see more\?.{0,200}?"
+            r"premium additional chapters ahead of time!?",
+            re.I,
+        ),
+        "site ad: “Can't wait until tomorrow to see more? …”",
+        "premium additional chapters",
+    ),
+    (
+        re.compile(r"\[?\s*(?:t/n note:\s*)?to get more free chapters quickly support us on[^\]]{0,80}\]?", re.I),
+        "site ad: “To get more free chapters quickly support us on …”",
+        "free chapters quickly",
+    ),
+    (
+        re.compile(r"for more and better novels? updates\b.{0,160}?contact us on[^.!?]*[.!]?", re.I),
+        "site ad: “For more and better novels updates …”",
+        "better novel",
     ),
 ]
 
@@ -138,7 +214,8 @@ class SiteBoilerplate(Checker):
         text = para.text
         low = text.lower()
         for rx, key, hint in SITE_JUNK:
-            hits = list(rx.finditer(text)) if hint in low else None
+            found = hint in low if isinstance(hint, str) else any(h in low for h in hint)
+            hits = list(rx.finditer(text)) if found else None
             if hits:
                 if not _squash(rx.sub("", text)):
                     yield self._whole(para, key, "Remove this site footer/ad")
