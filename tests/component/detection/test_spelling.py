@@ -192,7 +192,7 @@ def test_name_with_two_letters_swapped(tmp_path):
 def test_swapped_letters_red_herrings(tmp_path, uses):
     from samples import HEAD, TAIL, scan_chapter
 
-    ch = HEAD + "<p>Then Mordane spoke.</p>" * 30 + "<p>Then Modrane spoke.</p>" * uses + TAIL
+    ch = HEAD + "<p>Then old Mordane spoke to them.</p>" * 30 + "<p>Then old Modrane spoke to them.</p>" * uses + TAIL
     _, issues = scan_chapter(tmp_path / "b.epub", ch)
     hits = [
         i
@@ -203,3 +203,18 @@ def test_swapped_letters_red_herrings(tmp_path, uses):
     if uses == 30:
         assert not hits  # two names used equally: nobody's typo
     assert not any(i.default for i in hits)
+
+
+@pytest.mark.parametrize(
+    "common, uses, rare",
+    [
+        ("Kamot", 25, "Tamok"),  # under 6 letters
+        ("Masolek", 19, "Kasolem"),  # one use under the threshold
+    ],
+)
+def test_swapped_letters_guards(tmp_path, common, uses, rare):
+    from samples import HEAD, TAIL, scan_chapter
+
+    ch = HEAD + f"<p>Then old {common} spoke to them.</p>" * uses + f"<p>Then old {rare} spoke to them.</p>" + TAIL
+    _, issues = scan_chapter(tmp_path / "b.epub", ch)
+    assert not found(issues, "spelling", key=rare.lower())
