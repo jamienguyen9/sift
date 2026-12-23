@@ -16,7 +16,7 @@ from sift.epub.book import Paragraph
 
 @register
 class Grammar(Checker):
-    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks. Only SAFE_RULES and WORD_RULES are ticked."""
+    """Optional LanguageTool check, in chunks of 18 KB or less. Only SAFE_RULES and WORD_RULES are ticked."""
 
     id, section, title, default_selected = "grammar", GRAMMAR, "Grammar", False
     # Rules that repeat other checkers or misfire on fiction.
@@ -66,23 +66,19 @@ class Grammar(Checker):
         "ALONG_TIME",
         "FAIRED_AS_WELL",
         "FAIRED_BADLY",
-        "SENT_START_THEM",
         "THOUGH_THOUGHT",
         "US_USE",
-        "DO_TO",
         "I_IF",
-        "HAD_TOO",
-        "COLD_COULD",
         "THAT_THAN",
         "INCORRECT_CONTRACTIONS",
         "LETS_LET",
-        "CANT",
         "ABOUT_ITS_NN",
         "TO_TOO",
         "CONFUSION_WORSE_WORST",
-        "YOUR_YOU_2",
         "YOUR_YOU",
     }
+    # Wrong on a real book, so never ticked; still listed although LT files them under TYPOS.
+    LISTED_RULES = {"CANT", "SENT_START_THEM", "YOUR_YOU_2"}
 
     def prepare(self, book, cfg):
         self.results: dict[int, list[Finding]] = defaultdict(list)
@@ -151,7 +147,9 @@ class Grammar(Checker):
         rule, length = g("rule_id", "ruleId"), g("error_length", "errorLength")
         cat = (getattr(m, "category", "") or "").upper()
         word = rule in self.WORD_RULES
-        noisy = cat in self.NOISY_CATEGORIES and not (word or (cat == "TYPOS" and cfg.lt_spelling))
+        noisy = cat in self.NOISY_CATEGORIES and not (
+            word or rule in self.LISTED_RULES or (cat == "TYPOS" and cfg.lt_spelling)
+        )
         if rule in self.NOISY or noisy:
             return
         if rule in self.STYLE_RULES or (rule or "").startswith(self.STYLE_PREFIXES):
