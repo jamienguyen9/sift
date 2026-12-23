@@ -52,3 +52,29 @@ def test_only_safe_grammar_rules_are_ticked_and_comma_style_is_hidden(tmp_path):
         g._map(m, text, [0], [para], Config(lang="en"))
     got = [(f.replacement, f.default) for f in g.results[id(para)]]
     assert got == [("cast", True), ("have", True), ("You're", False), ("cast the", False)]
+
+
+def test_wrong_word_rules_are_ticked_without_lt_spelling(tmp_path):
+    text = "Well, of cause. It took along time. You cant go and its late, said Zarq, who cant stay."
+    book = EpubBook(make_epub(tmp_path / "w.epub", ch1=f"<html><body><p>{text}</p></body></html>"))
+    book.load("en")
+    para = book.docs[0].paragraphs[0]
+    g = Grammar()
+    g.results = defaultdict(list)
+
+    class M:
+        def __init__(self, word, rule, reps, category):
+            self.offset, self.error_length, self.matched_text = text.index(word), len(word), word
+            self.rule_id, self.category, self.message, self.replacements = rule, category, "msg", reps
+
+    for m in (
+        M("of cause", "CAUSE_COURSE", ["of course"], "CONFUSED_WORDS"),
+        M("along time", "ALONG_TIME", ["a long time"], "TYPOS"),
+        M("cant", "CANT", ["can't"], "TYPOS"),
+        M("its", "IT_IS", ["it's"], "GRAMMAR"),  # not a trusted rule: listed, unticked
+        M("Zarq", "MORFOLOGIK_RULE_EN_US", ["Zara"], "TYPOS"),  # LT spelling stays hidden
+        M("cant", "CANT", [], "TYPOS"),  # nothing to replace with: unticked
+    ):
+        g._map(m, text, [0], [para], Config(lang="en"))
+    got = [(f.replacement, f.default) for f in g.results[id(para)]]
+    assert got == [("of course", True), ("a long time", True), ("can't", True), ("it's", False), (None, False)]

@@ -16,7 +16,7 @@ from sift.epub.book import Paragraph
 
 @register
 class Grammar(Checker):
-    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks. Only SAFE_RULES are ticked."""
+    """LanguageTool grammar check (optional). Batches paragraphs into ≤18 KB chunks. Only SAFE_RULES and WORD_RULES are ticked."""
 
     id, section, title, default_selected = "grammar", GRAMMAR, "Grammar", False
     # Rules that repeat other checkers or misfire on fiction.
@@ -59,6 +59,30 @@ class Grammar(Checker):
     STYLE_PREFIXES = ("EN_COMPOUNDS_",)
     # One wrong verb form, right on real books: 'casted', 'didn't had', 'did she left', 'didn't knew'.
     SAFE_RULES = {"CASTED", "DID_BASEFORM", "DID_PAST", "AUXILIARY_DO_WITH_INCORRECT_VERB_FORM"}
+    # One word mistaken for another, right on real books; ticked even where LT files it under TYPOS.
+    WORD_RULES = {
+        "CAUSE_COURSE",
+        "LOOSE_LOSE",
+        "ALONG_TIME",
+        "FAIRED_AS_WELL",
+        "FAIRED_BADLY",
+        "SENT_START_THEM",
+        "THOUGH_THOUGHT",
+        "US_USE",
+        "DO_TO",
+        "I_IF",
+        "HAD_TOO",
+        "COLD_COULD",
+        "THAT_THAN",
+        "INCORRECT_CONTRACTIONS",
+        "LETS_LET",
+        "CANT",
+        "ABOUT_ITS_NN",
+        "TO_TOO",
+        "CONFUSION_WORSE_WORST",
+        "YOUR_YOU_2",
+        "YOUR_YOU",
+    }
 
     def prepare(self, book, cfg):
         self.results: dict[int, list[Finding]] = defaultdict(list)
@@ -126,7 +150,9 @@ class Grammar(Checker):
 
         rule, length = g("rule_id", "ruleId"), g("error_length", "errorLength")
         cat = (getattr(m, "category", "") or "").upper()
-        if rule in self.NOISY or (cat in self.NOISY_CATEGORIES and not (cat == "TYPOS" and cfg.lt_spelling)):
+        word = rule in self.WORD_RULES
+        noisy = cat in self.NOISY_CATEGORIES and not (word or (cat == "TYPOS" and cfg.lt_spelling))
+        if rule in self.NOISY or noisy:
             return
         if rule in self.STYLE_RULES or (rule or "").startswith(self.STYLE_PREFIXES):
             return
@@ -154,7 +180,8 @@ class Grammar(Checker):
         reps = list(getattr(m, "replacements", None) or [])
         rep = reps[0] if reps else None
         safe = rule in self.SAFE_RULES and rep is not None and orig.isalpha() and rep.isalpha()  # one word for one
-        self.results[id(p)].append(Finding(s, s + length, rep, f"{rule}: “{orig}”", m.message or "", default=safe))
+        tick = safe or (word and rep is not None)
+        self.results[id(p)].append(Finding(s, s + length, rep, f"{rule}: “{orig}”", m.message or "", default=tick))
 
     def check(self, para):
         yield from self.results.get(id(para), [])
