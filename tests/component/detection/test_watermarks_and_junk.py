@@ -141,6 +141,19 @@ PROMO = [  # (paragraph, what is left of it)
         "please give it on the comment box or contact us on",
         "",
     ),
+    (  # an ad with story after it: only the ad goes
+        "To get more free chapters quickly support us on Patreon. Sunny opened his eyes and looked at the sky, "
+        "then he stood up slowly and he screamed at it.",
+        "Sunny opened his eyes and looked at the sky, then he stood up slowly and he screamed at it.",
+    ),
+    (
+        "For more and better novels updates. Please contact us on Sunny woke up in the dark and stood.",
+        "Sunny woke up in the dark and stood.",
+    ),
+    (
+        "For more and better novels updates. Please contact us on discord.gg/abc Sunny woke up in the dark.",
+        "Sunny woke up in the dark.",
+    ),
 ]
 KEPT = [
     '"Do you want to read more chapters?"',
@@ -149,6 +162,16 @@ KEPT = [
     "\u201cDo you want to read more chapters?\u201d she asked.",
     "Do you want to read more chapters of the grimoire, or shall we sleep?",
     "He could read the novel online, free of charge.",
+    "Read only at night, he thought, as the cat gave a meow.",
+    "Please read this chapter of the grimoire for faster results.",
+    '"Search for it on google," Effie said.',
+    "You can read the novel online for free in the NovelZone archive.",
+    "This chapter was the one to upload first.",
+    '"Thank you for reading this story," said the novelsemperor.',
+    '"Visit our comic site some time, it is live," Kai said.',
+    '"Can\'t wait until tomorrow to see more?" Nephis asked.',
+    "He needed to get more free chapters quickly, and nobody would support us.",
+    "She hoped for more and better novels updates from the library.",
 ]
 _QUOTES = str.maketrans("\u201c\u201d\u2018\u2019", "\"\"''")  # default fixes may restyle quotes
 

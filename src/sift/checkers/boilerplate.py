@@ -15,6 +15,9 @@ from sift.epub.xmlutil import local, removable
 _MEOW = r"m\s?e\s?o\s?w\s?n\s?o\s?v\s?e\s?l\s*\.\s*c\s?o\s?m"
 
 
+_FREE = r"(?:t/n note:\s*)?to get more free chapters quickly support us on"
+
+
 # (pattern, group key, lowercase text it always contains, or a tuple of alternatives: a cheap test first)
 SITE_JUNK = [
     (
@@ -96,20 +99,29 @@ SITE_JUNK = [
     ),
     (
         re.compile(
-            r"(?:\*+\s*)?can[’']t wait until tomorrow to see more\?.{0,200}?"
+            r"(?:(?<!\*)\*+\s*)?can[’']t wait until tomorrow to see more\?.{0,200}?"
             r"premium additional chapters ahead of time!?",
             re.I,
         ),
         "site ad: “Can't wait until tomorrow to see more? …”",
         "premium additional chapters",
     ),
-    (
-        re.compile(r"\[?\s*(?:t/n note:\s*)?to get more free chapters quickly support us on[^\]]{0,80}\]?", re.I),
+    (  # free text after 'support us on' only inside brackets: otherwise it is the story
+        re.compile(
+            rf"\[\s*{_FREE}[^\[\]]{{0,80}}\]"
+            rf"|(?:\[\s*)?{_FREE}(?:\s+patreon(?![\w/]|\.\w)[.!]?|(?=\s*$))",
+            re.I,
+        ),
         "site ad: “To get more free chapters quickly support us on …”",
         "free chapters quickly",
     ),
     (
-        re.compile(r"for more and better novels? updates\b.{0,160}?contact us on[^.!?]*[.!]?", re.I),
+        re.compile(  # after 'contact us on' take only an address, never the words that follow
+            r"for more and better novels? updates\b.{0,160}?contact us on\b"
+            r"(?:\s+(?:https?://\S+|discord(?:\.gg|\.com)?\b(?:/[\w-]+)*"
+            r"|(?:[\w-]+\.)+(?:com|net|org|gg)\b(?:/[\w-]+)*))?[.!]?",
+            re.I,
+        ),
         "site ad: “For more and better novels updates …”",
         "better novel",
     ),
