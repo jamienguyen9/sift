@@ -453,3 +453,71 @@ def test_split_para_never_offers_a_join_apply_refuses(tmp_path, between, after):
     body = f"<p>He stopped there.</p><p>{first}</p>{between}<p>market.</p>{after}"
     issues = scan(load(tmp_path, body), Config(lang="en"))
     assert not found(issues, "split_para")
+
+
+KEEP = "KEEP this story text."
+TITLED = "<h1>Chapter 12</h1><p><b>C12: The long and winding road to the</b></p>"
+
+
+def assert_join_refused(book, picked, op, keep=KEEP):
+    """Apply in both orders of picking: the removal happens, the join is skipped, the text survives."""
+    assert {op, Op.MERGE_NEXT} <= {i.f.op for i in picked}
+    for order in (picked, picked[::-1]):
+        fresh = EpubBook(book.path)
+        fresh.load("en")
+        same = {d.href: d.paragraphs for d in fresh.docs}
+        for i in order:
+            i.para = same[i.para.doc.href][i.para.index]
+        done, skipped = apply_fixes(order)
+        assert keep in chapter_text(fresh)
+        assert op in {i.f.op for i in done}
+        assert [s for s in skipped if "could not merge_next" in s]
+
+
+@pytest.mark.parametrize(
+    "body, starts",
+    [
+        (f"{TITLED}<p>{KEEP}</p>", ["C12: The long and winding road to the"]),
+        (f"<h1>Chapter 12</h1><p><b>C12: Dawn</b></p><p>{KEEP}</p>", ["C12: Dawn"]),
+        (f"<h1>Chapter 12</h1><h2>C12: Dawn</h2><p>{KEEP}</p>", ["C12: Dawn"]),
+        (f"<h1>Chapter 12</h1><p><b>C12: Dawn</b></p><p>{KEEP}</p>", ["Chapter 12"]),  # into the heading
+    ],
+)
+def test_a_join_on_a_taken_title_line_is_refused(tmp_path, body, starts):
+    book, _, issues = joins(tmp_path, body, *starts)
+    assert_join_refused(book, [i for i in issues if i.ticked], Op.RETITLE)
+
+
+def test_default_picks_title_line_and_split_para_keep_the_next_paragraph(tmp_path):
+    book = load(tmp_path, f"{TITLED}<p>keepme.</p>")
+    issues = scan(book, Config(lang="en"))
+    assert_join_refused(book, [i for i in issues if i.ticked], Op.RETITLE, "keepme.")
+
+
+@pytest.mark.parametrize(
+    "body, start",
+    [
+        (f"<p>Read more at novelfull.com</p><p>{KEEP}</p>", "Read more at novelfull.com"),
+        (f"<h1>Chapter 1: Dawn</h1><p>Chapter 1: Dawn</p><p>{KEEP}</p>", "Chapter 1: Dawn"),
+    ],
+)
+def test_a_join_on_a_removed_paragraph_is_refused(tmp_path, body, start):
+    known = [(i, s) for i, _, s in numbered(load(tmp_path, body)) if s == start]
+    book, _, issues = scan_with(tmp_path, body, [{"id": known[-1][0], "kind": "join", "sure": True}])
+    assert_join_refused(book, [i for i in issues if i.ticked], Op.REMOVE_BLOCK)
+
+
+def test_a_picked_split_para_join_into_a_repeated_heading_is_refused(tmp_path):
+    body = f"<h1>The long road to the faraway city!</h1><p>The long road to the faraway city</p><p>and {KEEP}</p>"
+    book = load(tmp_path, body)
+    issues = scan(book, Config(lang="en"))
+    picked = [i for i in issues if i.ticked or i.f.op == Op.MERGE_NEXT]
+    assert_join_refused(book, picked, Op.REMOVE_BLOCK)
+
+
+def test_a_listed_join_and_remove_on_one_paragraph(tmp_path):
+    body = f"<p>Drop this line</p><p>{KEEP}</p>"
+    ident = ids(tmp_path, body)["Drop this line"]
+    entries = [{"id": ident, "kind": k, "sure": True} for k in ("join", "remove")]
+    book, _, issues = scan_with(tmp_path, body, entries)
+    assert_join_refused(book, [i for i in issues if i.ticked], Op.REMOVE_BLOCK)

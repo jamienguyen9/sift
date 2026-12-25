@@ -139,6 +139,15 @@ def remove_title_line(heading: Paragraph) -> bool:
     return line is heading.block.getnext() and remove_block(line)
 
 
+def _going(structural: list[Issue], applied: list[Issue]) -> set[etree._Element]:
+    """Blocks a picked removal or retitle will delete: joining them would take the other's text too."""
+    gone = {i.para.block for i in structural if i.f.op == Op.REMOVE_BLOCK}
+    for i in applied:
+        if i.f.op == Op.RETITLE:
+            gone.update(p.block for p in i.para.doc.paragraphs[i.para.index + 1 : i.para.index + 2])
+    return gone
+
+
 def add_footnotes(
     notes: list[Issue], epub3: bool, skipped: list[str], absorbed: dict[etree._Element, etree._Element]
 ) -> None:
@@ -294,9 +303,15 @@ def _apply_structural(
     """Merge or remove whole paragraphs and metadata entries, last first (so paragraph numbers hold).
     Returns each joined-away block and the block that took its content."""
     absorbed: dict[etree._Element, etree._Element] = {}
+    going = _going(structural, applied)
+
+    def join(i: Issue) -> bool:
+        pair = i.para.doc.paragraphs[i.para.index : i.para.index + 2]
+        return not any(p.block in going for p in pair) and merge_next(i.para)
+
     order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
     actions: dict[str, Callable[[Issue], bool]] = {
-        Op.MERGE_NEXT: lambda i: merge_next(i.para),
+        Op.MERGE_NEXT: join,
         Op.REMOVE_META: lambda i: remove_meta(i.para.block),
         Op.REMOVE_BLOCK: lambda i: remove_block(i.para.block),
     }
