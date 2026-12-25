@@ -17,20 +17,29 @@ class Proofread(Checker):
     sure = True
 
     def prepare(self, book, cfg):
-        self.found = {}
+        self.found, self.problems = {}, []
         if cfg.fixes is None:
             return
         if cfg.fix_matches is None:  # both checkers share one pass over the book
             cfg.fix_matches = resolve(book, cfg.fixes)
         self.found, problems = cfg.fix_matches
-        if problems and self.sure:
-            reasons = "; ".join(problems[:SHOWN_PROBLEMS])
-            cfg.warnings.append(f"{len(problems)} fix list entries not used: {reasons}")
+        self.problems = list(problems) if self.sure else []  # one checker reports them
 
     def check(self, para):
         for entry, finding in self.found.get((para.doc.href, para.index), ()):
             if entry.sure == self.sure and not para.meta:
                 yield finding
+
+    def overlapped(self, para, finding):
+        """Note an entry that gave way to a stronger ticked fix."""
+        for entry, f in self.found[(para.doc.href, para.index)]:
+            if f is finding:
+                self.problems.append(f"line {entry.line}: overlapped by another fix")
+
+    def finish(self, cfg):
+        if self.problems:
+            reasons = "; ".join(self.problems[:SHOWN_PROBLEMS])
+            cfg.warnings.append(f"{len(self.problems)} fix list entries not used: {reasons}")
 
 
 @register

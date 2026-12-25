@@ -33,6 +33,9 @@ class Checker:
     def check(self, para: Paragraph) -> Iterator[Finding]:
         raise NotImplementedError
 
+    def finish(self, cfg: Config) -> None:
+        """Optional, after the last paragraph (e.g. to add a warning)."""
+
 
 REGISTRY: list[type[Checker]] = []
 

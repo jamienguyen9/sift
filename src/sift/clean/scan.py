@@ -5,10 +5,11 @@ from __future__ import annotations
 import bisect
 import itertools
 from collections import defaultdict
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Optional
 
 from sift.checkers import all_checkers
 from sift.checkers.base import SECTION_ORDER, Checker
+from sift.checkers.proofread import Proofread
 from sift.checkers.rules import UserRules
 from sift.clean.issues import TEXT_OPS, Finding, Issue, IssueGroup, Op
 from sift.clean.rulefix import preview
@@ -32,6 +33,32 @@ class Spans:
         """Spans that may overlap [start, end). Can include a few that don't: callers check for themselves."""
         yield from self.short[bisect.bisect_left(self.starts, start - WINDOW) : bisect.bisect_left(self.starts, end)]
         yield from self.long
+
+
+def overlaps(spans: Spans, c: Checker, f: Finding) -> bool:
+    """True if a span from a higher-priority checker takes f's place."""
+    return f.op in (*TEXT_OPS, Op.REMOVE_BLOCK, Op.STRIP_INVISIBLE) and any(
+        p > c.priority
+        and f.start <= e
+        and s < max(f.end, f.start + 1)
+        # "strip invisible" and "remove paragraph" only give way to removing the paragraph:
+        # a fix inside it ('l'm' -> 'I'm' in a repeated title) must not block them
+        and (f.op not in (Op.STRIP_INVISIBLE, Op.REMOVE_BLOCK) or op == Op.REMOVE_BLOCK)
+        for p, s, e, op in spans.near(f.start, max(f.end, f.start + 1))
+    )
+
+
+def ticked_spans(found: list[tuple[Checker, Finding]], above: int) -> Spans:
+    """The spans of fixes above this priority that will be ticked."""
+    return Spans(
+        [
+            (c.priority, f.start, f.end, f.op)
+            for c, f in found
+            if c.priority > above
+            and (f.op == Op.REMOVE_BLOCK or f.op in TEXT_OPS and f.end > f.start and f.replacement is not None)
+            and (c.default_selected if f.default is None else f.default)
+        ]
+    )
 
 
 def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -> list[Issue]:
@@ -71,22 +98,17 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
             strong = Spans(spans) if spans else None  # most paragraphs have none
             tail_cuts = {(f.start, f.end) for c, f in found if c.priority and f.op in TEXT_OPS and f.replacement == ""}
             first = len(issues)
+            winners: Optional[Spans] = None  # worked out only for a paragraph with a sure fix list entry
             for c, f in found:
-                if (
-                    strong
-                    and f.op in (*TEXT_OPS, Op.REMOVE_BLOCK, Op.STRIP_INVISIBLE)
-                    and any(
-                        p > c.priority
-                        and f.start <= e
-                        and s < max(f.end, f.start + 1)
-                        # "strip invisible" and "remove paragraph" only give way to removing the paragraph:
-                        # a fix inside it ('l'm' -> 'I'm' in a repeated title) must not block them
-                        and (f.op not in (Op.STRIP_INVISIBLE, Op.REMOVE_BLOCK) or op == Op.REMOVE_BLOCK)
-                        for p, s, e, op in strong.near(f.start, max(f.end, f.start + 1))
-                    )
-                ):
+                if isinstance(c, Proofread):  # your fix list: unsure entries stay, sure ones give way to ticks
+                    if c.sure:
+                        winners = winners or ticked_spans(found, c.priority)
+                        if overlaps(winners, c, f):
+                            c.overlapped(para, f)
+                            continue
+                elif strong and overlaps(strong, c, f):
                     continue  # e.g. a 'misspelling' inside a watermark
-                if f.op in TEXT_OPS and (f.replacement or "")[-1:].isspace() and (f.end, len(para.text)) in tail_cuts:
+                elif f.op in TEXT_OPS and (f.replacement or "")[-1:].isspace() and (f.end, len(para.text)) in tail_cuts:
                     continue  # a space added before junk that is cut to the end would be left dangling
                 d = c.default_selected if f.default is None else f.default
                 issues.append(Issue(next(ids), c, para, f, para.text[f.start : f.end], d))
@@ -96,6 +118,8 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                 except Exception as e:
                     cfg.warnings.append(f"{rules.id}: error in {doc.href} ¶{para.index + 1}: {e!r}")
         tick()
+    for c in active:
+        c.finish(cfg)
     return issues
 
 

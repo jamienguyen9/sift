@@ -53,9 +53,9 @@ def numbered(book: EpubBook) -> Iterator[tuple[str, Paragraph, str]]:
             yield f"{n}:{para_hash(para.text)}", para, shown
 
 
-def _no_controls(s: str) -> str:
-    """s without control characters: the list is untrusted, and kind and replace are shown and written."""
-    return "".join(c for c in s if unicodedata.category(c) != "Cc")
+def _unprintable(c: str) -> bool:
+    """A control, private-use or surrogate character, or the one that stands for an image."""
+    return c == V_OBJECT or unicodedata.category(c) in ("Cc", "Co", "Cs")
 
 
 def _entry(line: int, text: str) -> Entry:
@@ -83,8 +83,10 @@ def _entry(line: int, text: str) -> Entry:
         "".join((kind, find, new)).encode()
     except UnicodeEncodeError:
         raise ValueError("not valid text") from None
-    kind = _no_controls(kind)[:KIND_LEN] or "fix"
-    return Entry(line, int(m[1]), m[2], op, kind, data.get("sure") is True, find, _no_controls(new))
+    if any(map(_unprintable, new)):  # deleting them instead would join words
+        raise ValueError("replace holds a control or other unprintable character")
+    kind = "".join(c for c in kind if not _unprintable(c))[:KIND_LEN] or "fix"  # untrusted, shown as a label
+    return Entry(line, int(m[1]), m[2], op, kind, data.get("sure") is True, find, new)
 
 
 def load_fixes(path: Path) -> FixList:
@@ -173,7 +175,8 @@ def _finding(entry: Entry, para: Paragraph, shown: str) -> Finding | str:
     end = len(para.text)
     if entry.op == "join":
         after = para.doc.paragraphs[para.index + 1 : para.index + 2]
-        op = Op.MERGE_NEXT if after and not after[0].meta else Op.NOTE
+        has_text = after and not after[0].meta and after[0].visible[0].replace(V_OBJECT, "").strip()
+        op = Op.MERGE_NEXT if has_text else Op.NOTE
         msg = "Proofreading: join with the next paragraph" if op == Op.MERGE_NEXT else "Nothing to join it with"
         return Finding(end, end, None, entry.kind, msg, op=op, default=entry.sure)
     alone = sum(p.block is para.block for p in para.doc.paragraphs) == 1

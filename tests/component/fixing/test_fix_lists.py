@@ -12,6 +12,7 @@ from sift.clean.apply import apply_fixes
 from sift.clean.fixlist import load_fixes, numbered
 from sift.clean.issues import Op
 from sift.clean.replay import para_hash
+from sift.clean.rules import Rule
 from sift.clean.scan import scan
 from sift.cli import main
 from sift.common.config import Config
@@ -261,13 +262,59 @@ def test_remove_is_only_a_note_when_the_block_holds_more(tmp_path):
     assert chapter_text(book) == before
 
 
-def test_control_characters_never_reach_the_label_or_the_book(tmp_path):
+def test_control_characters_never_reach_the_label(tmp_path):
     body = "<p>The warrior casts ruled.</p>"
     ident = ids(tmp_path, body)["The warrior casts ruled."]
-    entry = fix(ident, "casts", "cas\x00t\x1b\nes", kind="\x1b[31mred\x07")
+    _, _, issues = scan_with(tmp_path, body, [fix(ident, "casts", "castes", kind="\x1b[31mred\x07")])
+    (hit,) = found(issues, "proofread")
+    assert hit.f.group == "[31mred"
+
+
+@pytest.mark.parametrize("new", ["too\nand", "a\tb", "a\x00", "a\x1b", "a\ue000", "a\ufffc", "a\ud800"])
+def test_a_replace_with_unprintable_characters_is_rejected(tmp_path, new):
+    fixes = load_fixes(write_list(tmp_path, json.dumps(fix(ID, "two", new))))
+    assert fixes.entries == [] and fixes.problems[0].startswith("line 1: ")
+
+
+@pytest.mark.parametrize("blank", ["<p>&#160;</p>", "<p> </p>", "<p>\u200b</p>", '<p><img src="a.png" alt=""/></p>'])
+def test_joining_a_blank_paragraph_is_only_a_note(tmp_path, blank):
+    body = f"<p>The warrior</p>{blank}<p>ruled.</p>"
+    entry = {"id": ids(tmp_path, body)["The warrior"], "kind": "join", "sure": True}
     book, _, issues = scan_with(tmp_path, body, [entry])
     (hit,) = found(issues, "proofread")
-    assert (hit.f.group, hit.f.replacement) == ("[31mred", "castes")
+    assert hit.f.op == Op.NOTE and not hit.ticked
+    before = chapter_text(book)
+    apply_fixes([hit])
+    assert chapter_text(book) == before
+
+
+@pytest.mark.parametrize(
+    "text, find, new",
+    [
+        ("He said l'm casts.", "said l'm casts", "says I'm cast"),
+        ("Read latest chapters at freewebnovel.com casts", "casts", "castes"),
+    ],
+)
+def test_an_unsure_entry_is_never_dropped_for_overlapping(tmp_path, text, find, new):
+    body = f"<p>{text}</p>"
+    _, cfg, issues = scan_with(tmp_path, body, [fix(ids(tmp_path, body)[text], find, new, sure=False)])
+    assert len(found(issues, "proofread_unsure")) == 1 and not cfg.warnings
+
+
+@pytest.mark.parametrize("ticked", [False, True])
+def test_only_a_ticked_stronger_fix_displaces_a_sure_entry_and_it_is_reported(tmp_path, ticked):
+    body = "<p>The warrior casts ruled.</p>"
+    entry = fix(ids(tmp_path, body)["The warrior casts ruled."], "casts", "castes")
+    book = load(tmp_path, body)
+    cfg = Config(
+        lang="en",
+        fixes=load_fixes(write_list(tmp_path, json.dumps(entry))),
+        rules=[Rule("casks", "casts", "casks", selected=ticked)],
+    )
+    issues = scan(book, cfg)
+    assert len(found(issues, "proofread")) == (0 if ticked else 1)
+    assert len(found(issues, "user_rule")) == 1
+    assert cfg.warnings == (["1 fix list entries not used: line 1: overlapped by another fix"] if ticked else [])
 
 
 def test_a_saved_scan_keeps_the_fixes_and_the_warning(tmp_path):
