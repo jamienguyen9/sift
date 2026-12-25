@@ -15,6 +15,7 @@ from rich.progress import Progress, TaskID
 
 from sift import session
 from sift.clean.cache import clear_cache
+from sift.clean.fixlist import numbered
 from sift.clean.issues import IssueGroup
 from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
 from sift.cliargs import parse
@@ -219,7 +220,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     warning = write_log(log_path(out), outcome)
     if warning:
         print(warning, file=sys.stderr)
-    print(f"{summary(outcome)}. Wrote {out} via {outcome.how}.")
+    print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
     finals.append(out)
     return 0
 
@@ -381,6 +382,24 @@ def list_chapters(src: Path) -> int:
     return 0
 
 
+def print_text(src: Path) -> int:
+    """sift text: print each body paragraph as ID, tab, text (what a fix list refers to)."""
+    try:
+        book = EpubBook(src)
+        book.load(book.language or "en")
+    except (EpubError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    for problem in book.errors:  # a chapter left out here can't be proofread
+        print(f"warning: {problem}", file=sys.stderr)
+    try:
+        for ident, _, shown in numbered(book):
+            print(f"{ident}\t{shown}")
+    except BrokenPipeError:  # piped into `head` or `less`, which stopped reading early
+        sys.stdout = open(os.devnull, "w")
+    return 0
+
+
 def split_one(src: Path, a: argparse.Namespace) -> int:
     """sift split: write the volumes next to the book. The book itself is not changed."""
     try:
@@ -462,6 +481,11 @@ def usage_problem(a: argparse.Namespace) -> str:
     update = getattr(a, "update", None)
     if update and not Path(update).expanduser().exists():
         return f"File not found: {update}"
+    fixes = getattr(a, "fixes", None)
+    if fixes and len(getattr(a, "epub", ())) > 1:
+        return "--fixes takes one book."
+    if fixes and not Path(fixes).expanduser().is_file():
+        return f"File not found: {fixes}"
     match a.command:
         case "library":
             if a.forget_dir and a.dir:
@@ -488,7 +512,7 @@ def usage_problem(a: argparse.Namespace) -> str:
             if len(a.epub) < 2:
                 return "sift join needs at least two books, like: sift join part1.epub part2.epub"
             return _missing(a.epub)
-        case "meta" | "chapters" | "rules":
+        case "meta" | "chapters" | "text" | "rules":
             return _missing([a.book])
         case "fonts":
             if a.kobo_fonts and a.fonts:
@@ -526,6 +550,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return edit_one(Path(a.book), a)
         case "chapters":
             return list_chapters(Path(a.book))
+        case "text":
+            return print_text(Path(a.book))
         case "split":
             return split_one(Path(a.book), a)
         case "join":

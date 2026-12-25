@@ -11,9 +11,11 @@ from sift.checkers import (
     hidden_text,
     ocr,
     package,
+    proofread,
     rules,
     spelling,
     typography,
+    usage,
     watermarks,
     whitespace,
 )
@@ -28,9 +30,11 @@ __all__ = [
     "hidden_text",
     "ocr",
     "package",
+    "proofread",
     "rules",
     "spelling",
     "typography",
+    "usage",
     "watermarks",
     "whitespace",
 ]

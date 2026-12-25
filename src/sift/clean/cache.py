@@ -49,7 +49,8 @@ def scan_key(path: Path, cfg: Config) -> str:
     spell = getattr(cfg.spell, "name", "") if cfg.spell else ""
     opts = [VERSION, cfg.lang, cfg.spelling, cfg.grammar, cfg.lt_remote, cfg.lt_public, cfg.lt_spelling]
     rules = [r.fingerprint() for r in cfg.rules]  # changing a rule means a fresh scan
-    h.update(json.dumps(opts + [cfg.spell_freq_ignore, spell, rules]).encode())
+    fixes = cfg.fixes.digest if cfg.fixes else ""
+    h.update(json.dumps(opts + [cfg.spell_freq_ignore, spell, rules, fixes]).encode())
     h.update(_code_fingerprint().encode())
     return h.hexdigest()
 

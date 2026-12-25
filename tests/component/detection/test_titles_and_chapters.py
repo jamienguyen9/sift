@@ -8,11 +8,12 @@ import zipfile
 import pytest
 from lxml import etree
 
-from samples import found, make_messy_epub
+from samples import HEAD, TAIL, found, make_messy_epub, scan_chapter
 from sift.clean.apply import apply_fixes
 from sift.clean.headings import clean_heading, heading_key
 from sift.clean.scan import scan
 from sift.common.config import Config
+from sift.common.textutil import EM_DASH
 from sift.epub.book import EpubBook
 from sift.epub.metadata import OPF, clean_title, is_placeholder_author, read_metadata
 from sift.epub.writer import write_epub
@@ -129,3 +130,46 @@ def test_label_keeps_a_better_dash():
 
     assert not findings("Chapter 1: Ep. 22 – Three Promises", "Chapter 1: Ep. 22 - Three Promises")
     assert findings("1: Three Promises", "Chapter 1: Three Promises")  # red herring: real format fix
+
+
+def test_bare_number_line_repeats_the_heading(tmp_path):
+    h = "<h2>Chapter 1014: The Fall Of Falcon Scott (32)</h2>"
+    _, issues = scan_chapter(
+        tmp_path / "a.epub", HEAD + h + "<p>1014 The Fall of Falcon Scott (32)</p><p>Story.</p>" + TAIL
+    )
+    (hit,) = found(issues, "repeated_heading")
+    assert hit.default and hit.original == "1014 The Fall of Falcon Scott (32)"
+    for k, other in enumerate(
+        ("1015 The Fall of Falcon Scott (32)", "1014 The Fall of Falcon Scott (33)", "1014 soldiers died.")
+    ):
+        _, issues = scan_chapter(tmp_path / f"{k}.epub", HEAD + h + f"<p>{other}</p><p>Story.</p>" + TAIL)
+        assert not found(issues, "repeated_heading")
+
+
+@pytest.mark.parametrize(
+    "title, line, ticked",
+    [
+        ("Chapter 3: Days Later", "3 days later.", False),  # story lines that echo the title
+        ("Chapter 3: Days Later", "\u201c3 days later\u2026\u201d", False),
+        ("Chapter 3: Days Later", '"3 days later', False),
+        ("Chapter 3: Days Later", "3 days later...", False),
+        ("Chapter 3: Days Later", "3 days later" + EM_DASH, False),
+        ("Chapter 2: Men Died", "2 men died!", False),
+        ("Chapter 2: Men Died.", "2 men died?!", False),
+        ("Chapter 2: Men Died!", "2 Men Died!", True),
+        ("Chapter 3: Days Later", "3 Days Later", True),
+        ("Chapter 3: Days Later", "3 Days Later [Edited]", True),
+        ('Chapter 3: "Days Later"', '3 "Days Later"', True),
+        ("Chapter 7: The Fall (32)", "7 The Fall (32)", True),
+        ("Chapter 3: Days Later", "Chapter 3: Days Later.", True),  # has "Chapter": never a story line
+    ],
+)
+def test_a_story_line_that_echoes_the_title_is_not_ticked(tmp_path, title, line, ticked):
+    _, issues = scan_chapter(tmp_path / "a.epub", HEAD + f"<h2>{title}</h2><p>{line}</p><p>Story.</p>" + TAIL)
+    (hit,) = found(issues, "repeated_heading")
+    assert hit.default == ticked
+
+
+def test_a_number_only_title_is_not_repeated_by_a_line_starting_with_it(tmp_path):
+    _, issues = scan_chapter(tmp_path / "a.epub", HEAD + "<h2>Chapter 5</h2><p>5 soldiers died.</p>" + TAIL)
+    assert not found(issues, "repeated_heading")

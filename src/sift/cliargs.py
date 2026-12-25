@@ -10,7 +10,20 @@ from sift import __version__
 from sift.common.config import default_ignore_file
 from sift.epub.split import DEFAULT_PATTERN
 
-COMMANDS = ("library", "clean", "report", "meta", "chapters", "split", "join", "rules", "fonts", "themes", "cache")
+COMMANDS = (
+    "library",
+    "clean",
+    "report",
+    "meta",
+    "chapters",
+    "text",
+    "split",
+    "join",
+    "rules",
+    "fonts",
+    "themes",
+    "cache",
+)
 TOP_LEVEL = ("-h", "--help", "--version")
 
 # Flags from before 1.0 and what replaced them: used, they fail with this hint instead of a bare usage error.
@@ -99,6 +112,10 @@ def _theme(p: Parser) -> None:
     p.add_argument("--theme", help="colour theme for this run (see sift themes; Settings saves one for good)")
 
 
+def _fixes(p: Parser) -> None:
+    p.add_argument("--fixes", metavar="LIST", help="a proofreading fix list for this book (IDs from sift text)")
+
+
 def _update(p: Parser) -> None:
     p.add_argument(
         "--update",
@@ -149,6 +166,7 @@ def build_parser() -> Parser:
     p.add_argument(
         "-o", "--output", help="output file for one book, or a folder ending in / (default: <name>.fixed.epub)"
     )
+    _fixes(p)
     _update(p)
     _theme(p)
     _scan_options(p)
@@ -157,6 +175,7 @@ def build_parser() -> Parser:
     p.add_argument("book", metavar="BOOK")
     p.add_argument("--context", action="store_true", help="show each check's name and examples from the book")
     p.add_argument("--examples", type=non_negative, metavar="N", help="with --context: examples per group (default 3)")
+    _fixes(p)
     _update(p)
     _scan_options(p)
 
@@ -172,6 +191,9 @@ def build_parser() -> Parser:
     _theme(p)
 
     p = command("chapters", "list a book's chapters and their numbers")
+    p.add_argument("book", metavar="BOOK")
+
+    p = command("text", "print each paragraph with its ID, for a proofreading fix list")
     p.add_argument("book", metavar="BOOK")
 
     p = command("split", "split a book into volumes")

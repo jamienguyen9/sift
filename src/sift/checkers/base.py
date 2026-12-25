@@ -33,6 +33,9 @@ class Checker:
     def check(self, para: Paragraph) -> Iterator[Finding]:
         raise NotImplementedError
 
+    def finish(self, cfg: Config) -> None:
+        """Optional, after the last paragraph (e.g. to add a warning)."""
+
 
 REGISTRY: list[type[Checker]] = []
 
@@ -90,4 +93,7 @@ TITLES = "Titles & chapters"
 RULES = "Your rules"
 
 
-SECTION_ORDER = [RULES, INJECT, WS, TYPO, OCR, TITLES, PACKAGE, SPELL, GRAMMAR]
+PROOF = "Proofreading"
+
+
+SECTION_ORDER = [RULES, PROOF, INJECT, WS, TYPO, OCR, TITLES, PACKAGE, SPELL, GRAMMAR]

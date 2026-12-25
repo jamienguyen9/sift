@@ -11,7 +11,7 @@ from sift.checkers.hidden_text import zero_width_spam
 from sift.clean.issues import Finding, Op
 from sift.common.textutil import EM_DASH, ZERO_WIDTH_RX, before, in_url, squash
 from sift.epub.book import Paragraph
-from sift.epub.xmlutil import local, special_context
+from sift.epub.xmlutil import join_target, local, special_context
 
 MOJIBAKE_RX = re.compile("[À-ï][\u0080-\u009f]|[ÂÃ][\u00a0-¿]|(?:[Ð-ï][¡-¿]){2,}")
 # 'à' is Ã plus a no-break space, often turned into a plain one: 'déjÃ  vu'
@@ -314,6 +314,7 @@ class BrokenParagraph(Checker):
         if (
             local(para.block.tag) != "p"
             or local(nxt.block.tag) != "p"
+            or join_target(para.block) != nxt.block  # loose text between or after: apply refuses
             or special_context(para.block)
             or special_context(nxt.block)
         ):

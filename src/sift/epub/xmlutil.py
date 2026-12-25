@@ -6,6 +6,7 @@ import functools
 import html.entities
 import itertools
 import re
+from typing import Optional
 
 from lxml import etree
 
@@ -73,6 +74,18 @@ def removable(el: etree._Element) -> bool:
     """True if deleting el loses only its own text: no link targets, no nested paragraphs.
     A page's <body> is never removable, even when it holds nothing but junk text."""
     return local(el.tag) != "body" and not has_id(el) and not has_nested_blocks(el)
+
+
+def join_target(el: etree._Element) -> Optional[etree._Element]:
+    """The <p> that can be appended to el, or None. Comments between are ignored; loose text is not."""
+    if el.getparent() is None or (el.tail or "").strip():
+        return None
+    nxt = el.getnext()
+    while nxt is not None and not isinstance(nxt.tag, str) and not (nxt.tail or "").strip():
+        nxt = nxt.getnext()
+    if nxt is None or not isinstance(nxt.tag, str) or local(nxt.tag) != "p" or (nxt.tail or "").strip():
+        return None
+    return nxt
 
 
 def seg_get(el: etree._Element, attr: str) -> str:
