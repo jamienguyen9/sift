@@ -14,9 +14,9 @@ from sift.clean.issues import Finding, Op
 from sift.clean.replay import para_hash
 from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.errors import EpubError
-from sift.common.textutil import span_back
+from sift.common.textutil import NOT_XML, span_back
 from sift.epub.book import EpubBook, Paragraph
-from sift.epub.xmlutil import join_target, removable
+from sift.epub.xmlutil import has_id, has_nested_blocks, join_target, removable
 
 ID_RX = re.compile(r"([0-9]{1,9}):([0-9a-f]{12})")
 KIND_LEN = 40
@@ -54,8 +54,8 @@ def numbered(book: EpubBook) -> Iterator[tuple[str, Paragraph, str]]:
 
 
 def _unprintable(c: str) -> bool:
-    """A control, private-use or surrogate character, or the one that stands for an image."""
-    return c == V_OBJECT or unicodedata.category(c) in ("Cc", "Co", "Cs")
+    """A control, private-use or surrogate character, one XML can't hold, or the one that stands for an image."""
+    return c == V_OBJECT or bool(NOT_XML.match(c)) or unicodedata.category(c) in ("Cc", "Co", "Cs")
 
 
 def _entry(line: int, text: str) -> Entry:
@@ -178,13 +178,16 @@ def _finding(entry: Entry, para: Paragraph, shown: str) -> Finding | str:
         has_text = after and not after[0].meta and after[0].visible[0].replace(V_OBJECT, "").strip()
         fits = has_text and join_target(para.block) is after[0].block
         op = Op.MERGE_NEXT if fits else Op.NOTE
-        msg = "Proofreading: join with the next paragraph" + ("" if fits else " (by hand)")
-        if not has_text:
-            msg = "Nothing to join it with"
+        why = "the next block is not a <p> right after it" if has_text else "there is no text to join it with"
+        msg = "Proofreading: join with the next paragraph" + ("" if fits else f" by hand ({why})")
         return Finding(end, end, None, entry.kind, msg, op=op, default=entry.sure)
     alone = sum(p.block is para.block for p in para.doc.paragraphs) == 1
-    op = Op.REMOVE_BLOCK if alone and removable(para.block) and not _holds_more(para) else Op.NOTE
-    msg = "Proofreading: remove this paragraph" + ("" if op == Op.REMOVE_BLOCK else " (by hand: it holds more)")
+    more = not alone or has_nested_blocks(para.block) or _holds_more(para)
+    op = Op.REMOVE_BLOCK if removable(para.block) and not more else Op.NOTE
+    msg = "Proofreading: remove this paragraph"
+    if op == Op.NOTE:
+        whys = ["it holds more than this line"] * more + ["it may be a link target"] * has_id(para.block)
+        msg += f" by hand ({' and '.join(whys) or 'its text sits straight in the page'})"
     return Finding(0, end, None, entry.kind, msg, op=op, default=entry.sure)
 
 

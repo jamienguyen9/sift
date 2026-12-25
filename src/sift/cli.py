@@ -220,7 +220,7 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     warning = write_log(log_path(out), outcome)
     if warning:
         print(warning, file=sys.stderr)
-    print(f"{summary(outcome)}. Wrote {out} via {outcome.how}.")
+    print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
     finals.append(out)
     return 0
 
@@ -390,6 +390,8 @@ def print_text(src: Path) -> int:
     except (EpubError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    for problem in book.errors:  # a chapter left out here can't be proofread
+        print(f"warning: {problem}", file=sys.stderr)
     try:
         for ident, _, shown in numbered(book):
             print(f"{ident}\t{shown}")

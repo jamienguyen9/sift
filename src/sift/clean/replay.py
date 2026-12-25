@@ -13,6 +13,7 @@ from sift.clean.issues import TEXT_OPS, Issue
 from sift.common.errors import EpubError
 from sift.epub.book import EpubBook, Paragraph
 
+LISTED = frozenset({"proofread", "proofread_unsure"})  # fix list entries: the list may have been corrected since
 HASH_LEN = 12  # hex characters of each paragraph's hash in a log's "seen" string
 
 
@@ -54,10 +55,15 @@ class Decisions:
     declined: Optional[set[str]] = None  # findings offered and not picked (None: an older log, all of them)
     exact: set[tuple] = field(default_factory=set)  # (para hash, check, op, from, to)
     typed: dict[tuple, Optional[str]] = field(default_factory=dict)  # (para hash, check, op, from) -> what was written
+    retyped: dict[tuple, str] = field(default_factory=dict)  # (para hash, from) -> your own text over a listed fix
 
-    def add(self, para: str, check: str, op: str, old: Optional[str], new: Optional[str]) -> None:
+    def add(self, para: str, entry: dict) -> None:
+        """Take in one applied change from a log."""
+        check, op, old, new = (entry.get(k) for k in ("check", "op", "from", "to"))
         self.exact.add((para, check, op, old, new))
         self.typed.setdefault((para, check, op, old), new)
+        if check in LISTED and "offered" in entry and isinstance(new, str):
+            self.retyped.setdefault((para, old), new)
 
 
 def load_decisions(log: Path, lang: str) -> Decisions:
@@ -74,7 +80,7 @@ def load_decisions(log: Path, lang: str) -> Decisions:
         d.declined = _split(data["declined"]) if isinstance(data.get("declined"), str) else None
         for entry in applied:
             if entry.get("para"):
-                d.add(entry["para"], entry.get("check"), entry.get("op"), entry.get("from"), entry.get("to"))
+                d.add(entry["para"], entry)
         return d
     original = log.with_name(log.name.removesuffix(".changes.json"))
     if not original.is_file():
@@ -86,8 +92,7 @@ def load_decisions(log: Path, lang: str) -> Decisions:
     for entry in applied:
         doc, k = docs.get(entry.get("doc")), entry.get("paragraph")
         if doc is not None and isinstance(k, int) and 0 < k <= len(doc.paragraphs):
-            changed = (entry.get("check"), entry.get("op"), entry.get("from"), entry.get("to"))
-            d.add(para_hash(doc.paragraphs[k - 1].text), *changed)
+            d.add(para_hash(doc.paragraphs[k - 1].text), entry)
     return d
 
 
@@ -104,6 +109,13 @@ def replay(issues: list[Issue], d: Decisions) -> tuple[set[int], list[Issue]]:
         op, rep = str(i.f.op), i.replacement
         if (h, i.checker.id, op, i.original, rep) in d.exact:
             chosen.add(i.id)
+        elif i.checker.id in LISTED:  # today's list wins, except over what you left out or typed yourself
+            if d.declined is None or finding_hash(i) not in d.declined:
+                if i.f.op not in TEXT_OPS or (h, i.original) not in d.retyped:
+                    new.append(i)
+                    continue
+                i.custom = d.retyped[(h, i.original)]
+                chosen.add(i.id)
         elif i.f.op in TEXT_OPS and (h, i.checker.id, op, i.original) in d.typed:
             i.custom = d.typed[(h, i.checker.id, op, i.original)]
             chosen.add(i.id)

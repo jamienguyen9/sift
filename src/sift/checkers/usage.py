@@ -39,7 +39,8 @@ LAYERS = re.compile(r"\b(?:eggs?|hens?|birds?|chickens?|goose|geese|turtles?)\b"
 class LayLie(RegexChecker):
     id, section, title = "lay_lie", GRAMMAR, "Laying for lying"
     languages = {"en"}
-    rx = re.compile(r"(?<![\w-])[Ll]aying(?=\s+(?:on|in|there|motionless|dead|unconscious|flat)(?![\w-]))")
+    # The lookbehind sits after the first letter so the regex engine can still search for "aying"
+    rx = re.compile(r"[Ll](?<![\w-].)aying(?=\s+(?:on|in|there|motionless|dead|unconscious|flat)(?![\w-]))")
 
     def fix(self, m: re.Match, para: Paragraph) -> Optional[tuple]:
         text = m.string

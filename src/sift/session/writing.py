@@ -74,6 +74,7 @@ def write_log(path: Path, outcome: Outcome) -> Optional[str]:
             "context": i.snippet(),
             "para": para_hash(i.para.text),  # so a newer download can repeat this (clean/replay.py)
         }
+        | ({"offered": i.f.replacement} if i.replacement != i.f.replacement else {})  # you typed your own
         for i in outcome.applied
     ]
     log += [

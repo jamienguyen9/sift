@@ -18,7 +18,7 @@ from sift.cli import main
 from sift.common.config import Config
 from sift.common.errors import EpubError
 from sift.epub.book import EpubBook
-from sift.session import ScanOptions, scan_book
+from sift.session import ScanOptions, apply_and_write, log_path, scan_book, write_log
 
 ID = "3:0af21faab028"
 
@@ -126,6 +126,15 @@ def test_sift_text_prints_brackets_as_they_are(tmp_path, capsys):
     assert "\t[bold] You gained [Memory].\n" in capsys.readouterr().out
 
 
+def test_sift_text_says_which_chapter_it_left_out(tmp_path, capsys):
+    deep = HEAD + "<div>" * 2000 + "Lost." + "</div>" * 2000 + TAIL
+    path = make_epub(tmp_path / "b.epub", ch1=deep)
+    assert main(["text", str(path)]) == 0
+    out, err = capsys.readouterr()
+    assert "ch1.xhtml" in err and "skipped" in err
+    assert out and "skipped" not in out
+
+
 def test_sift_text_needs_a_book(tmp_path, capsys):
     assert main(["text", str(tmp_path / "no.epub")]) == 2
     bad = tmp_path / "bad.epub"
@@ -225,7 +234,7 @@ def test_a_hash_shared_by_two_paragraphs_needs_the_right_number(tmp_path):
     body = "<p>Same casts.</p><p>Same casts.</p>"
     ident = ids(tmp_path, body)["Same casts."]
     _, cfg, issues = scan_with(tmp_path, body, [fix("999:" + ident.split(":")[1], "casts", "castes")])
-    assert not found(issues, "proofread") and "1 fix list entries not used" in cfg.warnings[-1]
+    assert not found(issues, "proofread") and "1 fix list entry not used" in cfg.warnings[-1]
 
 
 def test_remove_and_join_entries(tmp_path):
@@ -270,7 +279,9 @@ def test_control_characters_never_reach_the_label(tmp_path):
     assert hit.f.group == "[31mred"
 
 
-@pytest.mark.parametrize("new", ["too\nand", "a\tb", "a\x00", "a\x1b", "a\ue000", "a\ufffc", "a\ud800"])
+@pytest.mark.parametrize(
+    "new", ["too\nand", "a\tb", "a\x00", "a\x1b", "a\ue000", "a\ufffc", "a\ud800", "a\ufffe", "a\uffff"]
+)
 def test_a_replace_with_unprintable_characters_is_rejected(tmp_path, new):
     fixes = load_fixes(write_list(tmp_path, json.dumps(fix(ID, "two", new))))
     assert fixes.entries == [] and fixes.problems[0].startswith("line 1: ")
@@ -314,7 +325,7 @@ def test_only_a_ticked_stronger_fix_displaces_a_sure_entry_and_it_is_reported(tm
     issues = scan(book, cfg)
     assert len(found(issues, "proofread")) == (0 if ticked else 1)
     assert len(found(issues, "user_rule")) == 1
-    assert cfg.warnings == (["1 fix list entries not used: line 1: overlapped by another fix"] if ticked else [])
+    assert cfg.warnings == (["1 fix list entry not used: line 1: overlapped by another fix"] if ticked else [])
 
 
 def test_a_saved_scan_keeps_the_fixes_and_the_warning(tmp_path):
@@ -326,7 +337,7 @@ def test_a_saved_scan_keeps_the_fixes_and_the_warning(tmp_path):
         s = scan_book(tmp_path / "b.epub", opts)
         notes = [n.text for n in s.notes]
         assert any("saved scan" in n for n in notes) == cached
-        assert any("1 fix list entries not used: line 2: not JSON" in n for n in notes)
+        assert any("1 fix list entry not used: line 2: not JSON" in n for n in notes)
         assert [i.f.replacement for i in found(s.issues, "proofread")] == ["castes"]
     write_list(tmp_path, json.dumps(fix(ident, "casts", "castles")))  # a changed list is scanned again
     s = scan_book(tmp_path / "b.epub", opts)
@@ -521,3 +532,116 @@ def test_a_listed_join_and_remove_on_one_paragraph(tmp_path):
     entries = [{"id": ident, "kind": k, "sure": True} for k in ("join", "remove")]
     book, _, issues = scan_with(tmp_path, body, entries)
     assert_join_refused(book, [i for i in issues if i.ticked], Op.REMOVE_BLOCK)
+
+
+@pytest.mark.parametrize(
+    "body, text, why",
+    [
+        ('<p id="x">Read more here.</p>', "Read more here.", "it may be a link target"),
+        ('<p><a id="x"></a>Read more here.</p>', "Read more here.", "it may be a link target"),
+        ("<p>Read more<br/>here.</p>", "Read more here.", "it holds more than this line"),
+        ('<p>Read more <img src="a.png" alt=""/>here.</p>', "Read more here.", "it holds more than this line"),
+        ("Loose text.<p>Story.</p>", "Loose text.", "it holds more than this line"),
+        (
+            '<p id="x">Read more<br/>here.</p>',
+            "Read more here.",
+            "it holds more than this line and it may be a link target",
+        ),
+    ],
+)
+def test_a_remove_by_hand_says_the_true_reason(tmp_path, body, text, why):
+    ident = next(i for t, i in ids(tmp_path, body).items() if t.replace("\ufffc", "") == text)
+    _, cfg, issues = scan_with(tmp_path, body, [{"id": ident, "kind": "remove", "sure": True}])
+    (hit,) = found(issues, "proofread")
+    assert hit.f.op == Op.NOTE and hit.f.message == f"Proofreading: remove this paragraph by hand ({why})"
+    assert cfg.warnings == [f"1 fix list entry left to do by hand: line 1: remove this paragraph by hand ({why})"]
+
+
+def test_only_sure_entries_are_reported_as_left_to_do_by_hand(tmp_path):
+    body = '<p id="x">Read more here.</p><p>The warrior</p><h2>ruled.</h2>'
+    known = ids(tmp_path, body)
+    remove, join = ({"id": known[t], "kind": k} for t, k in (("Read more here.", "remove"), ("The warrior", "join")))
+    _, cfg, issues = scan_with(tmp_path, body, [remove, join | {"sure": True}, fix("9:000000000000", "a", "b")])
+    assert len(found(issues, "proofread")) == len(found(issues, "proofread_unsure")) == 1
+    assert [w.split(": ")[:2] for w in cfg.warnings] == [
+        ["1 fix list entry not used", "line 3"],
+        ["1 fix list entry left to do by hand", "line 2"],
+    ]
+
+
+def test_auto_clean_counts_what_it_skipped_and_what_is_left_by_hand(tmp_path, capsys):
+    body = f'<p>Drop this line</p><p>{KEEP}</p><p id="x">Read more here.</p>'
+    known = ids(tmp_path, body)
+    entries = [{"id": known["Drop this line"], "kind": k, "sure": True} for k in ("join", "remove")]
+    entries.append({"id": known["Read more here."], "kind": "remove", "sure": True})
+    lst = write_list(tmp_path, *map(json.dumps, entries))
+    argv = ["clean", "--auto", str(tmp_path / "b.epub"), "--fixes", str(lst), "-o", str(tmp_path / "out.epub")]
+    assert main(argv) == 0
+    out, err = capsys.readouterr()
+    log = json.loads((tmp_path / "changes" / "out.epub.changes.json").read_text("utf-8"))
+    assert len(log["skipped"]) == 1  # the join: its paragraph was removed
+    assert out.splitlines()[-1].startswith("Applied 1 fix") and ", skipped 1. Wrote" in out
+    assert "1 fix list entry left to do by hand: line 3: " in err
+
+
+CASTS = "The warrior casts ruled."
+
+
+def clean_then_update(tmp_path, first, second, custom=None, pick=True, drop=()):
+    """Clean with the list entry first, then scan the newer download with second. Returns that scan."""
+    body = f"<p>{CASTS}</p>"
+    ident = ids(tmp_path, body)[CASTS]
+    lst = write_list(tmp_path, json.dumps(fix(ident, "casts", **first)))
+    s = scan_book(tmp_path / "b.epub", ScanOptions(fixes=str(lst)))
+    (hit,) = [i for i in s.issues if i.checker.id.startswith("proofread")]
+    hit.custom = custom
+    picked = {i.id for i in s.issues if i.ticked} - {hit.id} | ({hit.id} if pick else set())
+    out = tmp_path / "one.epub"
+    log = log_path(out)
+    write_log(log, apply_and_write(s, (picked, "epub", False), out))
+    log.write_text(json.dumps({k: v for k, v in json.loads(log.read_text("utf-8")).items() if k not in drop}), "utf-8")
+    new = make_epub(tmp_path / "new.epub", ch1=HEAD + body + "<p>A new line.</p>" + TAIL)
+    write_list(tmp_path, json.dumps(fix(ident, "casts", **second)))
+    return scan_book(new, ScanOptions(fixes=str(lst), update=str(out)))
+
+
+@pytest.mark.parametrize("was_sure", [True, False])
+@pytest.mark.parametrize("sure", [True, False])
+def test_update_takes_the_corrected_list_over_the_last_one(tmp_path, was_sure, sure):
+    s = clean_then_update(tmp_path, {"replace": "castles", "sure": was_sure}, {"replace": "castes", "sure": sure})
+    (hit,) = found(s.issues, "proofread" if sure else "proofread_unsure")
+    assert (hit.replacement, hit.ticked) == ("castes", sure) and hit.id not in s.replayed
+    assert hit in [i for groups in s.sections.values() for g in groups for i in g.issues]  # shown for review
+
+
+def test_update_repeats_and_declines_the_same_listed_fix(tmp_path):
+    same = {"replace": "castes"}
+    (hit,) = found((s := clean_then_update(tmp_path, same, same)).issues, "proofread")
+    assert hit.ticked and hit.id in s.replayed
+    (hit,) = found((s := clean_then_update(tmp_path, same, same, pick=False)).issues, "proofread")
+    assert not hit.ticked and hit.id not in s.replayed
+
+
+def test_update_without_declined_findings_in_the_log_keeps_the_entry_ticked(tmp_path):
+    same = {"replace": "castes"}
+    s = clean_then_update(tmp_path, same, same, pick=False, drop=("declined",))
+    (hit,) = found(s.issues, "proofread")
+    assert hit.ticked and hit.id not in s.replayed
+
+
+@pytest.mark.parametrize("second", ["castles", "castes"])
+@pytest.mark.parametrize("sure", [True, False])
+def test_update_types_again_what_you_typed_over_a_listed_fix(tmp_path, second, sure):
+    s = clean_then_update(tmp_path, {"replace": "castles"}, {"replace": second, "sure": sure}, custom="kings")
+    (hit,) = found(s.issues, "proofread" if sure else "proofread_unsure")
+    assert hit.replacement == "kings" and hit.ticked and hit.id in s.replayed
+
+
+def test_auto_update_writes_the_corrected_list(tmp_path):
+    clean_then_update(tmp_path, {"replace": "castles"}, {"replace": "castes"})
+    new, lst = str(tmp_path / "new.epub"), str(tmp_path / "f.jsonl")
+    argv = ["clean", "--auto", new, "--fixes", lst, "--update", str(tmp_path / "one.epub")]
+    assert main([*argv, "-o", str(tmp_path / "two.epub")]) == 0
+    cleaned = EpubBook(tmp_path / "two.epub")
+    cleaned.load("en")
+    assert "The warrior castes ruled." in chapter_text(cleaned)

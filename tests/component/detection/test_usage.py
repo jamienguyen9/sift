@@ -47,6 +47,8 @@ def test_laying_for_lying(tmp_path):
         "We are laying in supplies.",
         "He was laying on a coat of paint.",
         "The healer was laying on hands.",
+        "He was playing there.",
+        "They were re-laying on the floor.",
     ]
     body = "".join(f"<p>{t}</p>" for t in ticked + listed + silent)
     _, issues = scan_chapter(tmp_path / "b.epub", HEAD + body + TAIL)

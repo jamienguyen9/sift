@@ -21,7 +21,7 @@ from sift.clean.headings import (
 )
 from sift.clean.issues import Finding, Op
 from sift.common.constants import V_BREAK, V_OBJECT
-from sift.common.textutil import DASHES, EM_DASH, EN_DASH, span_back, squash
+from sift.common.textutil import DASHES, EM_DASH, EN_DASH, QUOTE_OPEN, span_back, squash
 from sift.epub.book import Paragraph
 from sift.epub.metadata import clean_title, is_placeholder_author
 from sift.epub.prune import resolve
@@ -92,6 +92,13 @@ class HeadingCleanup(Checker):
             yield Finding(s, e, "", f"note {note}", f"scraper note {note} in “{shown}”")
 
 
+def _reads_as_story(line: str, heading: str) -> bool:
+    """True for '3 days later...' under 'Days Later': quoted, or ending in punctuation the title lacks."""
+    line, heading = clean_heading(line), clean_heading(heading)
+    end = re.search(r"[^\w\s]*$", line)
+    return line[:1] in QUOTE_OPEN + "”’" or not heading.endswith(end.group(0) if end else "")
+
+
 @register
 class RepeatedHeading(Checker):
     """A chapter title shown twice at the top of the chapter (often once as h1, once as h2)."""
@@ -113,7 +120,8 @@ class RepeatedHeading(Checker):
         if bare or (key == (number, words) and (number is not None or words)):
             op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
             msg = f"{para.doc.label}: “{squash(para.text)}” repeats the title “{squash(first.text)}”"
-            yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op)
+            default = False if bare and _reads_as_story(para.text, first.text) else None
+            yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op, default=default)
 
 
 # 'Chapter 12' with nothing else: WebToEpub's heading, the real title on the line below it

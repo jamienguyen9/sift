@@ -91,13 +91,19 @@ The list has one JSON object per line. The IDs come from `sift text` of the same
 
 - Give one entry per changed word. One edit over several words loses the bold or italics between them.
 - `find` must occur exactly once in its paragraph. Include enough neighbouring words to make it so.
-- `join` joins the paragraph to the next one and `remove` deletes it. Where that would lose something
-  (an image, line breaks, nothing to join), it shows as a note to do by hand.
+- `join` joins the paragraph to the next one. It shows as a note to do by hand when no `<p>` with text
+  comes right after it (a heading, a scene break or loose text in between, or a blank paragraph).
+- `remove` deletes the paragraph. It shows as a note to do by hand when the paragraph holds an image or
+  several lines, or carries an `id` that a link may point to.
 - Only `"sure": true` starts ticked. `kind` is the label it is grouped under.
 - Sift counts the lines it could not use and shows why for the first five: bad JSON, an unknown ID,
-  text not found or found twice, a `replace` holding control characters, or text already changed by
-  one of your rules. A join that would take in a paragraph being removed is skipped, and the change
-  log says so.
+  text not found or found twice, text running across a line break or image, a `replace` that is the same
+  as `find` or holds control characters, or text already changed by one of your rules. Sure entries left
+  to do by hand are counted the same way.
+- A join that would take in a paragraph being removed, or a title line that moves into its heading, is
+  skipped. The change log says so, and `sift clean` prints how many changes it skipped.
+- With `--update`, pass the list again. A corrected list replaces what the old one wrote; what you typed
+  yourself or left out last time stays as you decided.
 
 ## Documentation
 
