@@ -112,6 +112,10 @@ def _theme(p: Parser) -> None:
     p.add_argument("--theme", help="colour theme for this run (see sift themes; Settings saves one for good)")
 
 
+def _fixes(p: Parser) -> None:
+    p.add_argument("--fixes", metavar="LIST", help="a proofreading fix list for this book (IDs from sift text)")
+
+
 def _update(p: Parser) -> None:
     p.add_argument(
         "--update",
@@ -162,6 +166,7 @@ def build_parser() -> Parser:
     p.add_argument(
         "-o", "--output", help="output file for one book, or a folder ending in / (default: <name>.fixed.epub)"
     )
+    _fixes(p)
     _update(p)
     _theme(p)
     _scan_options(p)
@@ -170,6 +175,7 @@ def build_parser() -> Parser:
     p.add_argument("book", metavar="BOOK")
     p.add_argument("--context", action="store_true", help="show each check's name and examples from the book")
     p.add_argument("--examples", type=non_negative, metavar="N", help="with --context: examples per group (default 3)")
+    _fixes(p)
     _update(p)
     _scan_options(p)
 

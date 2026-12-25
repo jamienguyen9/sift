@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from sift.clean.cache import load_scan, save_choices, save_scan, scan_key
+from sift.clean.fixlist import load_fixes
 from sift.clean.issues import Issue, Op
 from sift.clean.markup import MarkupFix, markup_summary, repair_markup
 from sift.clean.replay import load_decisions, para_hash, replay
@@ -60,6 +61,8 @@ def scan_book(
     if not opts.no_rules:
         cfg.rules, problems = load_rules(Path(opts.rules).expanduser() if opts.rules else None)
         cfg.warnings.extend(problems)  # a broken rule is skipped and reported, never fatal
+    if opts.fixes:
+        cfg.fixes = load_fixes(Path(opts.fixes).expanduser())
     progress("Loading dictionaries", 0, 1)
     cfg.spell = SpellBackend.create(cfg) if cfg.spelling else None
     key = scan_key(src, cfg) if d.cache and not opts.no_cache else None

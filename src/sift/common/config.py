@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
+    from sift.clean.fixlist import Entry, FixList
+    from sift.clean.issues import Finding
     from sift.clean.rules import Rule
     from sift.clean.spell import SpellBackend
 
@@ -27,6 +29,8 @@ class Config:
     spell: Optional["SpellBackend"] = None
     warnings: list[str] = field(default_factory=list)
     rules: list["Rule"] = field(default_factory=list)  # your find-and-replace rules (rules.toml)
+    fixes: Optional["FixList"] = None  # a proofreading fix list (--fixes)
+    fix_matches: Optional[tuple[dict[tuple[str, int], list[tuple["Entry", "Finding"]]], list[str]]] = None  # resolved
 
     @property
     def base_lang(self) -> str:

@@ -7,12 +7,17 @@ import re
 
 import pytest
 
-from samples import HEAD, TAIL, make_epub
+from samples import HEAD, TAIL, found, make_epub
+from sift.clean.apply import apply_fixes
 from sift.clean.fixlist import load_fixes, numbered
+from sift.clean.issues import Op
 from sift.clean.replay import para_hash
+from sift.clean.scan import scan
 from sift.cli import main
+from sift.common.config import Config
 from sift.common.errors import EpubError
 from sift.epub.book import EpubBook
+from sift.session import ScanOptions, scan_book
 
 ID = "3:0af21faab028"
 
@@ -126,3 +131,184 @@ def test_sift_text_needs_a_book(tmp_path, capsys):
     bad.write_bytes(b"not a zip")
     assert main(["text", str(bad)]) == 1
     assert capsys.readouterr().out == ""
+
+
+def ids(tmp_path, body):
+    """The IDs of the first chapter's paragraphs, by shown text."""
+    return {shown: ident for ident, _, shown in numbered(load(tmp_path, body))}
+
+
+def scan_with(tmp_path, body, entries):
+    book = load(tmp_path, body)
+    lst = write_list(tmp_path, *(json.dumps(e) for e in entries))
+    cfg = Config(lang="en", fixes=load_fixes(lst))
+    return book, cfg, scan(book, cfg)
+
+
+def fix(ident, find, replace, sure=True, kind="wrong word"):
+    return {"id": ident, "find": find, "replace": replace, "sure": sure, "kind": kind}
+
+
+def chapter_text(book):
+    body = book.docs[0].tree.getroot().find(".//{*}body")
+    return " ".join("".join(body.itertext()).split())
+
+
+def test_sure_fixes_are_ticked_and_apply(tmp_path):
+    body = "<p>The warrior casts ruled.</p>"
+    entry = fix(ids(tmp_path, body)["The warrior casts ruled."], "casts ruled", "castes ruled")
+    book, _, issues = scan_with(tmp_path, body, [entry])
+    (hit,) = found(issues, "proofread")
+    assert hit.default and (hit.original, hit.f.replacement) == ("casts", "castes")
+    assert hit.f.group == "wrong word" and hit.checker.section == "Proofreading"
+    apply_fixes([hit])
+    assert "The warrior castes ruled." in chapter_text(book)
+
+
+def test_offsets_map_back_past_extra_spaces_and_zero_width_characters(tmp_path):
+    body = "<p>  The   warrior\u200b  <em>ca\u200bsts</em> ruled.</p>"
+    entry = fix(ids(tmp_path, body)["The warrior casts ruled."], "warrior casts ruled.", "warrior castes ruled.")
+    book, _, issues = scan_with(tmp_path, body, [entry])
+    (hit,) = found(issues, "proofread")
+    assert (hit.original, hit.f.replacement) == ("ca\u200bsts", "castes")
+    apply_fixes([hit])
+    assert "<em" not in chapter_text(book) and "castes ruled." in chapter_text(book)
+
+
+@pytest.mark.parametrize(
+    "find, new, after",
+    [
+        ("saw cat", "saw the cat", "I saw the cat today."),
+        ("saw cat today.", "cat today.", "I cat today."),
+    ],
+)
+def test_added_and_dropped_words(tmp_path, find, new, after):
+    body = "<p>I saw cat today.</p>"
+    book, _, issues = scan_with(tmp_path, body, [fix(ids(tmp_path, body)["I saw cat today."], find, new)])
+    apply_fixes(found(issues, "proofread"))
+    assert after in chapter_text(book)
+
+
+def test_unsure_entry_never_displaces_a_ticked_fix(tmp_path):
+    body = "<p>He waited... Then he left.</p>"
+    entry = fix(ids(tmp_path, body)["He waited... Then he left."], "waited... Then", "waited. Then", sure=False)
+    _, _, issues = scan_with(tmp_path, body, [entry])
+    assert found(issues, "ellipsis")[0].default and not found(issues, "proofread_unsure")[0].default
+
+
+def test_unmatched_and_ambiguous_entries_are_reported(tmp_path):
+    body = "<p>The cat saw the dog.</p>"
+    ident = ids(tmp_path, body)["The cat saw the dog."]
+    entries = [fix(ident, "horse", "pony"), fix(ident, "he", "she"), fix("1:000000000000", "cat", "rat")]
+    _, cfg, issues = scan_with(tmp_path, body, entries)
+    assert not found(issues, "proofread") and "3 fix list entries not used" in cfg.warnings[-1]
+    assert "line 1: " in cfg.warnings[-1] and len(cfg.warnings) == 1
+
+
+def test_a_span_over_a_line_break_or_changing_nothing_is_reported(tmp_path):
+    body = "<p>Story line.<br/>Ad line.</p>"
+    ident = ids(tmp_path, body)["Story line. Ad line."]
+    entries = [fix(ident, "line. Ad", "line, ad"), fix(ident, "Story", "Story")]
+    _, cfg, issues = scan_with(tmp_path, body, entries)
+    assert not found(issues, "proofread") and "2 fix list entries not used" in cfg.warnings[-1]
+
+
+def test_moved_paragraph_is_found_by_its_hash(tmp_path):
+    body = "<p>The warrior casts ruled.</p>"
+    ident = ids(tmp_path, body)["The warrior casts ruled."]
+    _, _, issues = scan_with(tmp_path, body, [fix("999:" + ident.split(":")[1], "casts", "castes")])
+    assert len(found(issues, "proofread")) == 1
+
+
+def test_a_hash_shared_by_two_paragraphs_needs_the_right_number(tmp_path):
+    body = "<p>Same casts.</p><p>Same casts.</p>"
+    ident = ids(tmp_path, body)["Same casts."]
+    _, cfg, issues = scan_with(tmp_path, body, [fix("999:" + ident.split(":")[1], "casts", "castes")])
+    assert not found(issues, "proofread") and "1 fix list entries not used" in cfg.warnings[-1]
+
+
+def test_remove_and_join_entries(tmp_path):
+    body = "<p>Read more here.</p><p>The warrior</p><p>ruled.</p>"
+    known = ids(tmp_path, body)
+    entries = [
+        {"id": known["Read more here."], "kind": "remove", "sure": True},
+        {"id": known["The warrior"], "kind": "join", "sure": True},
+    ]
+    book, _, issues = scan_with(tmp_path, body, entries)
+    assert [i.f.op for i in found(issues, "proofread")] == [Op.REMOVE_BLOCK, Op.MERGE_NEXT]
+    apply_fixes(found(issues, "proofread"))
+    assert "Read more" not in chapter_text(book) and "The warrior ruled." in chapter_text(book)
+
+
+def test_joining_the_last_paragraph_is_only_a_note(tmp_path):
+    book = load(tmp_path, "<p>End</p>")
+    ident = [i for i, p, _ in numbered(book) if p.doc is book.docs[0]][-1]
+    _, _, issues = scan_with(tmp_path, "<p>End</p>", [{"id": ident, "kind": "join", "sure": True}])
+    (hit,) = found(issues, "proofread")
+    assert hit.f.op == Op.NOTE and not hit.ticked and hit.snippet()
+
+
+def test_remove_is_only_a_note_when_the_block_holds_more(tmp_path):
+    body = "<p>Story line.<br/>Ad line.</p>Loose text."
+    known = ids(tmp_path, body)
+    entries = [{"id": i, "kind": "remove", "sure": True} for t, i in known.items() if "line" in t or "Loose" in t]
+    assert len(entries) == 2
+    book, _, issues = scan_with(tmp_path, body, entries)
+    before = chapter_text(book)
+    hits = found(issues, "proofread")
+    assert [i.f.op for i in hits] == [Op.NOTE, Op.NOTE]
+    apply_fixes(hits)
+    assert chapter_text(book) == before
+
+
+def test_control_characters_never_reach_the_label_or_the_book(tmp_path):
+    body = "<p>The warrior casts ruled.</p>"
+    ident = ids(tmp_path, body)["The warrior casts ruled."]
+    entry = fix(ident, "casts", "cas\x00t\x1b\nes", kind="\x1b[31mred\x07")
+    book, _, issues = scan_with(tmp_path, body, [entry])
+    (hit,) = found(issues, "proofread")
+    assert (hit.f.group, hit.f.replacement) == ("[31mred", "castes")
+
+
+def test_a_saved_scan_keeps_the_fixes_and_the_warning(tmp_path):
+    body = "<p>The warrior casts ruled.</p>"
+    ident = ids(tmp_path, body)["The warrior casts ruled."]
+    lst = write_list(tmp_path, json.dumps(fix(ident, "casts", "castes")), "not json")
+    opts = ScanOptions(fixes=str(lst))
+    for cached in (False, True):
+        s = scan_book(tmp_path / "b.epub", opts)
+        notes = [n.text for n in s.notes]
+        assert any("saved scan" in n for n in notes) == cached
+        assert any("1 fix list entries not used: line 2: not JSON" in n for n in notes)
+        assert [i.f.replacement for i in found(s.issues, "proofread")] == ["castes"]
+    write_list(tmp_path, json.dumps(fix(ident, "casts", "castles")))  # a changed list is scanned again
+    s = scan_book(tmp_path / "b.epub", opts)
+    assert [i.f.replacement for i in found(s.issues, "proofread")] == ["castles"]
+
+
+def test_auto_clean_with_fixes_writes_them(tmp_path):
+    body = "<p>The warrior casts ruled.</p>"
+    ident = ids(tmp_path, body)["The warrior casts ruled."]
+    lst = write_list(tmp_path, json.dumps(fix(ident, "casts", "castes")))
+    book, out = tmp_path / "b.epub", tmp_path / "out.epub"
+    assert main(["clean", "--auto", str(book), "--fixes", str(lst), "-o", str(out)]) == 0
+    cleaned = EpubBook(out)
+    cleaned.load("en")
+    assert "castes" in chapter_text(cleaned)
+
+
+def test_report_shows_the_proofreading_section(tmp_path, capsys):
+    body = "<p>The warrior casts ruled.</p>"
+    ident = ids(tmp_path, body)["The warrior casts ruled."]
+    lst = write_list(tmp_path, json.dumps(fix(ident, "casts", "castes")))
+    assert main(["report", str(tmp_path / "b.epub"), "--fixes", str(lst)]) == 0
+    assert "== Proofreading ==" in capsys.readouterr().out
+
+
+def test_fixes_usage_errors(tmp_path, capsys):
+    book, lst = str(make_epub(tmp_path / "b.epub")), str(write_list(tmp_path, ""))
+    assert main(["clean", "--auto", book, book, "--fixes", lst]) == 2
+    assert "--fixes takes one book." in capsys.readouterr().err
+    for command in (["report", book], ["clean", "--auto", book]):
+        assert main([*command, "--fixes", str(tmp_path / "no.jsonl")]) == 2
+        assert "File not found" in capsys.readouterr().err

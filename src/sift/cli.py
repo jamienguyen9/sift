@@ -479,6 +479,11 @@ def usage_problem(a: argparse.Namespace) -> str:
     update = getattr(a, "update", None)
     if update and not Path(update).expanduser().exists():
         return f"File not found: {update}"
+    fixes = getattr(a, "fixes", None)
+    if fixes and len(getattr(a, "epub", ())) > 1:
+        return "--fixes takes one book."
+    if fixes and not Path(fixes).expanduser().is_file():
+        return f"File not found: {fixes}"
     match a.command:
         case "library":
             if a.forget_dir and a.dir:

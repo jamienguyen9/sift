@@ -58,6 +58,7 @@ class ScanOptions:
     spell_freq_ignore: Optional[int] = None
     rules: Optional[str] = None
     no_rules: bool = False
+    fixes: Optional[str] = None  # a proofreading fix list
     no_cache: bool = False
     update: Optional[str] = None  # a cleaned copy of this book: repeat its decisions (update_from)
 
