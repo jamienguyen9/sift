@@ -10,7 +10,20 @@ from sift import __version__
 from sift.common.config import default_ignore_file
 from sift.epub.split import DEFAULT_PATTERN
 
-COMMANDS = ("library", "clean", "report", "meta", "chapters", "split", "join", "rules", "fonts", "themes", "cache")
+COMMANDS = (
+    "library",
+    "clean",
+    "report",
+    "meta",
+    "chapters",
+    "text",
+    "split",
+    "join",
+    "rules",
+    "fonts",
+    "themes",
+    "cache",
+)
 TOP_LEVEL = ("-h", "--help", "--version")
 
 # Flags from before 1.0 and what replaced them: used, they fail with this hint instead of a bare usage error.
@@ -172,6 +185,9 @@ def build_parser() -> Parser:
     _theme(p)
 
     p = command("chapters", "list a book's chapters and their numbers")
+    p.add_argument("book", metavar="BOOK")
+
+    p = command("text", "print each paragraph with its ID, for a proofreading fix list")
     p.add_argument("book", metavar="BOOK")
 
     p = command("split", "split a book into volumes")
