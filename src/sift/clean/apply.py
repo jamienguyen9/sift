@@ -139,7 +139,9 @@ def remove_title_line(heading: Paragraph) -> bool:
     return line is heading.block.getnext() and remove_block(line)
 
 
-def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
+def add_footnotes(
+    notes: list[Issue], epub3: bool, skipped: list[str], absorbed: dict[etree._Element, etree._Element]
+) -> None:
     """Put each cut note at the end of its chapter, numbered, linked both ways from where it was."""
     by_doc: dict[int, list[Issue]] = defaultdict(list)
     for i in notes:
@@ -150,9 +152,12 @@ def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
         ids = {el.get("id") for el in doc.tree.getroot().iter() if el.get("id")}
         k = 0
         for i in sorted(items, key=lambda i: (i.para.index, i.f.start)):
-            if doc.tree.getroot() not in i.para.block.iterancestors():  # still in the page?
+            block = i.para.block
+            while block in absorbed:  # joined to an earlier paragraph: the mark went with it
+                block = absorbed[block]
+            if doc.tree.getroot() not in block.iterancestors():  # still in the page?
                 continue  # its paragraph was removed too (a weaker check's pick): the note goes with it
-            spot = _take_mark(i.para.block)
+            spot = _take_mark(block)
             if spot is None or body is None:
                 skipped.append(f"{doc.href} ¶{i.para.index + 1}: translator's note kept in the text")
                 continue
@@ -160,7 +165,7 @@ def add_footnotes(notes: list[Issue], epub3: bool, skipped: list[str]) -> None:
             while f"sift-tn{k}" in ids or f"sift-tnref{k}" in ids:
                 k += 1
             html5 = epub3 and not doc.html
-            ref = _note_ref(i.para, spot, k, html5)
+            ref = _note_ref(block, spot, k, html5)
             attrib = {"id": f"sift-tn{k}", "class": "footnote"}
             note = _make(body, "aside", "footnote", **attrib) if html5 else _make(body, "div", **attrib)
             p = _make(note, "p")
@@ -192,11 +197,10 @@ def _take_mark(block: etree._Element) -> Optional[tuple[etree._Element, str, int
     return None
 
 
-def _note_ref(para: Paragraph, spot: tuple[etree._Element, str, int], k: int, epub3: bool) -> str:
+def _note_ref(block: etree._Element, spot: tuple[etree._Element, str, int], k: int, epub3: bool) -> str:
     """A superscript link to note k where the mark was; a note that was a whole paragraph is
     removed and its link goes at the end of the paragraph before it. Returns the link's id."""
     el, attr, at = spot
-    block = para.block
     prev = block.getprevious()
     if not "".join(block.itertext()).strip() and prev is not None and removable(block) and local(prev.tag) == "p":
         remove_block(block)
@@ -284,8 +288,12 @@ def _curl_inside(edit: Issue, quote: Finding, text: str) -> Issue:
     return Issue(edit.id, edit.checker, edit.para, f, edit.original, edit.default)
 
 
-def _apply_structural(structural: list[Issue], applied: list[Issue], skipped: list[str]) -> None:
-    """Merge or remove whole paragraphs and metadata entries, last first (so paragraph numbers hold)."""
+def _apply_structural(
+    structural: list[Issue], applied: list[Issue], skipped: list[str]
+) -> dict[etree._Element, etree._Element]:
+    """Merge or remove whole paragraphs and metadata entries, last first (so paragraph numbers hold).
+    Returns each joined-away block and the block that took its content."""
+    absorbed: dict[etree._Element, etree._Element] = {}
     order = {d.href: k for k, d in enumerate({i.para.doc.href: i.para.doc for i in structural}.values())}
     actions: dict[str, Callable[[Issue], bool]] = {
         Op.MERGE_NEXT: lambda i: merge_next(i.para),
@@ -301,8 +309,11 @@ def _apply_structural(structural: list[Issue], applied: list[Issue], skipped: li
         if ok:
             i.para.doc.dirty = True
             applied.append(i)
+            if i.f.op == Op.MERGE_NEXT:
+                absorbed[i.para.doc.paragraphs[i.para.index + 1].block] = i.para.block
         else:
             skipped.append(f"{i.para.doc.href} ¶{i.para.index + 1}: could not {i.f.op}")
+    return absorbed
 
 
 def _partition(issues: Iterable[Issue]) -> tuple[dict[int, tuple[Paragraph, list[Issue]]], list[Issue]]:
@@ -398,10 +409,10 @@ def apply_fixes(issues: Iterable[Issue], book: Optional[EpubBook] = None) -> tup
         _sync_labels(applied, book)
     docs = [i for i in structural if i.f.op == Op.REMOVE_DOC]
     structural = [i for i in structural if i.f.op != Op.REMOVE_DOC]
-    _apply_structural(structural, applied, skipped)
+    absorbed = _apply_structural(structural, applied, skipped)
     notes = [i for i in applied if i.f.op == Op.FOOTNOTE]
     if notes:
-        add_footnotes(notes, book is not None and book.epub_version.startswith("3"), skipped)
+        add_footnotes(notes, book is not None and book.epub_version.startswith("3"), skipped, absorbed)
     _remove_title_lines(applied, skipped)
     _remove_chapters(docs, book, applied, skipped)
     return applied, skipped

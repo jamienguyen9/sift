@@ -412,3 +412,44 @@ def test_listed_join_and_split_para_join_once(tmp_path, sure, end):
     assert hit.ticked == (sure or ticked_split)
     assert hit.checker.id == ("proofread" if sure else "split_para" if ticked_split else "proofread_unsure")
     assert not cfg.warnings
+
+
+NOTE_TEXT = "A pun on the word bridge."
+
+
+@pytest.mark.parametrize(
+    "rest, starts",
+    [
+        (f"<p>He said nothing at all. (T/N: {NOTE_TEXT})</p>", 1),
+        (f"<p>(T/N: {NOTE_TEXT})</p>", 1),
+        (f"<p>He said</p><p>nothing at all. (T/N: {NOTE_TEXT})</p>", 2),  # a chain of joins
+    ],
+)
+def test_a_translator_note_survives_its_paragraph_being_joined(tmp_path, rest, starts):
+    body = f"<p>The warrior turned and</p>{rest}"
+    book, _, issues = joins(tmp_path, body, *["The warrior turned and", "He said"][:starts])
+    picked = [i for i in issues if i.ticked]
+    assert {Op.MERGE_NEXT, Op.FOOTNOTE} <= {i.f.op for i in picked}
+    _, skipped = apply_fixes(picked)
+    text = chapter_text(book)
+    assert not skipped and "\ue000" not in text and "(T/N" not in text
+    assert f"1. {NOTE_TEXT}" in text and "The warrior turned and" in text
+    assert book.docs[0].tree.getroot().find(".//{*}p//{*}sup/{*}a") is not None
+
+
+def test_a_translator_note_survives_a_picked_split_para_join(tmp_path):
+    body = f"<p>He walked slowly down the long road to the</p><p>market and bought bread. (T/N: {NOTE_TEXT})</p>"
+    book = load(tmp_path, body)
+    issues = scan(book, Config(lang="en"))
+    picked = [i for i in issues if i.ticked or i.f.op == Op.MERGE_NEXT]
+    assert {Op.MERGE_NEXT, Op.FOOTNOTE} <= {i.f.op for i in picked}
+    apply_fixes(picked)
+    assert "\ue000" not in chapter_text(book) and f"1. {NOTE_TEXT}" in chapter_text(book)
+
+
+@pytest.mark.parametrize("between, after", [("loose", ""), ("", "loose")])
+def test_split_para_never_offers_a_join_apply_refuses(tmp_path, between, after):
+    first = "He walked slowly down the long road to the"
+    body = f"<p>He stopped there.</p><p>{first}</p>{between}<p>market.</p>{after}"
+    issues = scan(load(tmp_path, body), Config(lang="en"))
+    assert not found(issues, "split_para")
