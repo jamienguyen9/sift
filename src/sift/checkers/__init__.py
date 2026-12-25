@@ -14,6 +14,7 @@ from sift.checkers import (
     rules,
     spelling,
     typography,
+    usage,
     watermarks,
     whitespace,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "rules",
     "spelling",
     "typography",
+    "usage",
     "watermarks",
     "whitespace",
 ]
