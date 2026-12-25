@@ -8,7 +8,7 @@ import zipfile
 import pytest
 from lxml import etree
 
-from samples import found, make_messy_epub
+from samples import HEAD, TAIL, found, make_messy_epub, scan_chapter
 from sift.clean.apply import apply_fixes
 from sift.clean.headings import clean_heading, heading_key
 from sift.clean.scan import scan
@@ -129,3 +129,17 @@ def test_label_keeps_a_better_dash():
 
     assert not findings("Chapter 1: Ep. 22 – Three Promises", "Chapter 1: Ep. 22 - Three Promises")
     assert findings("1: Three Promises", "Chapter 1: Three Promises")  # red herring: real format fix
+
+
+def test_bare_number_line_repeats_the_heading(tmp_path):
+    h = "<h2>Chapter 1014: The Fall Of Falcon Scott (32)</h2>"
+    _, issues = scan_chapter(
+        tmp_path / "a.epub", HEAD + h + "<p>1014 The Fall of Falcon Scott (32)</p><p>Story.</p>" + TAIL
+    )
+    (hit,) = found(issues, "repeated_heading")
+    assert hit.default and hit.original == "1014 The Fall of Falcon Scott (32)"
+    for k, other in enumerate(
+        ("1015 The Fall of Falcon Scott (32)", "1014 The Fall of Falcon Scott (33)", "1014 soldiers died.")
+    ):
+        _, issues = scan_chapter(tmp_path / f"{k}.epub", HEAD + h + f"<p>{other}</p><p>Story.</p>" + TAIL)
+        assert not found(issues, "repeated_heading")

@@ -107,7 +107,10 @@ class RepeatedHeading(Checker):
         if first is None:
             return
         key = heading_key(para.text)
-        if key == heading_key(first.text) and (key[0] is not None or key[1]):
+        number, words = heading_key(first.text)
+        # '1014 The Fall' has no separator, so its number stays in the words
+        bare = number is not None and words and key == (None, f"{number} {words}")
+        if bare or (key == (number, words) and (number is not None or words)):
             op = Op.REMOVE_BLOCK if removable(para.block) else Op.NOTE
             msg = f"{para.doc.label}: “{squash(para.text)}” repeats the title “{squash(first.text)}”"
             yield Finding(0, len(para.text), None, "repeated chapter title", msg, op=op)
