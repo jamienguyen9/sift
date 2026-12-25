@@ -11,8 +11,32 @@ def test_laying_for_lying(tmp_path):
         "Laying on the ground, he stared up.",
         "She was still laying there.",
         "They remained laying in ambush.",
+        "He was laying in bed, awake.",
+        "She was laying on her side and waited.",
+        "The man was laying in a pool of blood.",
+        "He was laying flat on his back.",
+        "The beast was just laying there\u2026",
     ]
     listed = ["He looked at the item laying on his palm.", "The hens were laying in the barn."]
+    listed += [
+        "He was laying in the last brick.",
+        "The workers were laying in the new floorboards.",
+        "They were laying in a stock of firewood.",
+        "He was laying on the pressure.",
+        "He was laying on new taxes.",
+        "The cook was laying on a feast.",
+        "She was laying on the table a map.",
+        "His task was laying dead branches over the pit.",
+        "My job was laying flat stones.",
+        "They were laying dead comrades on the cart.",
+        "The masons were laying there a new road.",
+        "She was laying on the ground a thick blanket.",
+        "Laying on the floor a sheet, she began.",
+        "He was laying on the ground rules.",
+        "The chickens were laying there.",
+        "The geese were laying in the reeds.",
+        "A turtle was laying there.",
+    ]
     silent = [
         "They were laying explosive charges.",
         "He was laying down the law.",
