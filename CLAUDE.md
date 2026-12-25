@@ -12,7 +12,8 @@ cleaned books replace the originals and the originals move to `old/`. It can als
 ranges (`v`, `sift split`), join the parts of one story into one book (`j`, `sift join`), bring in your downloads folder (`i`: newer
 downloads replace their book, cleaned like last time), copy books to a Kobo or PocketBook and eject it, or to a send folder
 (`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `sift clean --auto`), rename files from metadata (`n`),
-install fonts on a Kobo (`f`), and apply your own find-and-replace rules from rules.toml (`u`).
+install fonts on a Kobo (`f`), apply your own find-and-replace rules from rules.toml (`u`),
+and take in a proofreading fix list made for one book (`sift text`, `--fixes`).
 Defaults live in settings.json (`s`), and scans are cached. Originals are never modified or
 deleted.
 Read the design notes in the Obsidian vault at `~/Notes/Sift/` (outside the repo) before larger
@@ -37,6 +38,8 @@ sift chapters book.epub                  # how the splitter numbers the chapters
 sift split book.epub "every 500"         # volumes next to the book
 sift join part1.epub part2.epub          # one book next to the first part (parts unchanged)
 sift rules book.epub                     # what your rules.toml would change
+sift text book.epub                      # every paragraph with its ID, for a fix list
+sift clean --auto book.epub --fixes l.jsonl # apply a proofreading fix list (also sift report, sift BOOK)
 SIFT_KOBO=/tmp/fake-kobo sift            # test reader features with a folder containing .kobo/ (or system/config/)
 nix flake check                          # build the Nix package (runs the tests), lint, security floors
 uv export --locked --all-extras --no-emit-project --format requirements-txt | uvx pip-audit -r /dev/stdin --require-hashes --disable-pip
@@ -75,6 +78,7 @@ src/sift/
     headings.py       chapter headings and contents labels (title checks and apply.py share them)
     notes.py          translator's notes '(T/N: ...)' (found by boilerplate, made footnotes by apply.py)
     markup.py         optional page-structure repair (offered in the final dialog)
+    fixlist.py        proofreading fix lists: paragraph IDs, load the JSON Lines, match entries to the book
     spell.py          dictionaries (pyspellchecker, optional Hunspell)
     rules.py          your rules (rules.toml): parse, match (zero-width tolerant), try, report
     cache.py          saved scans (~/.cache/sift/scans) keyed by book + settings + source code
@@ -92,7 +96,8 @@ src/sift/
   common/             config.py (Config, config folder, migration), constants.py, errors.py, textutil.py,
                       filenames.py (book_stem, fit, side_file, scratch, unique_path, shown_name: pure names)
   checkers/           one module per family; each checker is a class with @register
-                      (checkers/rules.py turns your rules into findings)
+                      (checkers/rules.py turns your rules into findings, proofread.py your fix list;
+                      usage.py: words used for one another, like laying for lying)
   tui/                library.py (LibraryApp: book browser, runs the whole clean flow in-app),
                       review.py (ReviewScreen), app.py (FixerApp: ReviewScreen alone, one-file mode),
                       progress.py (WorkScreen: background job + progress bar), base.py (SiftApp: what

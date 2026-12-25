@@ -33,9 +33,9 @@ as the last step.
 - **Conversion leftovers:** words broken by line-end hyphens, garbled characters, OCR mix-ups
   (`lsland` for `Island`), and paragraphs split mid-sentence.
 - **Titles and chapters:** website names in the title, unknown authors, doubled or mismatched
-  chapter titles, duplicate chapters and gaps in the numbering.
+  chapter titles (also repeated as a bare number line), duplicate chapters and gaps in the numbering.
 - **Spelling and grammar:** spelling checked offline, after learning the book's own names; grammar
-  with LanguageTool, if you install it.
+  with LanguageTool, if you install it. "Laying" used for "lying" is caught without it.
 - **Page structure and your own rules:** an optional repair of broken HTML, and find-and-replace
   rules for the sites you read from.
 
@@ -70,6 +70,34 @@ save. The cleaned book takes the original's place, and the original moves to `ol
 any screen for its keys, or Ctrl+P to search for any action.
 
 ![The library: twelve books with their title, author, series, format, size, date and whether they were cleaned](assets/screenshots/library.svg)
+
+## Proofreading fix lists
+
+A proofreader, human or AI, can read a book and hand Sift a list of fixes to review:
+
+```bash
+sift text book.epub > book.txt                   # one paragraph per line: ID, tab, text
+sift book.epub --fixes fixes.jsonl               # review the list with everything else
+sift clean --auto book.epub --fixes fixes.jsonl  # apply the sure ones without review
+```
+
+The list has one JSON object per line. The IDs come from `sift text` of the same book:
+
+```json
+{"id": "31:1a2b3c4d5e6f", "find": "had slew", "replace": "had slain", "kind": "wrong tense", "sure": true}
+{"id": "58:0f1e2d3c4b5a", "kind": "join", "sure": true}
+{"id": "90:a1b2c3d4e5f6", "kind": "remove", "sure": false}
+```
+
+- Give one entry per changed word. One edit over several words loses the bold or italics between them.
+- `find` must occur exactly once in its paragraph. Include enough neighbouring words to make it so.
+- `join` joins the paragraph to the next one and `remove` deletes it. Where that would lose something
+  (an image, line breaks, nothing to join), it shows as a note to do by hand.
+- Only `"sure": true` starts ticked. `kind` is the label it is grouped under.
+- Sift counts the lines it could not use and shows why for the first five: bad JSON, an unknown ID,
+  text not found or found twice, a `replace` holding control characters, or text already changed by
+  one of your rules. A join that would take in a paragraph being removed is skipped, and the change
+  log says so.
 
 ## Documentation
 
