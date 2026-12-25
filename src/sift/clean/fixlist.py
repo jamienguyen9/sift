@@ -16,7 +16,7 @@ from sift.common.constants import V_BREAK, V_OBJECT
 from sift.common.errors import EpubError
 from sift.common.textutil import span_back
 from sift.epub.book import EpubBook, Paragraph
-from sift.epub.xmlutil import removable
+from sift.epub.xmlutil import join_target, removable
 
 ID_RX = re.compile(r"([0-9]{1,9}):([0-9a-f]{12})")
 KIND_LEN = 40
@@ -176,8 +176,11 @@ def _finding(entry: Entry, para: Paragraph, shown: str) -> Finding | str:
     if entry.op == "join":
         after = para.doc.paragraphs[para.index + 1 : para.index + 2]
         has_text = after and not after[0].meta and after[0].visible[0].replace(V_OBJECT, "").strip()
-        op = Op.MERGE_NEXT if has_text else Op.NOTE
-        msg = "Proofreading: join with the next paragraph" if op == Op.MERGE_NEXT else "Nothing to join it with"
+        fits = has_text and join_target(para.block) is after[0].block
+        op = Op.MERGE_NEXT if fits else Op.NOTE
+        msg = "Proofreading: join with the next paragraph" + ("" if fits else " (by hand)")
+        if not has_text:
+            msg = "Nothing to join it with"
         return Finding(end, end, None, entry.kind, msg, op=op, default=entry.sure)
     alone = sum(p.block is para.block for p in para.doc.paragraphs) == 1
     op = Op.REMOVE_BLOCK if alone and removable(para.block) and not _holds_more(para) else Op.NOTE

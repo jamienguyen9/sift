@@ -14,7 +14,7 @@ from sift.clean.rulefix import RULE_ID, resolve, still_removes
 from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
-from sift.epub.xmlutil import local, removable, seg_get, seg_set
+from sift.epub.xmlutil import join_target, local, removable, seg_get, seg_set
 
 if TYPE_CHECKING:
     from sift.checkers.typography import StraightQuotes
@@ -106,11 +106,9 @@ def _span_like(el: etree._Element, **attrib: str) -> etree._Element:
 
 def merge_next(para: Paragraph) -> bool:
     """Append the next <p>'s content to this one; keep its id as an empty anchor."""
-    cur, nxt, paras = para.block, para.block.getnext(), para.doc.paragraphs
+    cur, nxt, paras = para.block, join_target(para.block), para.doc.paragraphs
     if nxt is None or para.index + 1 >= len(paras) or nxt is not paras[para.index + 1].block:
         return False  # the paragraph checked at scan time is gone (e.g. removed by another fix)
-    if cur.getparent() is None or local(nxt.tag) != "p" or (nxt.tail and nxt.tail.strip()):
-        return False
     tail_holder = cur[-1] if len(cur) else None
     end = ((tail_holder.tail if tail_holder is not None else cur.text) or "").rstrip() + " "
     start = (nxt.text or "").lstrip()

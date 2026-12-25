@@ -359,3 +359,56 @@ def test_fixes_usage_errors(tmp_path, capsys):
     for command in (["report", book], ["clean", "--auto", book]):
         assert main([*command, "--fixes", str(tmp_path / "no.jsonl")]) == 2
         assert "File not found" in capsys.readouterr().err
+
+
+def joins(tmp_path, body, *starts, sure=True):
+    known = ids(tmp_path, body)
+    return scan_with(tmp_path, body, [{"id": known[s], "kind": "join", "sure": sure} for s in starts])
+
+
+@pytest.mark.parametrize("between", ["<!--sse-->", "<!--sse--> \n<?pi x?>\n"])
+def test_join_across_a_comment(tmp_path, between):
+    body = f"<p>He looked at the sergeant and</p>{between}<p>said:</p>"
+    book, _, issues = joins(tmp_path, body, "He looked at the sergeant and")
+    done, skipped = apply_fixes(found(issues, "proofread"))
+    assert done and not skipped
+    assert "He looked at the sergeant and said:" in chapter_text(book)
+
+
+def test_chained_joins_fold_into_one(tmp_path):
+    body = "<p>one</p><!--a--><p>two</p><!--b--><p>three.</p>"
+    book, _, issues = joins(tmp_path, body, "one", "two")
+    apply_fixes(found(issues, "proofread"))
+    assert "one two three." in chapter_text(book)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<div>The warrior</div><div>ruled.</div>",
+        "<p>The warrior</p><h2>ruled.</h2>",
+        "<p>The warrior</p><hr/><p>ruled.</p>",
+        "<p>The warrior</p><!--c-->loose<p>ruled.</p>",
+        "<p>The warrior</p>loose<!--c--><p>ruled.</p>",
+    ],
+)
+def test_a_join_that_cannot_be_applied_is_only_a_note(tmp_path, body):
+    book, _, issues = joins(tmp_path, body, "The warrior")
+    (hit,) = found(issues, "proofread")
+    assert hit.f.op == Op.NOTE and not hit.ticked
+    before = chapter_text(book)
+    apply_fixes([hit])
+    assert chapter_text(book) == before
+
+
+@pytest.mark.parametrize("sure", [True, False])
+@pytest.mark.parametrize("end", ["market.", "market and bought a loaf of fresh bread for supper."])
+def test_listed_join_and_split_para_join_once(tmp_path, sure, end):
+    first = "He walked slowly down the long road to the"
+    body = f"<p>{first}</p><p>{end}</p>"
+    _, cfg, issues = joins(tmp_path, body, first, sure=sure)
+    (hit,) = [i for i in issues if i.f.op == Op.MERGE_NEXT]
+    ticked_split = end == "market."  # split_para ticks a short tail
+    assert hit.ticked == (sure or ticked_split)
+    assert hit.checker.id == ("proofread" if sure else "split_para" if ticked_split else "proofread_unsure")
+    assert not cfg.warnings

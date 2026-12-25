@@ -48,6 +48,11 @@ def overlaps(spans: Spans, c: Checker, f: Finding) -> bool:
     )
 
 
+def ticked(c: Checker, f: Finding) -> bool:
+    """True if the finding starts out ticked."""
+    return c.default_selected if f.default is None else f.default
+
+
 def ticked_spans(found: list[tuple[Checker, Finding]], above: int) -> Spans:
     """The spans of fixes above this priority that will be ticked."""
     return Spans(
@@ -56,7 +61,7 @@ def ticked_spans(found: list[tuple[Checker, Finding]], above: int) -> Spans:
             for c, f in found
             if c.priority > above
             and (f.op == Op.REMOVE_BLOCK or f.op in TEXT_OPS and f.end > f.start and f.replacement is not None)
-            and (c.default_selected if f.default is None else f.default)
+            and ticked(c, f)
         ]
     )
 
@@ -97,6 +102,10 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
             ]
             strong = Spans(spans) if spans else None  # most paragraphs have none
             tail_cuts = {(f.start, f.end) for c, f in found if c.priority and f.op in TEXT_OPS and f.replacement == ""}
+            joins = [(c, f) for c, f in found if f.op == Op.MERGE_NEXT]
+            if len(joins) > 1:  # one join, offered once: the strongest, then ticked, then your list's
+                keep = max(joins, key=lambda j: (j[0].priority, ticked(*j), isinstance(j[0], Proofread)))
+                found = [(c, f) for c, f in found if f.op != Op.MERGE_NEXT or f is keep[1]]
             first = len(issues)
             winners: Optional[Spans] = None  # worked out only for a paragraph with a sure fix list entry
             for c, f in found:
@@ -110,7 +119,7 @@ def scan(book: EpubBook, cfg: Config, tick: Callable[[], None] = lambda: None) -
                     continue  # e.g. a 'misspelling' inside a watermark
                 elif f.op in TEXT_OPS and (f.replacement or "")[-1:].isspace() and (f.end, len(para.text)) in tail_cuts:
                     continue  # a space added before junk that is cut to the end would be left dangling
-                d = c.default_selected if f.default is None else f.default
+                d = ticked(c, f)
                 issues.append(Issue(next(ids), c, para, f, para.text[f.start : f.end], d))
             if rules and len(issues) > first:
                 try:
