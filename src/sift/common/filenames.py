@@ -9,6 +9,9 @@ import secrets
 from pathlib import Path
 
 TEMP_PREFIX = ".sift-"
+OLD_DIR = "old"  # a library folder keeps originals and their change logs here
+CHANGES_DIR = "changes"  # change logs of single written books
+LOG_SUFFIX = ".changes.json"
 NAME_MAX = 255  # bytes in one file name on nearly every file system (Linux, macOS, Windows, FAT)
 ROOM = 20  # kept free in names we make, for " (2)", ".changes.json" and the like
 

@@ -8,15 +8,17 @@ from pathlib import Path
 from typing import Optional
 
 from sift.common.errors import EpubError
-from sift.common.filenames import fmt_of, shown_name, side_file, with_format
+from sift.common.filenames import fmt_of, shown_name, with_format
 from sift.common.textutil import plural
 from sift.epub.metadata import peek_metadata
-from sift.files.library import OLD_DIR, BookFile, book_key, file_stamp, fold, move_to, write_in_place
+from sift.files.history import find_log
+from sift.files.history import is_clean as cleaned
+from sift.files.library import OLD_DIR, BookFile, book_key, file_stamp, fold, move_to
 from sift.files.locks import folder_lock
 from sift.files.settings import Defaults, load_defaults
 from sift.session.base import Cancelled, Choice, Progress, ScanOptions, no_progress
-from sift.session.scanning import auto_choice, cleaned, find_log, scan_book
-from sift.session.writing import apply_and_write, rename_final, summary, write_log
+from sift.session.scanning import auto_choice, scan_book
+from sift.session.writing import rename_final, save_in_library, summary
 
 
 def downloads_folder(d: Defaults) -> Path:
@@ -72,21 +74,35 @@ def _sort_download(
     if len(matches) > 1:
         return Download(path, SKIP, f"matches {len(matches)} books; use d on the right one", ticked=False)
     if matches:
-        book = matches[0]
-        log = find_log(book)
-        row = Download(path, UPDATE, f"replaces {shown_name(book)}", target=book, log=log, stamp=file_stamp(book))
-        if log is None:  # no same-story check, and your title or cover edits would not be kept
-            row.note, row.ticked = f"{row.note} (never cleaned with Sift: tick to replace it)", False
-        elif _stale(path, log):
-            row.note, row.ticked = f"{row.note} (downloaded before your last clean of it)", False
-        return row
+        return _update_row(path, matches[0])
     if key is not None and key in old:
         log = old[key]
         row = Download(path, FROM_OLD, f"new; cleaned like {shown_name(_original(log))} last time", target=log)
         if _stale(path, log):
             row.note, row.ticked = f"{row.note} (downloaded before that clean)", False
         return row
+    near = _near_matches(key, library) if key is not None else []
+    if len(near) == 1:  # one side doesn't name its series: probably the same book, so ask
+        row = _update_row(path, near[0])
+        row.note, row.ticked = f"replaces {shown_name(near[0])} (only one names a series: tick if it's the same)", False
+        return row
     return Download(path, NEW, "new book")
+
+
+def _near_matches(key: tuple, library: dict[tuple, list[Path]]) -> list[Path]:
+    """Library books with this title and authors where this download or the book has no series."""
+    return [p for k, paths in library.items() if k[:2] == key[:2] and not (k[2] and key[2]) for p in paths]
+
+
+def _update_row(path: Path, book: Path) -> Download:
+    """A download that replaces a library book; unticked when that needs a second look."""
+    log = find_log(book)
+    row = Download(path, UPDATE, f"replaces {shown_name(book)}", target=book, log=log, stamp=file_stamp(book))
+    if log is None:  # no same-story check, and your title or cover edits would not be kept
+        row.note, row.ticked = f"{row.note} (never cleaned with Sift: tick to replace it)", False
+    elif _stale(path, log):
+        row.note, row.ticked = f"{row.note} (downloaded before your last clean of it)", False
+    return row
 
 
 def find_downloads(folder: Path, library: Path, books: list[BookFile]) -> list[Download]:
@@ -96,7 +112,8 @@ def find_downloads(folder: Path, library: Path, books: list[BookFile]) -> list[D
         raise ValueError("The downloads folder can't be the library folder or inside it.")
     in_library: dict[tuple, list[Path]] = {}
     for b in books:
-        if (k := book_key(b.meta)) is not None:
+        now = book_key(b.meta)
+        for k in b.aliases if now is None else {now, *b.aliases}:  # its title and authors now, and before
             in_library.setdefault(k, []).append(b.path)
     files = [p for p in folder.iterdir() if p.name.casefold().endswith(".epub") and not p.name.startswith(".")]
     files = sorted((p for p in files if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -184,9 +201,7 @@ def _bring_one(
     final = target
     if choice is not None:
         try:
-            final, archived, other, outcome = write_in_place(
-                target, fmt, lambda out: apply_and_write(s, choice, out), expect=expect
-            )
+            saved = save_in_library(target, s, choice, expect)
         except Exception as e:  # nothing was written; a moved download goes back where it was
             if row.kind != UPDATE:
                 try:
@@ -196,14 +211,9 @@ def _bring_one(
                     stay = f"(left uncleaned in the library as {target.name}: {e2})"
             lines.append(f"FAILED  {name}: {e} {stay}")
             return "failed"
-        warning = write_log(side_file(archived, ".changes.json"), outcome)
-        lines.append(f"OK      {with_format(final)}: {summary(outcome)}")
-        if outcome.problem:
-            lines.append(f"        made with the {outcome.how}")
-        if other is not None:
-            lines.append(f"        the older {with_format(other)} was moved to {OLD_DIR}/")
-        if warning:
-            lines.append(f"        {warning}")
+        final = saved.path
+        lines.append(f"OK      {with_format(final)}: {summary(saved.outcome)}")
+        lines.extend(f"        {line}" for line in saved.details())
     else:
         lines.append(f"OK      {with_format(final)}: nothing to fix")
     if row.kind == UPDATE:

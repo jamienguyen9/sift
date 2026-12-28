@@ -8,10 +8,10 @@ import pytest
 
 from samples import AD_PAGE, HEAD, REAL, RI, TAIL, make_chapters_epub, make_epub, make_messy_epub, make_web_epub
 from sift.clean.apply import apply_fixes
-from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
 from sift.common.textutil import stray_zero_width, strip_zero_width
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
 

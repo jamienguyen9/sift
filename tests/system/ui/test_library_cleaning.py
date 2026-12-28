@@ -15,6 +15,7 @@ from sift.session import BatchRequest
 from sift.tui.library import LibraryApp
 from sift.tui.paths import PathScreen
 from sift.tui.review import ReviewScreen
+from sift.tui.screens import ConfirmScreen
 from uihelp import messages, settle
 
 
@@ -176,3 +177,45 @@ def test_batch_can_skip_fixes(tmp_path):
     assert any("--skip nosuch matched nothing" in line for line in lines), lines
     log = json.loads((lib / "old" / "Story.epub.changes.json").read_text("utf-8"))["applied"]
     assert log and not [c for c in log if c["group"] == '"the the"']
+
+
+async def test_the_update_dialog_completes_a_file_name(tmp_path):
+    (tmp_path / "my-novel-newer.epub").touch()
+    (tmp_path / "my-notes.txt").touch()
+    app = LibraryApp(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.push_screen(PathScreen(None, "Newer download:", want_file=True))
+        await pilot.pause()
+        suggester = app.screen.query_one(Input).suggester
+        assert await suggester.get_suggestion(f"{tmp_path}/my-") == f"{tmp_path}/my-novel-newer.epub"
+        app.screen.dismiss(None)
+        await pilot.pause()
+        app.push_screen(PathScreen())  # asking for a folder: files are never offered
+        await pilot.pause()
+        assert await app.screen.query_one(Input).suggester.get_suggestion(f"{tmp_path}/my-") is None
+
+
+async def test_restore_original_from_the_library(tmp_path):
+    lib = tmp_path / "Books"
+    lib.mkdir()
+    original = make_epub(lib / "Story.epub", ch1=CH1).read_bytes()
+    await clean_in_library(lib)
+    app = LibraryApp(lib)
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        await pilot.press("z")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("enter")  # the focused button is No
+        await pilot.pause()
+        assert (lib / "Story.epub").read_bytes() != original
+        await pilot.press("z")
+        await pilot.pause()
+        await pilot.click("#yes")
+        await settle(pilot)
+        assert any("Restored" in m for m in messages(app))
+        await pilot.press("z")  # nothing left to undo
+        await pilot.pause()
+        assert app.screen is app.screen_stack[0]
+    assert (lib / "Story.epub").read_bytes() == original

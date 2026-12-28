@@ -21,6 +21,9 @@ class UserRules(Checker):
         title = read_metadata(book).title
         self.rules = [r for r in cfg.rules if r.applies_to(title, book.path.name)]
 
+    def restore(self, book, cfg):
+        self.prepare(book, cfg)  # applying a rule needs the rules themselves
+
     def check(self, para):
         yield from self.check_text(para, para.text, para.virtual)
 

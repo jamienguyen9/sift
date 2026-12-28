@@ -21,6 +21,7 @@ from sift.session import (
     downloads,
     find_downloads,
     run_batch,
+    writing,
 )
 
 OPTS = ScanOptions(no_spelling=True)
@@ -179,7 +180,7 @@ def test_a_new_book_that_fails_to_write_goes_back_to_downloads(tmp_path, monkeyp
     def broken(*args):
         raise ValueError("odd character")
 
-    monkeypatch.setattr(downloads, "apply_and_write", broken)
+    monkeypatch.setattr(writing, "apply_and_write", broken)
     summary, lines = bring(lib, dl)
     assert summary == "Downloads done: 1 failed."
     assert new.is_file() and not (lib / "story.epub").exists()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import zipfile
 
@@ -9,15 +10,17 @@ import pytest
 from lxml import etree
 
 from samples import CH1, CH2_BROKEN, HEAD, TAIL, ZW, found, make_epub
+from sift import session
 from sift.clean.apply import apply_fixes
 from sift.clean.issues import Finding, Issue
-from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
 from sift.common.textutil import detection_view
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub, sentence_fragments
 from sift.epub.writer import output_path, write_epub
+from sift.session import ScanOptions
 
 
 def test_apply_everything_and_roundtrip(scanned, tmp_path):
@@ -251,3 +254,17 @@ def test_a_converted_page_without_text_is_not_wrapped_twice():
     before = etree.tostring(page)
     kepubify_tree(page)
     assert etree.tostring(page) == before
+
+
+def test_both_ways_of_saving_write_the_book_and_its_change_log(tmp_path):
+    src = make_epub(tmp_path / "A.epub", ch1=CH1)
+    opts = ScanOptions(no_spelling=True)
+    s = session.scan_book(src, opts)
+    saved = session.save_beside(s, (s.ticked_ids(), "epub", False), tmp_path / "A.fixed.epub")
+    assert saved.path.is_file() and saved.archived is None and saved.details() == []
+    assert json.loads(session.log_path(saved.path).read_text("utf-8"))["applied"]
+
+    s = session.scan_book(src, opts)
+    saved = session.save_in_library(src, s, (s.ticked_ids(), "epub", False), s.stamp)
+    assert (saved.path, saved.archived) == (src, tmp_path / "old" / "A.epub")
+    assert json.loads((tmp_path / "old" / "A.epub.changes.json").read_text("utf-8"))["applied"]

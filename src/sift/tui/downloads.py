@@ -25,7 +25,11 @@ class DownloadsScreen(ModalScreen[Optional[BringRequest]]):
     DEFAULT_CSS = (
         "DownloadsScreen { align: center middle; }"
         + DIALOG_CSS
-        + ".note { color: $text-muted; } #download-rows { height: auto; max-height: 16; }"
+        + """
+    .note { color: $text-muted; width: 100%; }
+    .row-note { padding-left: 4; }
+    #download-rows { height: auto; max-height: 46vh; }  /* leaves the buttons on a 24-row terminal */
+    """
     )
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
@@ -40,13 +44,14 @@ class DownloadsScreen(ModalScreen[Optional[BringRequest]]):
             yield Label(f"{plural(len(self.rows), 'download')} found. Bring the ticked ones into the library?")
             with VerticalScroll(id="download-rows"):
                 for k, row in enumerate(self.rows):
-                    text = Text(shown_name(row.path), style="bold").append(f"  {row.note}", style="")
+                    name = Text(shown_name(row.path), style="bold")
                     if row.kind == SKIP:
-                        yield Label(Text("  ").append_text(text), classes="note")
+                        yield Label(Text("  ").append_text(name), classes="note")
                     else:
-                        yield Checkbox(text, value=row.ticked, id=f"row-{k}", classes="download")
+                        yield Checkbox(name, value=row.ticked, id=f"row-{k}", classes="download")
+                    yield Label(Text(row.note), classes="note row-note")  # its own lines: it can be long
             yield Label(
-                "Newer downloads repeat your last clean and replace their book; new books get\n"
+                "Newer downloads repeat your last clean and replace their book; new books get "
                 "the default fixes. Updates keep their book's format. Downloads move to old/.",
                 classes="note",
             )

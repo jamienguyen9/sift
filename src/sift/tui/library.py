@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Optional
 
+from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -14,17 +16,25 @@ from textual.timer import Timer
 from textual.widgets import DataTable, Footer, Input, Static
 
 from sift.common.errors import EpubError
-from sift.common.filenames import fmt_of, shown_name, with_format
+from sift.common.filenames import fmt_of, readable, shown_name, with_format
 from sift.common.textutil import plural
 from sift.device.reader import Reader
 from sift.epub.book import EpubBook
-from sift.epub.join import JoinError, JoinPlan, plan_join
+from sift.epub.join import JoinPlan, plan_join
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.epub.split import Contents, read_contents
 from sift.files.library import OLD_DIR, SORTS, BookFile, file_stamp, list_books, matches, sort_books
 from sift.files.locks import HEARTBEAT, heartbeat, others, register, unregister
 from sift.files.rename import RenameError, rename_book
-from sift.files.settings import Defaults, get_setting, load_defaults, save_defaults, set_library, set_setting
+from sift.files.settings import (
+    Defaults,
+    get_setting,
+    load_defaults,
+    save_defaults,
+    set_library,
+    set_setting,
+    update_defaults,
+)
 from sift.session import (
     BatchRequest,
     BringRequest,
@@ -37,8 +47,10 @@ from sift.session import (
     bring_in,
     downloads_folder,
     find_downloads,
+    find_original,
     find_send_target,
     join_in_library,
+    restore_original,
     run_batch,
     save_metadata_in_library,
     save_review,
@@ -59,6 +71,7 @@ from sift.tui.progress import Failed, WorkScreen
 from sift.tui.rename import RenameScreen
 from sift.tui.review import ReviewScreen
 from sift.tui.rules import RulesScreen
+from sift.tui.screens import ConfirmScreen
 from sift.tui.send import SendChoice, SendScreen
 from sift.tui.settings import SettingsScreen
 from sift.tui.split import SplitPlan, SplitScreen
@@ -66,14 +79,41 @@ from sift.tui.theme import setup_theme
 from sift.tui.widgets import AppHeader
 
 FIXED = [("Format", 6), ("Size", 8), ("Modified", 10), ("Status", 8)]  # (heading, width)
-FIXED_SPACE = 1 + sum(w for _, w in FIXED) + (len(FIXED) + 4) * 2 + 8  # mark, cell padding, border, margins
+NARROW = 100  # columns; below this only what tells books apart is shown
 
 
 def columns(width: int) -> list[tuple[str, int]]:
-    """Column headings and widths for a terminal width: title, author and series share the rest."""
-    free = max(width - FIXED_SPACE, 30)
+    """Column headings and widths for a terminal width: the text columns share what the others leave."""
+    narrow = width < NARROW
+    fixed = [c for c in FIXED if not narrow or c[0] in ("Format", "Status")]
+    texts = 2 if narrow else 3  # title and author, and series if there is room
+    used = 1 + sum(w for _, w in fixed) + (len(fixed) + texts + 1) * 2 + 8  # mark, cell padding, border, margins
+    free = max(width - used, 30)
+    if narrow:
+        title = free * 3 // 4
+        return [("", 1), ("Title", title), ("Author", free - title), *fixed]
     title = free // 2
-    return [("", 1), ("Title", title), ("Author", (free - title) // 2), ("Series", (free - title) // 2), *FIXED]
+    return [("", 1), ("Title", title), ("Author", (free - title) // 2), ("Series", (free - title) // 2), *fixed]
+
+
+def shorten(text: str, width: int) -> str:
+    """text in at most width terminal cells. A long one loses its middle: volume numbers are at the end."""
+    if cell_len(text) <= width:
+        return text
+    end, used = len(text), 0
+    while end and used + cell_len(text[end - 1]) <= max(width // 3, 1):
+        end -= 1
+        used += cell_len(text[end])
+    head = set_cell_size(text, max(width - used - 1, 0)).rstrip()
+    return f"{head}\u2026{text[end:].lstrip()}"
+
+
+def title_cell(book: BookFile, narrow: bool) -> str:
+    """The title; without a Series column, with the number that tells volumes apart if it lacks one."""
+    index = book.meta.series_index if narrow and book.meta and book.meta.series else ""
+    if index and not re.search(rf"(?<![\d.]){re.escape(index)}(?![\d.])", book.title):
+        return f"{book.title} #{index}"
+    return book.title
 
 
 BIG_LIBRARY = 300  # books; above this the list redraws after a pause, not on every key
@@ -99,18 +139,14 @@ class SearchBox(Input):
     BINDINGS = [Binding("escape", "app.clear_search", "Clear search")]
 
 
+FOLDER_NOTE = f"Cleaned books replace the originals here. Originals move to {OLD_DIR}/."
+
 GUIDE = (
-    "Your books, with title, author and series. Cleaning a book puts the cleaned copy\n"
-    "here and moves the original into old/, so nothing is ever lost.\n"
+    "Your books, with title, author and series. Cleaning a book puts the cleaned copy "
+    f"here and moves the original into {OLD_DIR}/, so nothing is ever lost.\n"
     "Mark books with space, then b, k, n or j work on all the marked ones.\n"
     "i brings in new downloads: newer ones replace their book, cleaned like last time."
 )
-
-# Library keys only work while the library itself is showing (not under the review screen)
-LIBRARY_ACTIONS = {
-    "mark", "mark_all", "batch", "edit_metadata", "split", "join", "bring_in", "update", "send", "rename", "search", "fonts",
-    "rules", "sort", "settings", "change_folder", "refresh", "quit_app", "help",
-}  # fmt: skip
 
 
 class LibraryApp(SiftApp[None]):
@@ -127,6 +163,7 @@ class LibraryApp(SiftApp[None]):
         Binding("a", "mark_all", "Mark all", show=False, tooltip="mark every book shown (again: clear)"),
         Binding("b", "batch", "Clean marked", tooltip="clean the marked books with the default fixes, no review"),
         Binding("m", "edit_metadata", "Metadata", tooltip="title, authors, series, cover..."),
+        Binding("z", "restore", "Restore", show=False, tooltip="undo the last clean of a book (from old/)"),
         Binding("v", "split", "Split", show=False, tooltip="split a huge book into volumes by chapter ranges"),
         Binding("j", "join", "Join", show=False, tooltip="join the marked books (parts of one story) into one"),
         Binding("i", "bring_in", "Downloads", show=False, tooltip="bring in the books in your downloads folder"),
@@ -159,7 +196,6 @@ class LibraryApp(SiftApp[None]):
         self.sort = get_setting("library_sort", "title")
         if self.sort not in SORTS:
             self.sort = "title"
-        self.busy = False  # a split or a copy to your reader is running
         self._presence: Optional[Path] = None  # this window's note for other Sift windows
         self._columns: list[tuple[str, int]] = []
         self._redraw: Optional[Timer] = None  # a pending show_books() while typing or resizing
@@ -178,7 +214,7 @@ class LibraryApp(SiftApp[None]):
         if self.message:
             self.notify(self.message, timeout=8)
         if self.folder is None:
-            self.push_screen(PathScreen(), self._folder_chosen)
+            self.push_screen(PathScreen(note=FOLDER_NOTE), self._folder_chosen)
         else:
             self.refresh_list()
             self.note_presence()
@@ -201,9 +237,8 @@ class LibraryApp(SiftApp[None]):
 
     def check_action(self, action: str, parameters: tuple) -> Optional[bool]:
         """Library keys are off while another screen (like the review) is on top."""
-        if action in LIBRARY_ACTIONS and self.screen is not self.screen_stack[0]:
-            return False
-        return True
+        ours = any(isinstance(b, Binding) and b.action == action for b in LibraryApp.BINDINGS)
+        return not ours or self.screen is self.screen_stack[0]
 
     def action_help(self) -> None:
         """?: every key, with a short guide."""
@@ -235,14 +270,21 @@ class LibraryApp(SiftApp[None]):
                 table.add_column(label, width=width)
             self._columns = wanted
         table.clear()
+        widths = dict(wanted)
+        narrow = "Series" not in widths
         for b in shown:
             when = datetime.fromtimestamp(b.modified).strftime("%Y-%m-%d")
             status = "cleaned" if b.cleaned else ("" if b.meta else "unreadable")
             mark = MARK if b.path in self.marked else ""
             size = f"{b.size / 1_000_000:.1f} MB"
             fmt = fmt_of(b.path).upper()
-            names = (Text(b.title), Text(b.authors), Text(b.series))  # titles like "[Bonus] ..." are not markup
-            table.add_row(mark, *names, fmt, size, when, status, key=str(b.path))
+            cells: dict[str, str | Text] = {
+                "": mark, "Format": fmt, "Size": size, "Modified": when, "Status": status
+            }  # fmt: skip
+            for heading, value in (("Title", title_cell(b, narrow)), ("Author", b.authors), ("Series", b.series)):
+                if heading in widths:  # titles like "[Bonus] ..." are not markup
+                    cells[heading] = Text(shorten(value, widths[heading]))
+            table.add_row(*(cells[heading] for heading, _ in wanted), key=str(b.path))
         keys = [str(b.path) for b in shown]
         if current is not None and str(current) in keys:
             table.move_cursor(row=keys.index(str(current)))
@@ -305,16 +347,9 @@ class LibraryApp(SiftApp[None]):
         key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
         return Path(key) if key else None
 
-    def _target(self) -> Optional[Path]:
-        """The highlighted book, unless the list is empty or a long job is still running."""
-        if self.busy:
-            self.notify("Still working on the last job. Please wait.", severity="warning")
-            return None
-        return self._selected()
-
     def _targets(self) -> list[Path]:
         """The marked books (in list order), or else the highlighted one."""
-        current = self._target()
+        current = self._selected()
         if current is None:
             return []
         if not self.marked:
@@ -392,7 +427,7 @@ class LibraryApp(SiftApp[None]):
             return
         pattern, auto = result
         self.defaults.rename_pattern, self.defaults.rename_after_clean = pattern, auto
-        problem = save_defaults(self.defaults)
+        problem = update_defaults(rename_pattern=pattern, rename_after_clean=auto)
         if problem:
             self.notify(problem, severity="warning", timeout=12)
         done, failed = 0, []
@@ -415,13 +450,11 @@ class LibraryApp(SiftApp[None]):
 
     def action_fonts(self) -> None:
         """f: install fonts on the Kobo (and remove old ones)."""
-        if self.busy:  # a Kobo copy ejects the device when it finishes
-            self.notify("Still working on the last job. Please wait.", severity="warning")
-            return
         self.push_screen(FontsScreen(self.defaults))
 
     def action_settings(self) -> None:
         """s: edit your defaults."""
+        self.defaults = load_defaults()  # as saved: a theme picked since must not be undone
         self.push_screen(SettingsScreen(self.defaults), self._settings_saved)
 
     def _settings_saved(self, d: Optional[Defaults]) -> None:
@@ -432,9 +465,6 @@ class LibraryApp(SiftApp[None]):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """Enter or click on a row: scan the book, review it, write it."""
-        if self.busy:
-            self.notify("Still working on the last job. Please wait.", severity="warning")
-            return
         if not event.row_key.value:
             return
         path = Path(event.row_key.value)
@@ -460,7 +490,8 @@ class LibraryApp(SiftApp[None]):
         if not s.issues and not s.markup and not s.replayed:
             self.notify(f"{shown_name(path)}: nothing to fix.")
             return
-        self.push_screen(ReviewScreen(s), lambda r: self._reviewed(path, s, r))
+        screen = ReviewScreen(s, f"It replaces this book; the original moves to {OLD_DIR}/.")
+        self.push_screen(screen, lambda r: self._reviewed(path, s, r))
 
     def _reviewed(self, path: Path, s: Scanned, r: ReviewResult) -> None:
         for note in save_review(s, r, self.options):
@@ -476,7 +507,9 @@ class LibraryApp(SiftApp[None]):
 
     def _saved(self, failed: str, result: Report | Failed) -> None:
         """A save job finished: say what happened and show the folder as it is now."""
-        if isinstance(result, Failed):
+        if isinstance(result, Failed) and isinstance(result.error, Cancelled):
+            self.notify("Stopped: nothing was changed.")
+        elif isinstance(result, Failed):
             self.notify(f"{failed}: {result.error!r}", severity="error", timeout=12)
         else:
             self.notify(result.text, severity=result.level, timeout=12)
@@ -516,7 +549,7 @@ class LibraryApp(SiftApp[None]):
 
     def action_update(self) -> None:
         """d: clean a newer download of the highlighted book the same way; it takes the book's place."""
-        path = self._target()
+        path = self._selected()
         if path is None:
             return
         downloads = Path.home() / "Downloads"
@@ -526,9 +559,6 @@ class LibraryApp(SiftApp[None]):
 
     def _update_from(self, path: Path, new: Optional[Path]) -> None:
         if new is None:
-            return
-        if self.busy:
-            self.notify("Still working on the last job. Please wait.", severity="warning")
             return
         options = replace(self.options, update=str(path))
 
@@ -542,7 +572,7 @@ class LibraryApp(SiftApp[None]):
 
     def action_edit_metadata(self) -> None:
         """m: edit the highlighted book's title, authors, series, cover..."""
-        path = self._target()
+        path = self._selected()
         if path is None:
             return
         stamp = file_stamp(path)
@@ -565,63 +595,92 @@ class LibraryApp(SiftApp[None]):
         )
         self.push_screen(job, lambda result: self._saved(f"Not saved: {shown_name(path)}", result))
 
+    # Restore
+
+    def action_restore(self) -> None:
+        """z: put back the file the last clean of the highlighted book replaced."""
+        path = self._selected()
+        if path is None:
+            return
+        stamp, original = file_stamp(path), find_original(path)
+        if isinstance(original, Report):
+            self.notify(original.text, severity=original.level, timeout=10)
+            return
+        question = (
+            f"Restore the original of {shown_name(path)}?\n\n"
+            f"This puts back {OLD_DIR}/{readable(original.name)}, as it was before the last clean.\n"
+            f"The cleaned copy moves to {OLD_DIR}/. Nothing is deleted."
+        )
+        self.push_screen(
+            ConfirmScreen(question, yes="Restore", no="Cancel"), lambda yes: self._restore(path, stamp) if yes else None
+        )
+
+    def _restore(self, path: Path, stamp: tuple[int, int]) -> None:
+        job = WorkScreen(f"Restoring {shown_name(path)}", lambda progress: restore_original(path, stamp))
+        self.push_screen(job, lambda result: self._saved(f"Not restored: {shown_name(path)}", result))
+
     # Split into volumes
 
     def action_split(self) -> None:
         """v: split the highlighted book into volumes by chapter ranges."""
-        path = self._target()
+        path = self._selected()
         if path is None:
             return
         stamp = file_stamp(path)
-        try:
+
+        def read(progress: Progress) -> tuple[EpubBook, Contents, str]:
             book = EpubBook(path)
-            contents = read_contents(book)
-            title = read_metadata(book).title or path.stem
-        except (EpubError, OSError) as e:
-            self.notify(f"Could not open {shown_name(path)}: {e}", severity="error")
-            return
-        if len(contents.chapters) < 2:
-            self.notify(f"{shown_name(path)} has fewer than 2 chapters; nothing to split.", severity="warning")
-            return
-        self.push_screen(
-            SplitScreen(shown_name(path), title, contents),
-            lambda plan: self._start_split(path, book, contents, plan, stamp),
-        )
+            return book, read_contents(book), read_metadata(book).title or path.stem
+
+        def opened(result: Any) -> None:  # (book, contents, title) or Failed
+            if isinstance(result, Failed):
+                self.notify(f"Could not open {shown_name(path)}: {result.error}", severity="error")
+                return
+            book, contents, title = result
+            if len(contents.chapters) < 2:
+                self.notify(f"{shown_name(path)} has fewer than 2 chapters; nothing to split.", severity="warning")
+                return
+            self.push_screen(
+                SplitScreen(shown_name(path), title, contents),
+                lambda plan: self._start_split(path, book, contents, plan, stamp),
+            )
+
+        self.push_screen(WorkScreen(f"Opening {shown_name(path)}", read), opened)
 
     def _start_split(
         self, path: Path, book: EpubBook, contents: Contents, plan: Optional[SplitPlan], stamp: tuple[int, int]
     ) -> None:
         if plan is None:
             return
-        self.busy = True
-        self.notify(f"Writing {len(plan.volumes)} volumes from {shown_name(path)}...")
-        self._run_job(
-            lambda: split_in_library(path, book, contents, plan.volumes, plan.pattern, stamp),
-            "Split failed, nothing was changed",
+        job = WorkScreen(
+            f"Splitting {shown_name(path)}",
+            lambda progress: split_in_library(path, book, contents, plan.volumes, plan.pattern, stamp, progress),
+            can_stop=True,
         )
+        self.push_screen(job, lambda result: self._saved("Split failed, nothing was changed", result))
 
     # Bring in downloads
 
     def action_bring_in(self) -> None:
         """i: bring the books in your downloads folder into the library, cleaned."""
-        if self.folder is None:
-            return
-        if self.busy:
-            self.notify("Still working on the last job. Please wait.", severity="warning")
+        library = self.folder
+        if library is None:
             return
         folder = downloads_folder(self.defaults)
         if not folder.is_dir():
             self.notify(f"No downloads folder at {home_short(folder)}: set one in Settings (s).", severity="error")
             return
-        try:
-            rows = find_downloads(folder, self.folder, self.books)
-        except (ValueError, OSError) as e:
-            self.notify(f"Could not read {home_short(folder)}: {e}", severity="error")
-            return
-        if not rows:
-            self.notify(f"No EPUBs in {home_short(folder)}.")
-            return
-        self.push_screen(DownloadsScreen(rows, self.defaults), self._start_bring_in)
+
+        def listed(result: Any) -> None:  # list[Download] or Failed
+            if isinstance(result, Failed):
+                self.notify(f"Could not read {home_short(folder)}: {result.error}", severity="error")
+            elif not result:
+                self.notify(f"No EPUBs in {home_short(folder)}.")
+            else:
+                self.push_screen(DownloadsScreen(result, self.defaults), self._start_bring_in)
+
+        job = WorkScreen(f"Reading {home_short(folder)}", lambda progress: find_downloads(folder, library, self.books))
+        self.push_screen(job, listed)
 
     def _start_bring_in(self, req: Optional[BringRequest]) -> None:
         if req is None or self.folder is None:
@@ -645,21 +704,25 @@ class LibraryApp(SiftApp[None]):
             self.notify("Mark the parts of one story with space, then press j to join them.", severity="warning")
             return
         stamps = {p: file_stamp(p) for p in paths}
-        try:
-            plan = plan_join(paths)
-        except (JoinError, EpubError, OSError) as e:
-            self.notify(f"Could not join: {e}", severity="error")
-            return
-        self.push_screen(JoinScreen(plan), lambda title: self._start_join(plan, title, stamps))
+
+        def planned(plan: Any) -> None:  # JoinPlan or Failed
+            if isinstance(plan, Failed):
+                self.notify(f"Could not join: {plan.error}", severity="error")
+                return
+            self.push_screen(JoinScreen(plan), lambda title: self._start_join(plan, title, stamps))
+
+        job = WorkScreen(f"Reading {plural(len(paths), 'book')}", lambda progress: plan_join(paths))
+        self.push_screen(job, planned)
 
     def _start_join(self, plan: JoinPlan, title: Optional[str], stamps: dict[Path, tuple[int, int]]) -> None:
         if title is None:
             return
-        self.busy = True
-        self.notify(f"Joining {plural(len(plan.parts), 'book')}...")
         ordered = [stamps[p.path] for p in plan.parts]
-        # _job_done's refresh forgets the parts moved to old/
-        self._run_job(lambda: join_in_library(plan, title, ordered), "Join failed, nothing was changed")
+        job = WorkScreen(
+            f"Joining {plural(len(plan.parts), 'book')}", lambda progress: join_in_library(plan, title, ordered)
+        )
+        # _saved's refresh forgets the parts moved to old/
+        self.push_screen(job, lambda result: self._saved("Join failed, nothing was changed", result))
 
     # Send to your reader
 
@@ -682,35 +745,18 @@ class LibraryApp(SiftApp[None]):
     def _start_send(self, paths: list[Path], kobo: Reader, choice: Optional[SendChoice]) -> None:
         if choice is None:
             return
-        self.busy = True
-        self.notify(f"Copying {plural(len(paths), 'book')} to {kobo.name}...")
-        self._run_job(
-            lambda: send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults),
-            f"Copying to {kobo.name} stopped",
+        job = WorkScreen(
+            f"Copying {plural(len(paths), 'book')} to {kobo.name}",
+            lambda progress: send_books(paths, kobo, choice.as_kepub, choice.eject, self.defaults, progress),
+            can_stop=True,
         )
-
-    def _run_job(self, work: Callable[[], Report], failed: str) -> None:
-        """Run work in a background thread so the screen stays responsive, then show its report."""
-
-        def job() -> None:
-            try:
-                report = work()
-            except Exception as e:  # a bug must not leave the library stuck on "still working"
-                report = Report(f"{failed}: {e!r}", "error")
-            self.call_from_thread(self._job_done, report)
-
-        self.run_worker(job, thread=True, group="jobs")
-
-    def _job_done(self, report: Report) -> None:
-        self.busy = False
-        self.notify(report.text, severity=report.level, timeout=10)
-        self.refresh_list()
+        self.push_screen(job, lambda result: self._saved(f"Copying to {kobo.name} stopped", result))
 
     # Folder and quit
 
     def action_change_folder(self) -> None:
         """c: choose another folder (remembered for next time)."""
-        self.push_screen(PathScreen(self.folder), self._folder_chosen)
+        self.push_screen(PathScreen(self.folder, note=FOLDER_NOTE), self._folder_chosen)
 
     def action_refresh(self) -> None:
         """r: reload the list."""

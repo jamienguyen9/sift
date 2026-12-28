@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from textual.widgets import Static
+from rich.cells import cell_len
+from textual.widgets import Input, Static
 
-from samples import CH1, make_chapters_epub, make_epub
-from sift.clean.scan import group_issues
+from samples import CH1, make_chapters_epub, make_epub, make_toc_epub, make_web_epub
+from sift import session
+from sift.detect.scan import group_issues
 from sift.epub.book import ContentDoc, EpubBook
+from sift.session import ScanOptions
 from sift.tui.app import FixerApp
 from sift.tui.help import HelpScreen
-from sift.tui.library import LibraryApp, columns
+from sift.tui.library import LibraryApp, columns, shorten
 from sift.tui.review import IssueTree, ReviewScreen
 from sift.tui.screens import ConfirmScreen
+from sift.tui.theme import OUR_THEMES
 from sift.tui.widgets import Button
 from uihelp import settle
 
@@ -107,11 +111,36 @@ def test_chapter_titles_from_the_contents(tmp_path):
 
 
 def test_library_columns_fit_the_terminal():
-    for width in (80, 100, 120, 160):
+    for width in (80, 90, 99, 100, 120, 160):
         cols = columns(width)
         used = sum(w for _, w in cols) + 2 * len(cols) + 2
-        assert used <= width or width == 80, (width, used)
-        assert [h for h, _ in cols] == ["", "Title", "Author", "Series", "Format", "Size", "Modified", "Status"]
+        assert used <= width, (width, used)
+        headings = [h for h, _ in cols]
+        if width < 100:  # a narrow terminal shows what tells books apart
+            assert headings == ["", "Title", "Author", "Format", "Status"] and dict(cols)["Title"] >= 30
+        else:
+            assert headings == ["", "Title", "Author", "Series", "Format", "Size", "Modified", "Status"]
+
+
+def test_long_names_lose_their_middle_not_their_volume_number():
+    assert shorten("Short", 20) == "Short"
+    for text, end in (
+        ("The Chronicles of the Very Long Winded Wanderer Vol. 12", "Vol. 12"),
+        ("\u5168\u77e5\u8aad\u8005\u8996\u70b9" * 10 + " \u7b2c12\u5dfb", "\u7b2c12\u5dfb"),  # two cells each
+    ):
+        got = shorten(text, 35)
+        assert cell_len(got) <= 35 and got.startswith(text[:5]) and got.endswith(end) and "\u2026" in got
+
+
+async def test_the_series_number_shows_when_its_column_is_hidden(tmp_path):
+    for name, title, number in (("a", "Long Road", "3"), ("b", "Long Road 4", "4")):
+        make_toc_epub(tmp_path / f"{name}.epub", [CH1], title=title, series="Roads", series_index=number)
+    for size, titles in (((80, 24), ["Long Road #3", "Long Road 4"]), ((120, 30), ["Long Road", "Long Road 4"])):
+        app = LibraryApp(tmp_path)
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            table = app.query_one("BookTable")
+            assert [str(table.get_row_at(k)[1]) for k in range(2)] == titles
 
 
 async def test_kepub_suffix_is_shown_as_a_format(tmp_path):
@@ -143,3 +172,40 @@ async def test_buttons_are_one_line(tmp_path):
         for b in app.query(Button):
             assert b.compact and b.size.height == 1
         assert app.query_one("#plain").has_class("-plain") and not app.query_one("#go").has_class("-plain")
+
+
+def _luminance(colour):
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(colour.red) + 0.7152 * channel(colour.green) + 0.0722 * channel(colour.blue)
+
+
+async def test_placeholder_text_is_readable_in_every_theme(tmp_path):
+    app = LibraryApp(None)  # first run: the folder question, with "~/Books" as a placeholder
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        for name in [t.name for t in OUR_THEMES] + ["textual-light", "textual-dark", "nord", "gruvbox"]:
+            app.theme = name
+            await pilot.pause()
+            st = app.screen.query_one(Input).get_component_rich_style("input--placeholder")
+            dark, light = sorted((_luminance(st.color.triplet), _luminance(st.bgcolor.triplet)))
+            assert (light + 0.05) / (dark + 0.05) >= 4.5, name
+
+
+async def test_the_highlighted_review_line_is_never_dimmed(tmp_path):
+    s = session.scan_book(make_web_epub(tmp_path / "web.epub"), ScanOptions())
+    app = FixerApp(scanned=s)
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        tree = app.screen.query_one(IssueTree)
+        seen = ""
+        for line in range(tree.last_line + 1):
+            tree.cursor_line = line
+            tree.scroll_to_line(line, animate=False)
+            await pilot.pause()
+            strip = tree.render_line(line - tree.scroll_offset.y)
+            seen += "".join(seg.text for seg in strip)
+            assert not [seg.text for seg in strip if seg.style and seg.style.dim and seg.text.strip()]
+        assert "kinds)" in seen  # the lines that used to be dim were visited

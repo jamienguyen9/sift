@@ -84,6 +84,9 @@ Checkbox {
   &:focus > .toggle--label { text-style: underline; }
 }
 
+/* Textual's placeholder colour is under 4.5:1 on an input in every theme */
+Input > .input--placeholder, Input > .input--suggestion { color: $foreground 75%; }
+
 TextArea { border: none; &:focus { border: none; } }
 
 ProgressBar Bar > .bar--bar { color: $primary; }
@@ -100,4 +103,4 @@ CommandPalette {
 
 Footer { padding-left: 1; }
 
-.note, .hint { color: $text-muted; height: auto; }
+.note, .hint { color: $text-muted; height: auto; width: 1fr; }  /* wrap, never cut off */

@@ -10,6 +10,7 @@ from textual.app import App, SystemCommand
 from textual.binding import Binding
 from textual.screen import Screen
 
+from sift.files.settings import settings_problem
 from sift.tui.batch import ReportScreen
 from sift.tui.help import palette_commands
 from sift.tui.progress import WorkScreen
@@ -30,6 +31,10 @@ class SiftApp(App[R]):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.history: list[str] = []  # every notification so far, for l
+
+    def on_mount(self) -> None:
+        if problem := settings_problem():
+            self.notify(problem, severity="warning", timeout=15)
 
     def get_system_commands(self, screen: Screen) -> Iterator[SystemCommand]:
         yield from super().get_system_commands(screen)

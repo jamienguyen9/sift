@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 import pytest
-from rich.console import Console
 
 from samples import CH1, make_epub, make_meta_epub
 from sift import cli, session
 from sift.clean.apply import apply_fixes
 from sift.clean.issues import Finding, Issue
-from sift.clean.scan import scan
 from sift.common.config import Config
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata, with_changes
 from sift.files import settings
@@ -23,17 +21,10 @@ from sift.tui.batch import ReportScreen
 from sift.tui.library import LibraryApp
 from sift.tui.review import ReviewScreen
 from sift.tui.widgets import Checkbox
-from uihelp import settle
+from uihelp import screen_text, settle
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "sift"
-
-
-def screen_text(app) -> str:
-    """What the terminal shows, as plain text."""
-    c = Console(width=app.size.width, height=app.size.height, file=io.StringIO(), record=True)
-    c.print(app.screen._compositor.render_update(full=True))
-    return c.export_text()
 
 
 # UX-001: key hints in an 80-column terminal
@@ -156,7 +147,7 @@ def test_an_unknown_op_is_a_checker_error_not_a_finding(tmp_path, monkeypatch):
         def check(self, para):
             yield Finding(0, 1, None, "x", op="remove_blok")
 
-    monkeypatch.setattr("sift.clean.scan.all_checkers", lambda: [Typo])
+    monkeypatch.setattr("sift.detect.scan.all_checkers", lambda: [Typo])
     book = EpubBook(make_epub(tmp_path / "Story.epub", ch1=CH1))
     book.load("en")
     cfg = Config(spelling=False)

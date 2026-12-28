@@ -13,10 +13,10 @@ from sift.clean.fixlist import load_fixes, numbered
 from sift.clean.issues import Op
 from sift.clean.replay import para_hash
 from sift.clean.rules import Rule
-from sift.clean.scan import scan
 from sift.cli import main
 from sift.common.config import Config
 from sift.common.errors import EpubError
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.session import ScanOptions, apply_and_write, log_path, scan_book, write_log
 

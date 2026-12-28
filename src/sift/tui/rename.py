@@ -9,18 +9,18 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import Input, Label, Static
+from textual.widgets import Footer, Input, Label, Static
 
 from sift.common.filenames import book_stem, shown_name
 from sift.common.textutil import plural
 from sift.files.rename import EXAMPLE, FIELDS, RenameError, check_pattern, new_name
 from sift.files.settings import Defaults
+from sift.tui.screens import EditDialog
 from sift.tui.theme import style
 from sift.tui.widgets import Button, Checkbox
 
 
-class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):
+class RenameScreen(EditDialog[Optional[tuple[str, bool]]]):
     """Choose a name pattern. Closes with (pattern, rename after cleaning) or None."""
 
     DEFAULT_CSS = """
@@ -31,7 +31,7 @@ class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):
     #rename-buttons { height: auto; margin-top: 1; align-horizontal: right; }
     #rename-buttons Button { margin-left: 1; }
     """
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS = [Binding("ctrl+s", "rename", "Rename"), Binding("escape", "cancel", "Cancel")]
     SHOW = 30  # books shown in the preview
 
     def __init__(self, paths: list[Path], defaults: Defaults) -> None:
@@ -60,6 +60,7 @@ class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):
             with Horizontal(id="rename-buttons"):
                 yield Button("Rename", id="go", variant="success")
                 yield Button("Cancel", id="cancel")
+        yield Footer()
 
     def on_mount(self) -> None:
         self.query_one(Input).focus()
@@ -90,22 +91,19 @@ class RenameScreen(ModalScreen[Optional[tuple[str, bool]]]):
     def on_input_changed(self, event: Input.Changed) -> None:
         self.update_preview()
 
-    def _done(self) -> None:
+    def action_rename(self) -> None:
+        """Ctrl+S / Enter / Rename: close with the pattern if it is valid."""
         self.update_preview()
         if self.ok:
             self.dismiss((self.query_one(Input).value, self.query_one("#auto", Checkbox).value))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self._done()
+        self.action_rename()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if event.button.id == "go":
-            self._done()
+            self.action_rename()
         else:
-            self.dismiss(None)
-
-    def action_cancel(self) -> None:
-        """Esc: close without renaming."""
-        self.dismiss(None)
+            self.action_cancel()

@@ -8,17 +8,17 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import DataTable, Input, Label, Static
+from textual.widgets import DataTable, Footer, Input, Label, Static
 
 from sift.common.filenames import with_format
 from sift.epub.join import JoinPlan
 from sift.session import join_details
+from sift.tui.screens import EditDialog
 from sift.tui.theme import style
 from sift.tui.widgets import Button
 
 
-class JoinScreen(ModalScreen[Optional[str]]):
+class JoinScreen(EditDialog[Optional[str]]):
     """Check the parts and their order, then name the joined book. Closes with the title, or None."""
 
     DEFAULT_CSS = """
@@ -47,6 +47,7 @@ class JoinScreen(ModalScreen[Optional[str]]):
             with Horizontal(id="join-buttons"):
                 yield Button("Join", id="join", variant="success")
                 yield Button("Cancel", id="cancel")
+        yield Footer()
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -64,10 +65,6 @@ class JoinScreen(ModalScreen[Optional[str]]):
     def action_join(self) -> None:
         """Ctrl+S / Join: close with the title (the proposed one if left empty)."""
         self.dismiss(self.query_one("#join-title", Input).value.strip() or self.plan.title)
-
-    def action_cancel(self) -> None:
-        """Esc / Cancel: close without joining."""
-        self.dismiss(None)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()

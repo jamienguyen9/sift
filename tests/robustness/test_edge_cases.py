@@ -10,7 +10,7 @@ from sift.epub.book import EpubBook
 from sift.epub.metadata import apply_metadata, read_metadata, with_changes
 from sift.epub.writer import write_epub
 from sift.files import library
-from sift.session import BatchRequest, ScanOptions, batch, run_batch, scanning
+from sift.session import BatchRequest, ScanOptions, run_batch, scanning, writing
 from sift.tui.library import BookTable, LibraryApp
 from sift.tui.progress import WorkScreen
 from sift.tui.review import ReviewScreen
@@ -151,7 +151,7 @@ def test_batch_with_both_formats_of_one_book(tmp_path):
 
 
 async def test_quit_asks_after_a_typed_fix(scanned):
-    from sift.clean.scan import group_issues
+    from sift.detect.scan import group_issues
     from sift.tui.app import FixerApp
     from sift.tui.screens import ConfirmScreen, EditScreen
 
@@ -217,8 +217,8 @@ def test_windows_backslashes_in_zip_names(tmp_path):
 
 def test_many_fixes_in_one_huge_paragraph(tmp_path):
     from sift.clean.apply import apply_fixes
-    from sift.clean.scan import scan
     from sift.common.config import Config
+    from sift.detect.scan import scan
 
     def repeats(name, body):
         book = EpubBook(make_epub(tmp_path / name, ch1=HEAD + body + TAIL))
@@ -276,7 +276,7 @@ def test_one_odd_book_does_not_stop_a_batch(tmp_path, monkeypatch):
             raise ValueError("something unexpected")
         return real(s, choice, out)
 
-    monkeypatch.setattr(batch, "apply_and_write", odd)
+    monkeypatch.setattr(writing, "apply_and_write", odd)
     message, lines = run_batch(BatchRequest(books, "epub", False, False, False), ScanOptions())
     assert "2 cleaned, 1 failed" in message and any("unexpected error" in line for line in lines)
 
@@ -372,8 +372,8 @@ def test_spelling_in_one_huge_paragraph(tmp_path):
 
 def test_rule_matching_all_through_one_huge_paragraph(tmp_path):
     from sift.clean.rules import Rule
-    from sift.clean.scan import scan
     from sift.common.config import Config
+    from sift.detect.scan import scan
 
     sentence = "He walked into the quiet room and looked at the old table... "
     book = one_paragraph_chapter(tmp_path, sentence, 8000)

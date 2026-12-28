@@ -21,8 +21,8 @@ from sift.device.kobo import is_kobo, kobo_started
 from sift.device.koreader import koreader_started
 from sift.epub.book import EpubBook
 from sift.epub.kepub import make_kepub
-from sift.epub.metadata import BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import PLACEHOLDER_TITLES, book_key, fold
+from sift.epub.metadata import peek_metadata
+from sift.files.identity import book_key, different_books
 from sift.files.locks import folder_lock
 from sift.files.rename import RenameError, format_stem, safe_name
 
@@ -156,26 +156,6 @@ def existing_copy(reader: Reader, name: str, src: Optional[Path] = None) -> Opti
         ),
         None,
     )
-
-
-def _facts(meta: BookMeta) -> tuple[str, tuple[str, ...], str, str]:
-    """(title, real authors, series, series number) to compare, '' or () where unknown."""
-    title = fold(clean_title(meta.title).strip())  # 'Story | Site' and its cleaned 'Story' are one book
-    authors = tuple(sorted(fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)))
-    series = fold(meta.series.strip())
-    try:
-        number = f"{float(meta.series_index):g}" if series else ""  # '1' and '1.0' are the same place
-    except ValueError:
-        number = meta.series_index.strip() if series else ""
-    return ("" if title in PLACEHOLDER_TITLES else title), authors, series, number
-
-
-def different_books(a: Optional[BookMeta], b: Optional[BookMeta]) -> bool:
-    """True if two files' metadata disagree on title, authors or series place. Details missing on
-    either side never count, so a same-named file without metadata is still taken as the same book."""
-    if a is None or b is None:
-        return False
-    return any(x and y and x != y for x, y in zip(_facts(a), _facts(b)))
 
 
 def same_book(reader: Reader, src: Path) -> Optional[Path]:
