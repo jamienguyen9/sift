@@ -8,7 +8,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from lxml import etree
 
@@ -280,11 +280,20 @@ def build_volume(book: EpubBook, contents: Contents, vol: Volume, title: str) ->
     return v
 
 
-def write_volumes(book: EpubBook, contents: Contents, vols: list[Volume], pattern: str, outs: list[Path]) -> list[str]:
+def write_volumes(
+    book: EpubBook,
+    contents: Contents,
+    vols: list[Volume],
+    pattern: str,
+    outs: list[Path],
+    progress: Optional[Callable[[str, int, int], None]] = None,
+) -> list[str]:
     """Build and write each volume to the matching path in outs. Returns the volume titles."""
     title = read_metadata(book).title or book_stem(book.path.name)
     titles = []
-    for vol, out in zip(vols, outs):
+    for k, (vol, out) in enumerate(zip(vols, outs)):
+        if progress is not None:
+            progress(f"Writing volume {k + 1} of {len(vols)}", k, len(vols))
         name = volume_title(pattern, title, vol)
         write_epub(build_volume(book, contents, vol, name), out)
         titles.append(name)

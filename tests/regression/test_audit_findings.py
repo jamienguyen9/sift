@@ -11,13 +11,13 @@ from font_samples import make_font
 from samples import CH1, HEAD, TAIL, found, make_epub
 from sift import cli, session
 from sift.clean.apply import apply_fixes, remove_block
-from sift.clean.cache import load_scan, save_scan, scan_key
 from sift.clean.markup import repair_markup
 from sift.clean.rules import EXAMPLE, book_paragraphs, parse_rules, report
-from sift.clean.scan import scan
 from sift.common.config import Config, read_words
 from sift.common.constants import MAX_PACKAGE
 from sift.common.errors import EpubError
+from sift.detect.cache import load_scan, save_scan, scan_key
+from sift.detect.scan import scan
 from sift.device.fonts import read_fonts
 from sift.device.reader import KOBO_ENV, Reader, send
 from sift.epub.book import EpubBook
@@ -231,7 +231,7 @@ def test_one_huge_paragraph_is_checked_in_linear_time(tmp_path):
 
 
 async def test_review_labels_stay_right_after_partial_refresh(scanned):
-    from sift.clean.scan import group_issues
+    from sift.detect.scan import group_issues
     from sift.tui.app import FixerApp, IssueTree
 
     book, _, issues = scanned

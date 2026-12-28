@@ -9,8 +9,8 @@ from lxml import etree
 
 from samples import CONTAINER
 from sift.clean.markup import repair_markup
-from sift.clean.scan import scan
 from sift.common.config import Config
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook, xml_parser
 from sift.epub.kepub import make_kepub
 from sift.epub.writer import write_epub

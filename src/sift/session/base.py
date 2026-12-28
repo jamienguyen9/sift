@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Callable, Literal, Optional
 from sift.clean.issues import Issue, IssueGroup
 from sift.clean.markup import MarkupFix
 from sift.common.config import Config, default_ignore_file
-from sift.common.filenames import side_file
 from sift.epub.book import EpubBook
 from sift.epub.metadata import BookMeta
+from sift.files.history import log_path  # noqa: F401 (front ends name logs through here)
 
 if TYPE_CHECKING:
     import argparse
@@ -126,6 +126,7 @@ class Outcome:
     problem: str = ""  # why the preferred converter wasn't used (empty when all went to plan)
     seen: str = ""  # hashes of every paragraph decided on, for the next update (replay.seen_string)
     declined: str = ""  # hashes of the findings offered and not picked (replay.declined_string)
+    source: Optional[BookMeta] = None  # the book's metadata before this clean (files/history.py)
 
 
 @dataclass
@@ -138,11 +139,3 @@ class BatchRequest:
     send_copy: bool  # copy the results to the reader (or your send folder), then eject it
     rename: bool  # rename the results with the saved pattern
     skip: list[str] = field(default_factory=list)  # leave these fixes out, like --skip
-
-
-CHANGES_DIR = "changes"
-
-
-def log_path(out: Path) -> Path:
-    """Where one-file mode keeps out's change log: a changes/ folder beside it, not among the books."""
-    return side_file(out.parent / CHANGES_DIR / out.name, ".changes.json")

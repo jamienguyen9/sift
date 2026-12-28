@@ -25,7 +25,7 @@ from sift.device.fonts import (
     remove,
 )
 from sift.device.reader import Reader, eject, find_kobo
-from sift.files.settings import Defaults, save_defaults
+from sift.files.settings import Defaults, update_defaults
 from sift.session import Level
 from sift.tui.paths import PathScreen
 from sift.tui.screens import ConfirmScreen
@@ -150,7 +150,7 @@ class FontsScreen(ModalScreen[None]):
     def _folder(self, folder: Optional[Path]) -> None:
         if folder is not None:
             self.defaults.fonts_folder = str(folder)
-            save_defaults(self.defaults)
+            update_defaults(fonts_folder=str(folder))
             self.action_reload()
 
     # Install and remove
@@ -159,7 +159,7 @@ class FontsScreen(ModalScreen[None]):
         fix, eject_after = self.query_one("#fix", Checkbox).value, self.query_one("#eject", Checkbox).value
         if (fix, eject_after) != (self.defaults.kobo_font_fix, self.defaults.eject):
             self.defaults.kobo_font_fix, self.defaults.eject = fix, eject_after
-            save_defaults(self.defaults)
+            update_defaults(kobo_font_fix=fix, eject=eject_after)
         return fix, eject_after
 
     def _can_use_kobo(self) -> bool:

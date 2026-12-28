@@ -83,7 +83,7 @@ modules by name.
 The tests can't reach these, so check them by hand before a release:
 
 - **A real Kobo:** how the device opens a file, shows covers, keeps reading positions and handles FAT file names.
-- **Full-length books:** the regression samples are short extracts. Compare `--report-only` before and after on
+- **Full-length books:** the regression samples are short extracts. Compare `sift report BOOK` before and after on
   real books, and run EPUBCheck on the output (see `CLAUDE.md`).
 - **Grammar checks:** `component/detection/test_grammar.py` checks how LanguageTool's results become findings,
   using prepared results. A real LanguageTool server is only tried by hand.

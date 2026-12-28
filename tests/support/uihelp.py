@@ -40,3 +40,8 @@ def header(app) -> str:
     table = app.query_one(BookTable)
     context = str(app.query_one(AppHeader).query_one("#app-context").render())
     return f"{context} | {table.border_title} | {table.border_subtitle}"
+
+
+def screen_text(app) -> str:
+    """What is on the terminal right now, one line per row (clipped text is not there)."""
+    return "\n".join("".join(segment.text for segment in strip) for strip in app.screen._compositor.render_strips())

@@ -8,10 +8,10 @@ from samples import HEAD, TAIL, found, make_epub
 from sift import cli
 from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
-from sift.clean.cache import load_scan, save_scan, scan_key
 from sift.clean.rules import EXAMPLE, Rule, matches, parse_rules, try_rules
-from sift.clean.scan import scan
 from sift.common.config import Config
+from sift.detect.cache import load_scan, save_scan, scan_key
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
 from timing import assert_no_slower, timed

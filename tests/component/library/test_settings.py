@@ -7,7 +7,16 @@ import json
 from textual.app import App
 
 from sift.common.textutil import plural
-from sift.files.settings import Defaults, load_defaults, save_defaults, settings_file
+from sift.files.settings import (
+    Defaults,
+    load_defaults,
+    load_settings,
+    save_defaults,
+    set_setting,
+    settings_file,
+    settings_problem,
+    update_defaults,
+)
 
 
 def test_defaults_round_trip_and_bad_values():
@@ -77,3 +86,24 @@ def test_downloads_folder_stays_out_of_the_library(tmp_path):
     for bad in (lib, lib / "in", tmp_path / "missing"):
         with pytest.raises(ValueError):
             check_downloads_folder(str(bad))
+
+
+def test_a_damaged_settings_file_is_reported_and_never_overwritten():
+    typo = '{"library": "/books",}'
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text(typo, "utf-8")
+    problem = settings_problem()
+    assert str(settings_file()) in problem and "settings.json.bad" in problem
+    assert set_setting("library_sort", "author") is None
+    assert settings_file().with_name("settings.json.bad").read_text("utf-8") == typo
+    assert load_settings() == {"library_sort": "author"} and not settings_problem()
+    settings_file().write_text("[1]")  # valid JSON but not settings: kept too, beside the first
+    set_setting("library_sort", "title")
+    assert settings_file().with_name("settings.json.2.bad").read_text() == "[1]"
+
+
+def test_updating_one_default_keeps_the_others():
+    save_defaults(Defaults(theme="lantern"))
+    assert update_defaults(rename_pattern="{title}") is None
+    d = load_defaults()
+    assert (d.theme, d.rename_pattern) == ("lantern", "{title}")

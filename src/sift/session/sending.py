@@ -113,23 +113,38 @@ def copy_then_eject(paths: list[Path], as_kepub: bool, d: Defaults, progress: Pr
     return reports + ([note] if note is not None else [])
 
 
-def send_books(paths: list[Path], target: Reader, as_kepub: bool, eject_after: bool, defaults: Defaults) -> Report:
-    """Copy several books to target (one failing doesn't stop the rest), then eject it if asked."""
-    sent, notes, problems = [], [], []
-    for copied, report in _send_each(paths, target, as_kepub, defaults):
-        if copied is None:
-            problems.append(report.text)
-            continue
-        sent.append(with_format(copied.dest) + (" (replaced)" if copied.replaced else ""))
-        if copied.kept:
-            notes.append(_kept_note(target, copied.kept))
+def send_books(
+    paths: list[Path],
+    target: Reader,
+    as_kepub: bool,
+    eject_after: bool,
+    defaults: Defaults,
+    progress: Progress = no_progress,
+) -> Report:
+    """Copy several books to target (one failing doesn't stop the rest), then eject it if asked.
+    A stop between copies says what got there and leaves it connected."""
+    sent, notes, problems, stopped = [], [], [], False
+    try:
+        for copied, report in _send_each(paths, target, as_kepub, defaults, progress):
+            if copied is None:
+                problems.append(report.text)
+                continue
+            sent.append(with_format(copied.dest) + (" (replaced)" if copied.replaced else ""))
+            if copied.kept:
+                notes.append(_kept_note(target, copied.kept))
+    except Cancelled:  # raised by progress, before the next book
+        stopped = True
     text = f"Copied to {target.name}: {', '.join(sent)}." if sent else f"Nothing copied to {target.name}."
     text += "".join(f" {n}" for n in notes)
     level: Level = "information"
     if problems:
         text += " Failed: " + " ".join(problems)
         level = "warning"
-    if eject_after and target.removable:
+    if stopped:
+        left = "; it was not ejected" if target.removable else ""
+        text += f" Stopped before copying the rest to {target.name}{left}."
+        level = "warning"
+    elif eject_after and target.removable:
         ok, note = eject(target)
         text += " " + note
         level = level if ok else "warning"

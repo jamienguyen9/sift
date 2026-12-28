@@ -10,15 +10,15 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import Input, Label, Select
+from textual.widgets import Footer, Input, Label, Select
 
-from sift.clean.cache import cache_dir, clear_cache
 from sift.common.textutil import normalize_lang, plural
+from sift.detect.cache import cache_dir, clear_cache
 from sift.device.reader import clean_folder, overlaps
 from sift.files.rename import RenameError, check_pattern
 from sift.files.settings import Defaults, get_library, settings_file
 from sift.tui.paths import home_short
+from sift.tui.screens import EditDialog
 from sift.tui.theme import (
     DEFAULT_THEME,
     OUR_THEMES,
@@ -79,7 +79,7 @@ def check_downloads_folder(text: str) -> str:
     return text
 
 
-class SettingsScreen(ModalScreen[Optional[Defaults]]):
+class SettingsScreen(EditDialog[Optional[Defaults]]):
     """Edit the saved defaults. Closes with the new Defaults, or None if cancelled."""
 
     DEFAULT_CSS = """
@@ -169,6 +169,7 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
             with Horizontal(id="settings-buttons"):
                 yield Button("Save", id="save", variant="success")
                 yield Button("Cancel", id="cancel")
+        yield Footer()
 
     def on_mount(self) -> None:
         self.original_theme = self.app.theme
@@ -224,8 +225,8 @@ class SettingsScreen(ModalScreen[Optional[Defaults]]):
         except (ValueError, RenameError) as e:
             self.query_one("#settings-error", Label).update(Text(str(e)))
 
-    def action_cancel(self) -> None:
-        """Esc / Cancel: close without saving (and go back to the theme you had)."""
+    def discard(self) -> None:
+        """Close without saving (and go back to the theme you had)."""
         if self.original_theme and self.app.theme != self.original_theme:
             self.app.theme = self.original_theme
         self.dismiss(None)

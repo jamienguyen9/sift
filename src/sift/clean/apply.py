@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import TYPE_CHECKING, Callable, Iterable, Optional, cast
+from typing import Callable, Iterable, Optional
 
 from lxml import etree
 
@@ -15,9 +15,6 @@ from sift.common.textutil import NOT_XML, stray_zero_width, strip_zero_width
 from sift.epub.book import EpubBook, Paragraph
 from sift.epub.prune import remove_documents
 from sift.epub.xmlutil import join_target, local, removable, seg_get, seg_set
-
-if TYPE_CHECKING:
-    from sift.checkers.typography import StraightQuotes
 
 NOTE_MARK = "\ue000"  # private use: where a footnote reference goes, for the moment between two steps
 OPS_NS = "http://www.idpf.org/2007/ops"
@@ -268,7 +265,7 @@ def _expand_quotes(choice: Issue, book: EpubBook, by_para: dict[int, tuple[Parag
                 if i.checker.id == choice.checker.id and i.custom is None
             }
             picked = range(len(chosen))  # the user's own edits (few); not the conversions added below
-            for f in cast("StraightQuotes", choice.checker).conversions(para):
+            for f in choice.checker.conversions(para):
                 k = same.get((f.start, f.end))
                 if k is not None:
                     chosen[k] = Issue(chosen[k].id, chosen[k].checker, para, f, chosen[k].original, True)

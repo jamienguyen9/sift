@@ -10,7 +10,6 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Static, TextArea
 
 from sift.clean.rules import EXAMPLE, Rule, book_paragraphs, parse_rules, report, rules_file, try_rules
@@ -20,10 +19,11 @@ from sift.common.textutil import plural
 from sift.epub.book import EpubBook
 from sift.epub.metadata import read_metadata
 from sift.tui.paths import home_short
+from sift.tui.screens import EditDialog
 from sift.tui.theme import style
 
 
-class RulesScreen(ModalScreen[None]):
+class RulesScreen(EditDialog[None]):
     """Edit your find-and-replace rules. Ctrl+S saves; nothing is written before that."""
 
     DEFAULT_CSS = """
@@ -40,8 +40,9 @@ class RulesScreen(ModalScreen[None]):
     BINDINGS = [
         Binding("ctrl+s", "save", "Save"),
         Binding("ctrl+t", "count", "Count in book"),
-        Binding("escape", "close", "Close"),
+        Binding("escape", "cancel", "Close"),
     ]
+    QUESTION = "Close without saving your rules? (Ctrl+S saves them.)"
 
     def __init__(self, book: Optional[Path] = None) -> None:
         super().__init__()
@@ -52,7 +53,6 @@ class RulesScreen(ModalScreen[None]):
         except OSError:
             self.saved_text = ""
         self.rules: list[Rule] = []
-        self.discard_armed = False  # Esc twice discards unsaved changes
 
     def compose(self) -> ComposeResult:
         exists = self.path.is_file()
@@ -65,7 +65,7 @@ class RulesScreen(ModalScreen[None]):
                     id="editor",
                     classes="section",
                     show_line_numbers=True,
-                    tab_behavior="indent",
+                    tab_behavior="focus",  # Tab moves on, so one Esc closes
                     soft_wrap=False,  # TOML is easier to read unwrapped
                 )
                 editor.border_title = Text(self.path.name)
@@ -142,7 +142,6 @@ class RulesScreen(ModalScreen[None]):
         self.query_one("#result", Static).update(out)
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
-        self.discard_armed = False
         self.check()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -211,11 +210,6 @@ class RulesScreen(ModalScreen[None]):
         else:
             self.notify(f"Saved {plural(len(self.rules), 'rule')}. They apply to the next scan.")
 
-    def action_close(self) -> None:
-        """Esc: close (twice to throw away unsaved changes)."""
-        changed = self.query_one("#editor", TextArea).text != (self.saved_text or EXAMPLE)
-        if changed and not self.discard_armed:
-            self.discard_armed = True
-            self.notify("You have unsaved changes: Ctrl+S saves, Esc again throws them away.", severity="warning")
-            return
-        self.dismiss(None)
+    def changed(self) -> bool:
+        """Only the file's text matters, not what was typed to try it."""
+        return self.query_one("#editor", TextArea).text != (self.saved_text or EXAMPLE)

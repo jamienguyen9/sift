@@ -11,9 +11,9 @@ from lxml import etree
 from samples import HEAD, TAIL, found, make_messy_epub, scan_chapter
 from sift.clean.apply import apply_fixes
 from sift.clean.headings import clean_heading, heading_key
-from sift.clean.scan import scan
 from sift.common.config import Config
 from sift.common.textutil import EM_DASH
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.metadata import OPF, clean_title, is_placeholder_author, read_metadata
 from sift.epub.writer import write_epub

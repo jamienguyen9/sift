@@ -8,12 +8,12 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import Footer, Input, Label, TextArea
 
 from sift.epub.metadata import AUTHOR_SEP, BookMeta, MetadataError, validate, with_changes
 from sift.tui.base import SiftApp
 from sift.tui.paths import PathSuggester
+from sift.tui.screens import EditDialog
 from sift.tui.theme import setup_theme
 from sift.tui.widgets import Button
 
@@ -38,12 +38,12 @@ def form_values(meta: BookMeta) -> dict[str, str]:
     return values
 
 
-class MetadataScreen(ModalScreen[Optional[BookMeta]]):
+class MetadataScreen(EditDialog[Optional[BookMeta]]):
     """Edit a book's metadata. Closes with the new BookMeta, or None if cancelled."""
 
     DEFAULT_CSS = """
     MetadataScreen { align: center top; }
-    #meta-dialog { width: 90; height: 1fr; max-height: 40; margin: 2 0 1 0; padding: 0 1; }
+    #meta-dialog { width: 90; height: 1fr; max-height: 40; margin: 1 0 0 0; padding: 0 1; }
     #meta-form { height: 1fr; }
     MetadataScreen .row { height: auto; }
     MetadataScreen .row Label.name { width: 15; }
@@ -87,6 +87,7 @@ class MetadataScreen(ModalScreen[Optional[BookMeta]]):
             with Horizontal(id="meta-buttons"):
                 yield Button("Save", id="save", variant="success")
                 yield Button("Cancel", id="cancel")
+        yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#f-title", Input).focus()
@@ -108,10 +109,6 @@ class MetadataScreen(ModalScreen[Optional[BookMeta]]):
             self.query_one("#meta-error", Label).update(Text(str(e)))
             return
         self.dismiss(meta)
-
-    def action_cancel(self) -> None:
-        """Esc / Cancel: close without changes."""
-        self.dismiss(None)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Enter in any field saves, like Ctrl+S."""

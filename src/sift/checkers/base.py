@@ -26,6 +26,13 @@ class Checker:
     def prepare(self, book: EpubBook, cfg: Config) -> None:
         """Optional whole-book pass (statistics, external tools)."""
 
+    def restore(self, book: EpubBook, cfg: Config) -> None:
+        """Instead of prepare() when findings come from a saved scan: set up what applying them needs."""
+
+    def conversions(self, para: Paragraph) -> Iterator[Finding]:
+        """The edits in para that a book-wide finding of this checker (Op.CONVERT_QUOTES) stands for."""
+        return iter(())
+
     def ignore_word(self, para: Paragraph, f: Finding) -> Optional[str]:
         """The word 'ignore' would remember for this finding; None: it can't be ignored."""
         return None

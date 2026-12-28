@@ -10,19 +10,19 @@ import os
 import re
 import secrets
 import shutil
-import unicodedata
 import zlib
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
-from sift.common.filenames import NAME_MAX, book_stem, fit, readable, scratch, shown_name, unique_path
+from sift.common.filenames import NAME_MAX, OLD_DIR, book_stem, fit, readable, scratch, shown_name, unique_path
 from sift.epub.metadata import BookMeta, is_placeholder_author, peek_metadata, series_label
+from sift.files import history
+from sift.files.identity import book_key, fold
 from sift.files.locks import folder_lock, state_dir
 
 T = TypeVar("T")
 
-OLD_DIR = "old"
 SORTS = ["title", "author", "series", "modified", "file"]  # the order 'o' cycles through
 LISTINGS_KEPT = 30  # folders whose book metadata is remembered between runs
 
@@ -34,8 +34,9 @@ class BookFile:
     path: Path
     size: int
     modified: float
-    cleaned: bool
+    cleaned: bool  # there is a change log of a clean of it
     meta: Optional[BookMeta] = None  # None if the package file could not be read
+    aliases: frozenset[tuple] = frozenset()  # book_key of what it was made from, if retitled since
 
     @property
     def title(self) -> str:
@@ -53,14 +54,10 @@ class BookFile:
 def list_books(folder: Path) -> list[BookFile]:
     """EPUB files directly in folder (not in old/, not temp files), sorted by name.
     Raises OSError if the folder can't be read; files that vanish meanwhile are skipped."""
-    old = folder / OLD_DIR
-    try:
-        archived = {book_stem(p.name).casefold() for p in old.iterdir() if p.is_file()} if old.is_dir() else set()
-    except OSError:
-        archived = set()
     books = []
     saved = _load_listing(folder)
     rows: dict[str, list] = {}
+    logs = history.Logs(history.read_logs(folder / OLD_DIR, saved, rows))
     for p in folder.iterdir():
         if p.suffix.lower() != ".epub" or p.name.startswith("."):
             continue
@@ -74,11 +71,22 @@ def list_books(folder: Path) -> list[BookFile]:
         if not found:
             meta = peek_metadata(p)
         rows[p.name] = [st.st_mtime_ns, st.st_size, _meta_fields(meta)]
-        cleaned = book_stem(p.name).casefold() in archived
-        books.append(BookFile(p, st.st_size, st.st_mtime, cleaned, meta))
+        mine = logs.of(p)
+        cleaned = any(log.clean for log in mine)
+        books.append(BookFile(p, st.st_size, st.st_mtime, cleaned, meta, _aliases(meta, mine)))
     if rows != saved:
         _save_listing(folder, rows)
     return sorted(books, key=lambda b: b.path.name.casefold())
+
+
+def _aliases(meta: Optional[BookMeta], logs: list[history.Log]) -> frozenset[tuple]:
+    """Who a book was before Sift or you changed it. Only if it still has that title or those authors:
+    another story saved over the same name is not it."""
+    key = book_key(meta)
+    if key is None:
+        return frozenset()
+    before = (log.source for log in logs if log.source and log.source[:2] != key[:2])
+    return frozenset(s for s in before if s[0] == key[0] or s[1] == key[1])
 
 
 # Book metadata remembered between runs: opening every book's ZIP took about 4 ms per book on each start.
@@ -112,7 +120,8 @@ def _saved_meta(row: object, st: os.stat_result) -> tuple[bool, Optional[BookMet
 
 
 def _load_listing(folder: Path) -> dict:
-    """The saved rows for folder: {file name: [mtime_ns, size, fields or None]} (empty if none or damaged)."""
+    """The saved rows for folder: {file name: [mtime_ns, size, fields or None]}, and "old/<log>" rows for its
+    change logs (empty if none or damaged)."""
     try:
         with gzip.open(_listing_file(folder), "rt", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -156,33 +165,6 @@ def _number(text: str) -> float:
         return float(text)
     except ValueError:
         return float("inf")
-
-
-PLACEHOLDER_TITLES = {"", "untitled", "unknown", "no title", "book"}  # these say nothing about which book it is
-
-
-def book_key(meta: Optional[BookMeta]) -> Optional[tuple]:
-    """What makes two files the same book, or None if they don't say enough to tell."""
-    if meta is None or fold(meta.title.strip()) in PLACEHOLDER_TITLES:
-        return None
-    authors = [fold(a.strip()) for a in meta.authors if not is_placeholder_author(a)]
-    if not authors:
-        return None
-    return fold(meta.title.strip()), tuple(sorted(authors)), fold(meta.series.strip()), meta.series_index.strip()
-
-
-def fold(text: str) -> str:
-    """Lower case without accents, for searching and sorting: 'Éclair' -> 'eclair', 'İstanbul' -> 'istanbul'.
-    Only accents on Latin, Greek and Cyrillic letters go; marks other scripts need are kept."""
-    out, base = [], ""
-    for ch in unicodedata.normalize("NFKD", text):
-        if unicodedata.combining(ch):
-            if base < "֐":
-                continue
-        else:
-            base = ch
-        out.append(ch)
-    return unicodedata.normalize("NFC", "".join(out).casefold())
 
 
 ARTICLE = re.compile(r"^(?:the|an?)\s+(?=\S)")

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from sift.common.config import config_dir
+from sift.common.filenames import side_file
 
 
 def settings_file() -> Path:
@@ -16,13 +17,39 @@ def settings_file() -> Path:
     return config_dir() / "settings.json"
 
 
-def load_settings() -> dict:
-    """All saved settings (empty if the file is missing or unreadable)."""
+def _read() -> tuple[Optional[dict], str]:
+    """(the saved settings, "") or (None, why the file can't be used). No file is empty settings."""
     try:
         data = json.loads(settings_file().read_text("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, ValueError) as e:
+        return None, str(e)
+    return (data, "") if isinstance(data, dict) else (None, "it does not hold settings")
+
+
+def load_settings() -> dict:
+    """All saved settings (empty if the file is missing or unreadable)."""
+    return _read()[0] or {}
+
+
+def settings_problem() -> str:
+    """What to tell the person if settings.json can't be used ("" if it is fine)."""
+    data, why = _read()
+    if data is not None:
+        return ""
+    path = settings_file()
+    return f"{path} can't be read ({why}), so it is not in use. Fix it, or the next save keeps it as {path.name}.bad."
+
+
+def _set_aside_unreadable(path: Path) -> None:
+    """Move a settings file that can't be used out of the way, so saving never destroys a hand edit."""
+    if not path.is_file() or _read()[0] is not None:
+        return
+    bad, n = side_file(path, ".bad"), 2
+    while bad.exists():
+        bad, n = side_file(path, f".{n}.bad"), n + 1
+    path.replace(bad)
 
 
 def save_settings(data: dict) -> Optional[str]:
@@ -33,6 +60,7 @@ def save_settings(data: dict) -> Optional[str]:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(data, indent=2), "utf-8")
+        _set_aside_unreadable(path)
         tmp.replace(path)
     except OSError as e:
         try:
@@ -128,3 +156,12 @@ def save_defaults(d: Defaults) -> Optional[str]:
     data = load_settings()
     data["defaults"] = asdict(d)
     return save_settings(data)
+
+
+def update_defaults(**changes: object) -> Optional[str]:
+    """Save just these defaults, keeping what was saved meanwhile (the theme, say). Returns a message
+    if that failed."""
+    d = load_defaults()
+    for name, value in changes.items():
+        setattr(d, name, value)
+    return save_defaults(d)

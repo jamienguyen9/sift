@@ -1,15 +1,15 @@
-"""Pop-up dialogs: output format, 'edit this fix' and yes/no questions."""
+"""Pop-up dialogs (output format, 'edit this fix', yes/no) and the base for dialogs you type in."""
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, TypeVar
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Input, Label
+from textual.widgets import Input, Label, Select, TextArea
 
 from sift.common.textutil import plural
 from sift.device.reader import KOBO, Reader
@@ -18,6 +18,7 @@ from sift.tui.widgets import Button, Checkbox
 
 DIALOG_CSS = """
 #dialog { width: 72; height: auto; }
+#dialog Label { width: 100%; }  /* wrap, never cut off */
 #dialog Horizontal { height: auto; align-horizontal: center; margin-top: 1; }
 #dialog Button { margin: 0 1; }
 """
@@ -48,16 +49,22 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
         + """
     #dialog Checkbox { margin-top: 1; }
     #markup-detail { color: $text-muted; }
+    #saves-to { margin-top: 1; }
     .hint { color: $text-muted; }
     """
     )
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     def __init__(
-        self, n: int, markup: str = "", target: Optional[Reader] = None, defaults: Optional[Defaults] = None
+        self,
+        n: int,
+        markup: str = "",
+        target: Optional[Reader] = None,
+        defaults: Optional[Defaults] = None,
+        saves_to: str = "",  # where the result goes, and what happens to the original
     ) -> None:
         super().__init__()
-        self.n, self.markup, self.target = n, markup, target
+        self.n, self.markup, self.target, self.saves_to = n, markup, target, saves_to
         self.defaults = defaults or Defaults()
 
     def compose(self) -> ComposeResult:
@@ -66,9 +73,11 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
             yield Label(f"Apply {plural(self.n, 'selected fix', 'selected fixes')}. Save the book as:")
             yield Label("  EPUB: works on every reader.", classes="hint")
             yield Label("  KEPUB: Kobo's own format: faster, with reading stats.", classes="hint")
+            if self.saves_to:
+                yield Label(Text(self.saves_to), id="saves-to")
             if self.markup:
                 yield Checkbox(
-                    "Also repair page structure (invalid HTML that can upset some readers)",
+                    "Also repair page structure (invalid HTML upsets some readers)",
                     value=self.defaults.repair_markup,
                     id="repair",
                 )
@@ -99,36 +108,6 @@ class FormatScreen(ModalScreen[Optional[tuple[str, bool, bool]]]):
         self.dismiss(None)
 
 
-class EditScreen(ModalScreen[Optional[str]]):
-    """Ask the user for replacement text."""
-
-    DEFAULT_CSS = "EditScreen { align: center middle; }" + DIALOG_CSS
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-
-    def __init__(self, prompt: str, value: str) -> None:
-        super().__init__()
-        self.prompt, self.value = prompt, value
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog", classes="modal-body") as box:
-            box.border_title = "Edit fix"
-            yield Label(Text(self.prompt))  # may quote the book's text
-            yield Input(value=self.value, id="value")
-            yield Label("Enter to save · Esc to cancel")
-
-    def on_mount(self) -> None:
-        self.query_one(Input).focus()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Enter: return the typed text."""
-        event.stop()
-        self.dismiss(event.value)
-
-    def action_cancel(self) -> None:
-        """Esc: close without changes."""
-        self.dismiss(None)
-
-
 class ConfirmScreen(ModalScreen[bool]):
     """Yes / No question."""
 
@@ -156,3 +135,69 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def action_no(self) -> None:
         self.dismiss(False)
+
+
+Result = TypeVar("Result")
+
+
+class EditDialog(ModalScreen[Result]):
+    """A dialog with fields to fill in: Esc and Cancel ask first if any of them changed.
+
+    Subclasses bind escape to 'cancel', ctrl+s to their save, and yield a Footer or a hint line."""
+
+    QUESTION = "Throw away your changes?"
+    _opened_with: Optional[list] = None
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._remember)  # after the subclass has filled its fields
+
+    def _values(self) -> list:
+        fields = (w for w in self.query("*") if isinstance(w, (Input, TextArea, Select, Checkbox)))
+        return [w.text if isinstance(w, TextArea) else w.value for w in fields]
+
+    def _remember(self) -> None:
+        self._opened_with = self._values()
+
+    def changed(self) -> bool:
+        return self._opened_with is not None and self._values() != self._opened_with
+
+    def action_cancel(self) -> None:
+        """Esc / Cancel."""
+        if not self.changed():
+            self.discard()
+            return
+        ask = ConfirmScreen(self.QUESTION, yes="Discard", no="Keep editing")
+        self.app.push_screen(ask, lambda yes: self.discard() if yes else None)
+
+    def discard(self) -> None:
+        """Close without saving."""
+        self.dismiss(None)
+
+
+class EditScreen(EditDialog[Optional[str]]):
+    """Ask the user for replacement text."""
+
+    DEFAULT_CSS = "EditScreen { align: center middle; }" + DIALOG_CSS
+    BINDINGS = [Binding("ctrl+s", "save", "Save"), Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, prompt: str, value: str) -> None:
+        super().__init__()
+        self.prompt, self.value = prompt, value
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog", classes="modal-body") as box:
+            box.border_title = "Edit fix"
+            yield Label(Text(self.prompt))  # may quote the book's text
+            yield Input(value=self.value, id="value")
+            yield Label("Enter to save · Esc to cancel")
+
+    def on_mount(self) -> None:
+        self.query_one(Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Enter: return the typed text."""
+        event.stop()
+        self.action_save()
+
+    def action_save(self) -> None:
+        self.dismiss(self.query_one(Input).value)

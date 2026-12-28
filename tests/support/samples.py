@@ -499,9 +499,9 @@ AD_PAGE = (
 
 def scan_chapter(path: Path, ch1: str):
     """Make a book whose first chapter is ch1, scan it; returns (book, issues)."""
-    from sift.clean.scan import scan
     from sift.clean.spell import SpellBackend
     from sift.common.config import Config
+    from sift.detect.scan import scan
     from sift.epub.book import EpubBook
 
     book = EpubBook(make_epub(path, ch1=ch1))

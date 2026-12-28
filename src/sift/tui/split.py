@@ -10,11 +10,11 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import DataTable, Input, Label, Static, TextArea
+from textual.widgets import DataTable, Footer, Input, Label, Static, TextArea
 
 from sift.common.textutil import plural
 from sift.epub.split import DEFAULT_PATTERN, Contents, SplitError, Volume, plan_volumes, volume_title
+from sift.tui.screens import EditDialog
 from sift.tui.theme import style
 from sift.tui.widgets import Button
 
@@ -33,7 +33,7 @@ class ChapterTable(DataTable):
     BINDINGS = [Binding("enter", "select_cursor", "Add to ranges")]
 
 
-class SplitScreen(ModalScreen[Optional[SplitPlan]]):
+class SplitScreen(EditDialog[Optional[SplitPlan]]):
     """Choose chapter ranges for each volume. Closes with a SplitPlan, or None if cancelled."""
 
     DEFAULT_CSS = """
@@ -41,10 +41,10 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
     #split-dialog { width: 95%; height: 90%; padding: 0 1; }
     #split-body { height: 1fr; }
     #chapters { width: 1fr; }
-    #split-side { width: 52; padding-left: 1; }
+    #split-side { width: 52; max-width: 65%; padding-left: 1; }
     #ranges { height: 8; }
     .hint { color: $text-muted; height: auto; }
-    #preview-box { height: 1fr; border: round $panel; }
+    #preview-box { height: auto; border: round $panel; }
     #split-buttons { height: auto; margin-top: 1; align-horizontal: right; }
     #split-buttons Button { margin-left: 1; }
     """
@@ -54,6 +54,7 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
         super().__init__()
         self.book_name, self.book_title, self.contents = name, title, contents
         self.plan: Optional[SplitPlan] = None
+        self.problem = ""  # why there is no plan
 
     def compose(self) -> ComposeResult:
         c = self.contents
@@ -63,9 +64,11 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
             yield Label(Text(f"{self.book_name} · {len(c.chapters)} chapters ({how})"), classes="note")
             with Horizontal(id="split-body"):
                 yield ChapterTable(id="chapters", cursor_type="row", zebra_stripes=True)
-                with Vertical(id="split-side"):
+                with VerticalScroll(id="split-side"):  # scrolls rather than squeeze anything away
                     yield Label("Volumes, one per line:")
                     yield TextArea(id="ranges")
+                    with Vertical(id="preview-box"):  # right under the ranges: it says what they make
+                        yield Static("", id="preview")
                     yield Label(
                         "1-500: Name   a range, with an optional name\n"
                         "1001-         from 1001 to the last chapter\n"
@@ -75,11 +78,10 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
                     )
                     yield Label("Title pattern ({title} {n} {first} {last} {name}):")
                     yield Input(value=DEFAULT_PATTERN, id="pattern")
-                    with VerticalScroll(id="preview-box"):
-                        yield Static("", id="preview")
             with Horizontal(id="split-buttons"):
                 yield Button("Split", id="split", variant="success")
                 yield Button("Cancel", id="cancel")
+        yield Footer()
 
     def on_mount(self) -> None:
         table = self.query_one(ChapterTable)
@@ -91,7 +93,12 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
         for c in self.contents.chapters:
             table.add_row(str(c.number), Text(c.label), str(len(c.hrefs)), key=str(c.number))
         self.query_one("#ranges", TextArea).focus()
+        self.on_resize()
         self.update_preview()
+
+    def on_resize(self) -> None:
+        """A short terminal needs the room for the preview."""
+        self.query_one("#ranges", TextArea).styles.height = 5 if self.app.size.height < 30 else 8
 
     def update_preview(self) -> None:
         """Re-plan the volumes and show them (or the problem) under the inputs."""
@@ -103,7 +110,8 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
             vols, warnings = plan_volumes(spec, self.contents)
             titles = [volume_title(pattern, self.book_title, v) for v in vols]
         except SplitError as e:
-            text.append(str(e), style=style("sift-removed") if spec.strip() else "dim")
+            self.problem = str(e)
+            text.append(self.problem, style=style("sift-removed") if spec.strip() else "dim")
         else:
             self.plan = SplitPlan(vols, pattern)
             for v, t in zip(vols, titles):
@@ -139,14 +147,12 @@ class SplitScreen(ModalScreen[Optional[SplitPlan]]):
         self.update_preview()
 
     def action_split(self) -> None:
-        """Ctrl+S / Split: close with the plan if it is valid."""
+        """Ctrl+S / Split: close with the plan if it is valid, or say what is wrong."""
         self.update_preview()
         if self.plan is not None:
             self.dismiss(self.plan)
-
-    def action_cancel(self) -> None:
-        """Esc / Cancel: close without splitting."""
-        self.dismiss(None)
+        else:
+            self.notify(self.problem, severity="warning")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()

@@ -6,10 +6,10 @@ import pytest
 
 from samples import HEAD, TAIL, ZW, ZW_PARA, found, scan_chapter
 from sift.clean.apply import apply_fixes
-from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
 from sift.common.textutil import detection_view
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
 from sift.epub.xmlutil import local
@@ -98,7 +98,7 @@ def test_watermark_only_paragraph_is_removed_and_urls_prose_kept(ri):
 def test_priority_overlap_lookup_finds_what_checking_every_span_finds():
     import random
 
-    from sift.clean.scan import Spans
+    from sift.detect.scan import Spans
 
     rng = random.Random(7)
     spans = []

@@ -66,8 +66,9 @@ sift --help                   # the other commands: meta, split, join, fonts, ru
 ```
 
 In the library, press Enter on a book to scan it, tick the fixes you want, and press Ctrl+A to
-save. The cleaned book takes the original's place, and the original moves to `old/`. Press `?` on
-any screen for its keys, or Ctrl+P to search for any action.
+save. The cleaned book takes the original's place, and the original moves to `old/`. To go back,
+highlight the book and press `z`. Press `?` on any screen for its keys, or Ctrl+P to search for
+any action.
 
 ![The library: twelve books with their title, author, series, format, size, date and whether they were cleaned](assets/screenshots/library.svg)
 

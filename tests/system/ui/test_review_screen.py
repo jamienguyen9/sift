@@ -7,7 +7,7 @@ from textual.widgets import Checkbox, Input
 
 from sift.checkers.base import SPELL
 from sift.clean.markup import markup_summary, repair_markup
-from sift.clean.scan import group_issues
+from sift.detect.scan import group_issues
 from sift.device.reader import KOBO_ENV
 from sift.tui.app import FixerApp, IssueTree
 from sift.tui.metadata import MetadataScreen

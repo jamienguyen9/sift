@@ -32,6 +32,7 @@ def make_library(root: Path) -> Path:
     for name in ("Zeta.epub", "alpha.epub", "Done.epub"):
         (lib / name).write_bytes(b"x" * 1000)
     (lib / "old" / "Done.epub").write_bytes(b"x")
+    (lib / "old" / "Done.epub.changes.json").write_text('{"applied": []}', "utf-8")
     return lib
 
 
@@ -120,7 +121,7 @@ async def test_edit_metadata_in_library(tmp_path):
     assert read_metadata(EpubBook(lib / "Story.epub")).title == "Better Title"
     assert (lib / "old" / "Story.epub").read_bytes() == original
     log = json.loads((lib / "old" / "Story.epub.changes.json").read_text())
-    assert log == {"metadata": ["title: Old Title → Better Title"]}
+    assert log["kind"] == "metadata" and log["metadata"] == ["title: Old Title → Better Title"]
     assert sorted(p.name for p in lib.iterdir()) == ["Story.epub", "old"]
 
 
@@ -417,7 +418,9 @@ async def test_send_checkbox_only_promises_what_will_happen(tmp_path):
         ("send_books", "send", "Copying to Kobo stopped: ValueError('boom')"),
     ],
 )
-async def test_a_job_that_raises_is_reported_and_frees_the_library(tmp_path, monkeypatch, fake, start, expected):
+async def test_a_job_that_raises_is_reported_and_leaves_the_library_usable(
+    tmp_path, monkeypatch, fake, start, expected
+):
     def boom(*args):
         raise ValueError("boom")
 
@@ -433,7 +436,6 @@ async def test_a_job_that_raises_is_reported_and_frees_the_library(tmp_path, mon
             app._start_join(SimpleNamespace(parts=[]), "T", {})
         else:
             app._start_send([book], SimpleNamespace(name="Kobo"), SimpleNamespace(as_kepub=False, eject=False))
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        assert expected in messages(app) and not app.busy
+        await settle(pilot)
+        assert expected in messages(app) and app.screen is app.screen_stack[0]
         await pilot.press("q")

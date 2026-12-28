@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import replace
 
 import pytest
 
 from samples import make_toc_epub
+from sift import session
+from sift.epub.book import EpubBook
+from sift.epub.metadata import read_metadata
 from sift.files.library import OLD_DIR, file_stamp, list_books
 from sift.session import FROM_OLD, NEW, SKIP, UPDATE, BatchRequest, ScanOptions, downloads, find_downloads, run_batch
 
@@ -143,3 +147,56 @@ def test_logs_of_stories_with_no_download_are_not_read(tmp_path, monkeypatch):
     monkeypatch.setattr(downloads, "cleaned", lambda log: read.append(log) or True)
     [row] = find(lib, dl)
     assert row.kind == NEW and read == []
+
+
+SITED = {"title": "Long Road | Light Novel World", "author": "Jane Doe"}
+
+
+def test_a_site_name_cleaned_from_the_title_does_not_hide_the_next_download(tmp_path):
+    lib, dl = folders(tmp_path)
+    book = cleaned(lib, **SITED)  # the default fix takes the site name out of the title
+    assert list_books(lib)[0].meta.title == "Long Road"
+    make_toc_epub(dl / "long-road-new.epub", NEWER, **SITED)
+    [row] = find(lib, dl)
+    assert (row.kind, row.target, row.ticked) == (UPDATE, book, True)
+
+
+def test_a_missing_series_is_offered_but_not_ticked(tmp_path):
+    lib, dl = folders(tmp_path)
+    book = make_toc_epub(lib / "Long Road.epub", OLD, series="Roads", series_index="1", **JANE)
+    make_toc_epub(dl / "new.epub", NEWER, **JANE)
+    [row] = find(lib, dl)
+    assert (row.kind, row.target, row.ticked) == (UPDATE, book, False)
+    assert "series" in row.note
+
+
+def test_a_different_series_is_another_book(tmp_path):
+    lib, dl = folders(tmp_path)
+    make_toc_epub(lib / "Long Road.epub", OLD, series="Roads", series_index="1", **JANE)
+    make_toc_epub(dl / "new.epub", NEWER, series="Rivers", series_index="1", **JANE)
+    [row] = find(lib, dl)
+    assert row.kind == NEW
+
+
+def retitle(path, **changes):
+    book = EpubBook(path)
+    report = session.save_metadata_in_library(path, book, replace(read_metadata(book), **changes), file_stamp(path))
+    assert report.level == "information", report.text
+
+
+def test_a_title_you_changed_still_matches_the_next_download(tmp_path):
+    lib, dl = folders(tmp_path)
+    book = cleaned(lib)
+    retitle(book, title="My Road")
+    make_toc_epub(dl / "new.epub", NEWER, **JANE)  # still calls itself "Long Road"
+    [row] = find(lib, dl)
+    assert (row.kind, row.target, row.ticked) == (UPDATE, book, True)
+
+
+def test_another_story_saved_over_a_book_does_not_inherit_its_history(tmp_path):
+    lib, dl = folders(tmp_path)
+    book = cleaned(lib)
+    make_toc_epub(book, OLD, title="Short Lane", author="Al Smith")  # a different story, same file name
+    make_toc_epub(dl / "new.epub", NEWER, **JANE)
+    [row] = find(lib, dl)
+    assert row.kind == FROM_OLD  # a book of its own again: never offered in place of Short Lane
