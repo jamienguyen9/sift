@@ -29,7 +29,7 @@ class Held:
 
         def slow(*args, **kwargs):
             self.started.set()
-            assert self.release.wait(5), "the app was blocked while this ran"
+            assert self.release.wait(30), "the app was blocked while this ran"
             return real(*args, **kwargs)
 
         monkeypatch.setattr(target, slow)

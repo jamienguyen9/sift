@@ -70,8 +70,10 @@ modules by name.
   and are skipped where it is missing (the Nix check has it).
 - **No clock limits, no sleeps:** a speed test times the odd input together with the same text in ordinary
   paragraphs, and compares the two (`support/timing.py`). A slow or busy machine slows both by the same amount,
-  so it can't fail the test. A test that must act in the middle of a job holds the job with an event (`hold` in
-  `robustness/test_edge_cases.py`) and lets it go when ready. Waiting a fixed time would pass or fail by luck.
+  so it can't fail the test. Both runs must do comparable work: against an empty input the check is a clock limit
+  again. Where a shortcut can be checked directly (a pattern that raises if run), do that instead. A test that
+  must act in the middle of a job holds the job with an event (`hold` in `robustness/test_edge_cases.py`) and
+  lets it go when ready. Waiting a fixed time would pass or fail by luck.
 - **Any order:** pytest-randomly runs the tests in a new order every time, which shows when one test depends on
   another. `-p no:randomly` turns it off, and `--randomly-seed=N` repeats an order. CI fails below 88% line and
   branch coverage.
