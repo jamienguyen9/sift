@@ -1,6 +1,8 @@
 """The steps every front end shares: scan, review picks, apply and write, metadata, split, sending, batch.
 Nothing here prints or draws: progress goes to a callback and results come back as Reports."""
 
+from sift.files.history import find_log
+from sift.files.history import is_clean as cleaned
 from sift.files.library import file_stamp
 from sift.session.base import (
     BatchRequest,
@@ -29,14 +31,16 @@ from sift.session.downloads import (
     find_downloads,
 )
 from sift.session.edits import (
+    find_original,
     join_books,
     join_details,
     join_in_library,
     joined_name,
+    restore_original,
     save_metadata_in_library,
     split_in_library,
 )
-from sift.session.scanning import auto_choice, cleaned, find_log, pending_markup, save_review, scan_book
+from sift.session.scanning import auto_choice, pending_markup, save_review, scan_book
 from sift.session.sending import (
     copy_then_eject,
     copy_to_reader,
@@ -45,7 +49,17 @@ from sift.session.sending import (
     send_books,
     send_to_reader,
 )
-from sift.session.writing import apply_and_write, backup, summary, write_change_log, write_in_library, write_log
+from sift.session.writing import (
+    Saved,
+    apply_and_write,
+    backup,
+    save_beside,
+    save_in_library,
+    summary,
+    write_change_log,
+    write_in_library,
+    write_log,
+)
 
 __all__ = [
     "BatchRequest",
@@ -64,7 +78,10 @@ __all__ = [
     "ScanOptions",
     "Scanned",
     "UPDATE",
+    "Saved",
     "apply_and_write",
+    "save_beside",
+    "save_in_library",
     "auto_choice",
     "backup",
     "bring_in",
@@ -75,6 +92,8 @@ __all__ = [
     "file_stamp",
     "find_downloads",
     "find_log",
+    "find_original",
+    "restore_original",
     "find_send_target",
     "join_books",
     "join_details",

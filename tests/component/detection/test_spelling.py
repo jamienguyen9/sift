@@ -140,9 +140,9 @@ def test_dictionary_suggestion_only_worked_out_when_used(tmp_path, monkeypatch):
 
 def test_letters_swapped_into_another_real_word_are_listed_unticked(tmp_path):
     from samples import make_toc_epub
-    from sift.clean.scan import scan
     from sift.clean.spell import SpellBackend
     from sift.common.config import Config
+    from sift.detect.scan import scan
     from sift.epub.book import EpubBook
 
     story = (

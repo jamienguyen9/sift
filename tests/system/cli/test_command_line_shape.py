@@ -140,3 +140,15 @@ def test_only_sift_library_sets_the_folder(tmp_path, capsys):
             parse(argv)
         assert stop.value.code == 2 and "sift library DIR" in capsys.readouterr().err
     assert parse(["library", str(tmp_path)]).dir == str(tmp_path)
+
+
+def test_options_that_would_be_ignored_are_refused(tmp_path, capsys):
+    a, b = make_epub(tmp_path / "a.epub", ch1=CH1), make_epub(tmp_path / "b.epub", ch1=CH1)
+    assert cli.main(["clean", "--auto", str(a), str(b), "-o", str(tmp_path / "one.epub")]) == 2
+    assert "-o names one file" in capsys.readouterr().err
+    assert cli.main(["clean", str(a), "--format", "kepub"]) == 2
+    assert "--format needs --auto" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.glob("*.epub")) == ["a.epub", "b.epub"]  # nothing written
+    out = tmp_path / "out"
+    assert cli.main(["clean", "--auto", "--no-spelling", str(a), str(b), "-o", f"{out}/"]) == 0  # a folder is fine
+    assert sorted(p.name for p in out.glob("*.epub")) == ["a.fixed.epub", "b.fixed.epub"]

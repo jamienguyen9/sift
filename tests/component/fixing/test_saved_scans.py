@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from samples import CH1, make_epub
 from sift import cli, cliargs
-from sift.clean import cache
-from sift.clean.cache import clear_cache, load_scan, save_choices, save_scan, scan_key
+from sift.checkers import all_checkers
+from sift.checkers.base import Checker
+from sift.clean.issues import Finding, Issue
 from sift.common.config import Config
+from sift.detect import cache
+from sift.detect.cache import clear_cache, load_scan, save_choices, save_scan, scan_key
+from sift.epub.book import EpubBook
 from sift.session import scanning
 
 
@@ -72,3 +76,23 @@ def test_old_scans_are_pruned_and_cleared(scanned, monkeypatch):
         save_scan(f"key{k}", issues[:3], [])
     assert len(list(cache.cache_dir().glob("*.json.gz"))) == 2
     assert clear_cache() == 2 and not list(cache.cache_dir().glob("*.json.gz"))
+
+
+class Lookup(Checker):
+    """A checker that needs setting up before its fixes can be applied, as your rules do."""
+
+    id, ready = "lookup", False
+
+    def restore(self, book, cfg):
+        self.ready = True
+
+
+def test_every_checker_is_set_up_again_after_a_saved_scan(tmp_path, monkeypatch):
+    src = make_epub(tmp_path / "Story.epub", ch1=CH1)
+    book, cfg = EpubBook(src), Config()
+    book.load("en")
+    monkeypatch.setattr(cache, "all_checkers", lambda: [*all_checkers(), Lookup])
+    issue = Issue(0, Lookup(), book.docs[0].paragraphs[0], Finding(0, 0, "x", "g", "m"), "", True)
+    save_scan("k", [issue], [])
+    (back,) = load_scan("k", book, cfg)
+    assert back.checker.ready

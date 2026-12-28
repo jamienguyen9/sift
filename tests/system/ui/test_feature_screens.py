@@ -89,7 +89,10 @@ async def test_rules_editor(tmp_path):
         await pilot.pause()
         counts = str(screen.query_one("#book-result", Static).render())
         assert "TL notes  2 matches" in counts and "Not this book  not for this book" in counts
-        await pilot.press("escape")  # unsaved: first Esc only warns
+        await pilot.press("escape")  # unsaved: it asks, Esc again keeps editing
+        await pilot.pause()
+        assert app.screen is not screen
+        await pilot.press("escape")
         await pilot.pause()
         assert app.screen is screen
         await pilot.press("ctrl+s")

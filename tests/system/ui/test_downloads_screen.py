@@ -44,7 +44,8 @@ async def test_i_brings_in_downloads(tmp_path):
         assert isinstance(screen, DownloadsScreen)
         boxes = list(screen.query(Checkbox).filter(".download"))
         assert len(boxes) == 2  # the junk file can't be ticked
-        assert "replaces Long Road" in str(boxes[0].label) and "new book" in str(boxes[1].label)
+        notes = [str(lb.render()) for lb in screen.query(".row-note")]
+        assert "replaces Long Road" in notes[0] and "new book" in notes[1]
         assert any("still downloading" in str(lb.render()) for lb in screen.query(Label))
         boxes[1].value = False  # leave the new book for later
         await pilot.click("#epub")

@@ -1,1 +1,1 @@
-"""Finding and fixing text problems: scan, group, apply, and saved scans."""
+"""Fixing text problems: what a finding is, the choices it carries, and applying them."""

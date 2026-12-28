@@ -13,11 +13,13 @@ ranges (`v`, `sift split`), join the parts of one story into one book (`j`, `sif
 downloads replace their book, cleaned like last time), copy books to a Kobo or PocketBook and eject it, or to a send folder
 (`k`, or a checkbox in the final dialog), clean marked books unattended (`b`, `sift clean --auto`), rename files from metadata (`n`),
 install fonts on a Kobo (`f`), apply your own find-and-replace rules from rules.toml (`u`),
-and take in a proofreading fix list made for one book (`sift text`, `--fixes`).
+take in a proofreading fix list made for one book (`sift text`, `--fixes`), and undo the last
+clean of a book (`z`).
 Defaults live in settings.json (`s`), and scans are cached. Originals are never modified or
 deleted.
-Read the design notes in the Obsidian vault at `~/Notes/Sift/` (outside the repo) before larger
-changes: start at `Sift Home.md`, then `Architecture/The Pipeline.md` and `Architecture/The Text Map.md`.
+The maintainer keeps longer design notes in an Obsidian vault at `~/Notes/Sift/`, outside the repo. If you have
+it, read `Sift Home.md`, then `Architecture/The Pipeline.md` and `Architecture/The Text Map.md`, before larger
+changes. Without it, this file, the module docstrings and the tests are the guide.
 
 ## Commands
 
@@ -32,6 +34,7 @@ mypy                                     # type check (src/, settings in pyproje
 sift report book.epub                    # try it on a real book without the UI
 sift report book.epub --context          # the same, with examples and each check's name
 sift clean --auto book.epub --skip 'repeat:was was' --to-reader # unattended, minus some fixes, then copy
+sift clean --auto book.epub --include quotes                    # unattended, plus a fix left unticked
 sift library ~/Books                     # library mode on a folder (remembered)
 sift meta book.epub --set title="X"      # metadata only, writes book.fixed.epub
 sift chapters book.epub                  # how the splitter numbers the chapters
@@ -54,8 +57,8 @@ src/sift/
   session/            the UI-free steps both modes share. Import from `sift.session`; results are `Report(text, level)`
     base.py           the shared types: Report, ScanOptions, Scanned, Outcome...
     scanning.py       scan, repeat a last clean, unattended picks, save the review's picks
-    writing.py        apply + write, the change log, rename
-    edits.py          metadata, split, join
+    writing.py        apply + write, rename; save_in_library/save_beside are the only writers of clean logs
+    edits.py          metadata, split, join, restore an original
     downloads.py      bring in downloads
     sending.py        copy to the reader or send folder, eject
     batch.py          unattended cleaning of several books
@@ -70,10 +73,12 @@ src/sift/
     prune.py          remove whole chapter files and fix spine, contents, links (split + duplicates)
     join.py           join parts of one story: order, exact repeats left out, later parts under part{k}/
     obfuscation.py    embedded-font obfuscation keys; split re-keys fonts for each volume's new id
-  clean/              finding and fixing text problems
+  detect/             running the checkers (above clean/ and checkers/, which never import each other in a circle)
+    scan.py           run checkers, group results
+    cache.py          saved scans (~/.cache/sift/scans) keyed by book + settings + source code
+  clean/              what a finding is, and fixing it
     replay.py         --update / library d: a newer download repeats the last clean's decisions (paragraph hashes)
     issues.py         Finding, Issue, IssueGroup
-    scan.py           run checkers, group results
     apply.py          apply selected issues to the lxml trees
     headings.py       chapter headings and contents labels (title checks and apply.py share them)
     notes.py          translator's notes '(T/N: ...)' (found by boilerplate, made footnotes by apply.py)
@@ -81,9 +86,10 @@ src/sift/
     fixlist.py        proofreading fix lists: paragraph IDs, load the JSON Lines, match entries to the book
     spell.py          dictionaries (pyspellchecker, optional Hunspell)
     rules.py          your rules (rules.toml): parse, match (zero-width tolerant), try, report
-    cache.py          saved scans (~/.cache/sift/scans) keyed by book + settings + source code
   files/              the library folder and saved settings
-    library.py        library mode files: list EPUBs (with metadata), sort/search (accent-folded via fold()), swap new files in
+    library.py        library mode files: list EPUBs (with metadata), sort/search, swap new files in
+    identity.py       when two files are the same book (book_key, different_books) and fold()
+    history.py        the .changes.json records: what was done to a book, and finding it again after a rename
     locks.py          two windows on one folder: a save lock, and notes on which windows are open
     rename.py         file names from metadata patterns
     settings.py       saved settings (library folder, sort, Defaults) in ~/.config/sift/settings.json
@@ -105,7 +111,8 @@ src/sift/
                       sift.tcss (the shared Posting-style look), theme.py (our themes, themes.toml,
                       colour roles for Rich text), metadata.py, split.py, join.py, downloads.py, send.py, batch.py,
                       rename.py, settings.py, fonts.py, rules.py (editors and dialogs),
-                      paths.py (PathScreen, PathSuggester), screens.py (Confirm and other dialogs),
+                      paths.py (PathScreen, PathSuggester), screens.py (Confirm and other dialogs; EditDialog, the
+                      base for dialogs you type in),
                       render.py (labels/previews)
 tests/                by test level, then feature (README.md there is the test plan): component/, system/,
                       robustness/, security/, regression/. Each folder is a pytest marker (pytest -m system).
@@ -153,19 +160,22 @@ Flakes only see files tracked by git: `git add` new files before `nix build`.
    No clock limits or sleeps: compare timings (`tests/support/timing.py`), hold jobs with events.
 9. **Every XML parse of book content uses `book.xml_parser()`.** Never call `etree.fromstring`
    or `etree.parse` without it: lxml's defaults have allowed local file reads (CVE-2026-41066).
-10. **Dependency minimums are security floors.** Read `~/Notes/Sift/Development/Security.md` before changing one.
+10. **Dependency minimums are security floors.** The reason is beside each in pyproject.toml: never lower one
+    without checking it with pip-audit (more in the vault's `Development/Security.md`).
 11. **No hard-coded colours.** CSS uses theme variables (`$accent`, `$error`...); Rich text uses
    `tui.theme.style("sift-removed")` and friends, so every theme (and themes.toml) applies.
 
 ## How to add a checker
 
-See `~/Notes/Sift/Checkers/Adding a Checker.md`. Short version: subclass `Checker` or `RegexChecker` in the right
+Subclass `Checker` or `RegexChecker` in the right
 `checkers/` module, decorate it with `@register`, give it `id`, `section` and `title`, and add tests.
 New modules must be imported in `checkers/__init__.py`.
+A checker whose findings need more than `prepare` overrides `restore` (set up after a saved scan) or
+`conversions` (a book-wide choice). (More in the vault's `Checkers/Adding a Checker.md`.)
 
 ## Things that surprise people
 
-Module-level detail lives in the vault (`~/Notes/Sift/`, not in git). Read before touching:
+If you have the vault (`~/Notes/Sift/`, not in git), module-level detail is there. Read before touching:
 
 - scan, apply, saved scans: `Architecture/The Pipeline.md`, `Architecture/The Text Map.md`, `Features/Saved Scans.md`
 - checkers: `Checkers/Checker Catalog.md`, `Checkers/Spelling.md`, `Features/Your Rules.md`
@@ -197,6 +207,8 @@ Traps that can bite anywhere:
 - File names come from `filenames.scratch()`, `fit()` and `side_file()` (never `path.name + "..."`), and
   moves compare with `filenames.same_file`, never case-insensitively.
 - Every change to a library folder runs inside `locks.folder_lock(folder)`.
+- A change log is a promise to later versions (`files/history.py`): add fields, never rename or remove them.
+- In the library every job that reads or writes books runs in a `WorkScreen`, so no key can start a second one.
 - `session/` never imports Textual: jobs report through `Progress`, results come back as `Report`s (show
   `severity=report.level`). `WorkScreen` dismisses itself when its worker succeeds, never from the thread.
 - In the UI name books with `shown_name(path)` or `with_format(path)`, never `path.name`.

@@ -31,6 +31,7 @@ class FixerApp(SiftApp[Result]):
         scanned: Optional[Scanned] = None,
         src: Optional[Path] = None,
         options: Optional[ScanOptions] = None,
+        output: Optional[str] = None,  # -o
     ) -> None:
         super().__init__()
         if scanned is None and book is not None:
@@ -38,6 +39,8 @@ class FixerApp(SiftApp[Result]):
             issues = [i for gs in sections.values() for g in gs for i in g.issues]
             scanned = Scanned(book, Config(), issues, sections, markup)
         self.scanned, self.src, self.options = scanned, src, options or ScanOptions()
+        where = f"goes to {output}" if output else "is a new file next to the original"
+        self.saves_to = f"The cleaned copy {where}. Your original is not changed."
         self.review: Optional[ReviewScreen] = None
 
     def on_mount(self) -> None:
@@ -71,7 +74,7 @@ class FixerApp(SiftApp[Result]):
         self._review(result)
 
     def _review(self, s: Scanned) -> None:
-        self.review = ReviewScreen(s)
+        self.review = ReviewScreen(s, self.saves_to)
         for note in s.notes:
             self.notify(note.text, severity=note.level, timeout=8)
         self.push_screen(self.review, lambda r: self.exit((s, r)))

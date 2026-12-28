@@ -44,7 +44,7 @@ def key_lines(screen: Screen) -> list[tuple[str, str]]:
 
 
 class HelpScreen(ModalScreen[None]):
-    """Lists the keys of the screen below it, with its guide text (screen.HELP) on top."""
+    """Lists the keys of the screen below it, then its guide text (screen.HELP)."""
 
     DEFAULT_CSS = """
     HelpScreen { align: center middle; }
@@ -68,10 +68,10 @@ class HelpScreen(ModalScreen[None]):
         text.append("Command palette: search every action by name, change the theme\n")
         with Vertical(id="help", classes="modal-body") as box:
             box.border_title = self.heading
-            if self.guide:
-                yield Static(Text(self.guide + "\n"), classes="help-note")
-            with VerticalScroll(id="help-keys"):
+            with VerticalScroll(id="help-keys"):  # keys first: they are what ? is pressed for
                 yield Static(text)
+                if self.guide:
+                    yield Static(Text("\n" + self.guide), classes="help-note")
             yield Label("Esc or ? closes this.", classes="help-note")
 
     def action_close(self) -> None:

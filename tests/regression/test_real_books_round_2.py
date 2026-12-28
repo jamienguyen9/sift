@@ -9,10 +9,10 @@ import pytest
 from samples import FINGERPRINT, HEAD, POV, TAIL, found, make_chapters_epub, make_epub, scan_chapter
 from sift.clean.apply import apply_fixes
 from sift.clean.markup import repair_markup
-from sift.clean.scan import group_issues, scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
 from sift.common.textutil import detection_view, span_back, visible_text
+from sift.detect.scan import group_issues, scan
 from sift.epub.book import EpubBook
 from sift.epub.split import read_contents
 from sift.epub.writer import write_epub

@@ -17,6 +17,7 @@ from textual.widgets.tree import TreeNode
 from sift.checkers.spelling import ignore_form
 from sift.clean.issues import TEXT_OPS, Issue, IssueGroup, Op
 from sift.common.filenames import shown_name, with_format
+from sift.detect.scan import group_issues
 from sift.epub.metadata import BookMeta, read_metadata
 from sift.files.settings import load_defaults
 from sift.session import Choice, ReviewResult, Scanned, find_send_target, pending_markup
@@ -46,6 +47,10 @@ a / n      tick all / none in the section
 )
 
 
+REPEATED = "Repeated from your last clean"  # the section of fixes the last clean already chose
+SINCE = "New since your last clean"  # the line the other sections sit under, after an update
+
+
 def _word(issue: Issue) -> Optional[str]:
     """What 'ignore' would remember for an issue; None: not a word."""
     return issue.checker.ignore_word(issue.para, issue.f)
@@ -62,6 +67,10 @@ class IssueTree(Tree[NodeRef]):
     def render_label(self, node: TreeNode[NodeRef], base_style: Style, style: Style) -> Text:
         """Long labels end in "…" at the right edge instead of scrolling (the preview shows them whole)."""
         label = super().render_label(node, base_style, style)
+        if node is self.cursor_node:  # dim text is too faint to read on the cursor's background
+            label.spans[:] = [s for s in label.spans if s.style != "dim"]
+            if label.style == "dim":
+                label.style = ""
         depth, up = 0, node.parent
         while up is not None and up is not self.root:
             depth, up = depth + 1, up.parent
@@ -79,8 +88,8 @@ class ReviewScreen(Screen[ReviewResult]):
     ReviewScreen #tree { width: 60%; }
     ReviewScreen #side { width: 40%; }
     ReviewScreen #preview { height: 1fr; padding: 0 1; overflow-y: auto; }
-    ReviewScreen #actions { height: 1; margin: 0 1; }
-    ReviewScreen #total { width: 1fr; }
+    ReviewScreen #actions { height: auto; margin: 0 1; }
+    ReviewScreen #total { width: 1fr; }  /* wraps rather than lose its end */
     ReviewScreen #actions Button { margin-left: 1; }
     """
     BINDINGS = [
@@ -97,12 +106,15 @@ class ReviewScreen(Screen[ReviewResult]):
     HELP = INTRO
     MAX_LEAVES = 500
 
-    def __init__(self, scanned: Scanned) -> None:
+    def __init__(self, scanned: Scanned, saves_to: str = "") -> None:
         super().__init__()
-        self.s = scanned
+        self.s, self.saves_to = scanned, saves_to
         self.book, self.sections, self.markup = scanned.book, scanned.sections, scanned.markup
+        if scanned.replayed:  # shown like the rest, so they can be checked and unticked
+            repeated = group_issues([i for i in scanned.issues if i.id in scanned.replayed])
+            self.sections = {REPEATED: [g for gs in repeated.values() for g in gs], **scanned.sections}
         all_issues = [i for gs in self.sections.values() for g in gs for i in g.issues]
-        self.selected = {i.id for i in all_issues if i.ticked}
+        self.selected = {i.id for i in all_issues if i.ticked}  # what gets applied, nothing else
         self.book_wide = {i.id for i in all_issues if i.f.op == Op.CONVERT_QUOTES}  # one line, many edits
         self.start = set(self.selected)
         self.new_ignores: set[str] = set()
@@ -129,8 +141,11 @@ class ReviewScreen(Screen[ReviewResult]):
         self.query_one("#preview").border_title = "Preview"
         tree.show_root = False
         tree.root.expand()
+        under = tree.root
         for name, groups in self.sections.items():
-            s = tree.root.add("", data=NodeRef("section", section=name), expand=True)
+            if self.s.replayed and name != REPEATED and under is tree.root:
+                under = tree.root.add("", data=NodeRef("since"), expand=True)
+            s = under.add("", data=NodeRef("section", section=name), expand=name != REPEATED)
             by_checker: dict[str, list[IssueGroup]] = {}
             for g in groups:
                 by_checker.setdefault(g.checker.id, []).append(g)
@@ -141,6 +156,8 @@ class ReviewScreen(Screen[ReviewResult]):
                 c = s.add("", data=NodeRef("checker", section=name, groups=gs))
                 for g in gs:
                     c.add("", data=NodeRef("group", section=name, grp=g))
+        if self.s.replayed and under is tree.root:
+            tree.root.add_leaf(Text("Nothing new since your last clean.", style="dim"))
         if not self.sections:  # only page-structure problems: say so instead of an empty box
             tree.root.add_leaf(Text("No text problems found.", style="dim"))
             self.query_one("#preview", Static).update(
@@ -169,6 +186,8 @@ class ReviewScreen(Screen[ReviewResult]):
             return [ref.group]
         if ref.kind == "checker":
             return ref.groups
+        if ref.kind == "since":
+            return [g for name, gs in self.sections.items() if name != REPEATED for g in gs]
         return self.sections[ref.section] if ref.kind == "section" else []
 
     @staticmethod
@@ -181,9 +200,10 @@ class ReviewScreen(Screen[ReviewResult]):
         k = sum(i in self.selected for i in ids)
         mark = self._mark(ids, k)
         count = style("sift-count")
-        if ref.kind == "section":
-            n = sum(len(g.issues) for g in self.sections[ref.section])
-            return Text.assemble(mark, (ref.section, "bold"), (f"  {n:,} found · {k:,} ticked", "dim"))
+        if ref.kind in ("section", "since"):
+            n = sum(len(g.issues) for g in self._groups(ref))
+            name = ref.section or SINCE
+            return Text.assemble(mark, (name, "bold"), (f"  {n:,} found · {k:,} ticked", "dim"))
         if ref.kind == "checker":
             n = sum(len(g.issues) for g in ref.groups)
             title = ref.groups[0].checker.title
@@ -240,7 +260,9 @@ class ReviewScreen(Screen[ReviewResult]):
     def show_total(self) -> None:
         """The running total above the buttons."""
         n = len(self.selected - self.book_wide)
-        extra = " and every straight quote made curly" if self.selected & self.book_wide else ""
+        repeated = len(self.selected & self.s.replayed - self.book_wide)
+        extra = f" ({repeated:,} repeated)" if repeated else ""
+        extra += " and every straight quote made curly" if self.selected & self.book_wide else ""
         extra += " and metadata changes" if self.meta_edit is not None else ""
         self.query_one("#total", Static).update(
             Text.assemble(
@@ -250,8 +272,9 @@ class ReviewScreen(Screen[ReviewResult]):
         )
 
     def _section_node(self, section: str) -> Optional[TreeNode]:
-        root = self.query_one(IssueTree).root
-        return next((n for n in root.children if n.data and n.data.section == section), None)
+        top = self.query_one(IssueTree).root.children
+        nodes = [*top, *(c for n in top if n.data and n.data.kind == "since" for c in n.children)]
+        return next((n for n in nodes if n.data and n.data.section == section), None)
 
     def _cursor_ref(self) -> Optional[NodeRef]:
         node = self.query_one(IssueTree).cursor_node
@@ -284,9 +307,9 @@ class ReviewScreen(Screen[ReviewResult]):
     def show_preview(self, ref: NodeRef) -> None:
         """Context for a section, check, group or single place."""
         pv = self.query_one("#preview", Static)
-        if ref.kind in ("section", "checker"):
+        if ref.kind in ("section", "checker", "since"):
             gs = self._groups(ref)
-            head = ref.section if ref.kind == "section" else gs[0].checker.title
+            head = gs[0].checker.title if ref.kind == "checker" else ref.section or SINCE
             lines = [Text(f"• {len(g.issues):,}× {_title_and_key(g)}") for g in gs[:30]]
             pv.update(RichGroup(Text(head, style="bold"), *lines, Text(""), Text(GUIDE, style="dim")))
         elif ref.kind == "group":
@@ -335,9 +358,10 @@ class ReviewScreen(Screen[ReviewResult]):
         """a / n: select all or none in the current section."""
         ref = self._cursor_ref()
         if ref:
-            ids = self.ids(NodeRef("section", section=ref.section))
+            since = ref.kind == "since"
+            ids = self.ids(ref if since else NodeRef("section", section=ref.section))
             (self.selected.update if on else self.selected.difference_update)(ids)
-            self.refresh_labels(self._section_node(ref.section))
+            self.refresh_labels(None if since else self._section_node(ref.section))
 
     def action_edit(self) -> None:
         """e: type your own replacement text."""
@@ -374,16 +398,20 @@ class ReviewScreen(Screen[ReviewResult]):
             self.notify("Ignore works on spelling groups (e.g. character names).", severity="warning")
             return
         g = ref.group
-        g.ignored = not g.ignored
-        words = {ignore_form(_word(i) or i.original) for i in g.issues}  # the words, never the group's label
-        if g.ignored:
+        key = (g.checker.id, g.key)  # after an update its places may be listed as repeated and as new
+        twins = [h for gs in self.sections.values() for h in gs if (h.checker.id, h.key) == key]
+        ignored = not g.ignored
+        for h in twins:
+            h.ignored = ignored
+        words = {ignore_form(_word(i) or i.original) for h in twins for i in h.issues}  # never the group's label
+        if ignored:
             self.new_ignores |= words
-            self.selected.difference_update(i.id for i in g.issues)
+            self.selected.difference_update(i.id for h in twins for i in h.issues)
             what = f"“{next(iter(words))}”" if len(words) == 1 else f"These {len(words)} words"
             self.notify(f"{what} will be ignored now and in future scans. Press i again to undo.")
         else:
             self.new_ignores -= words
-        self.refresh_labels(self._section_node(ref.section))
+        self.refresh_labels()
 
     def action_edit_metadata(self) -> None:
         """m: edit title, authors, series, cover... (saved with the fixes)."""
@@ -403,7 +431,7 @@ class ReviewScreen(Screen[ReviewResult]):
             return
         markup = pending_markup(self.s, self.selected)  # what is left once these fixes are in
         defaults = getattr(self.app, "defaults", None) or load_defaults()  # the library's, if it has them
-        screen = FormatScreen(len(self.selected), markup, find_send_target(defaults), defaults)
+        screen = FormatScreen(len(self.selected), markup, find_send_target(defaults), defaults, self.saves_to)
         self.app.push_screen(screen, self._format_chosen)
 
     def _format_chosen(self, result: Optional[tuple[str, bool, bool]]) -> None:

@@ -62,19 +62,25 @@ class PathScreen(ModalScreen[Optional[Path]]):
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     def __init__(
-        self, current: Optional[Path] = None, prompt: str = "Folder with your EPUB files:", want_file: bool = False
+        self,
+        current: Optional[Path] = None,
+        prompt: str = "Folder with your EPUB files:",
+        want_file: bool = False,
+        note: str = "",  # what choosing means
     ) -> None:
         super().__init__()
-        self.current, self.prompt, self.want_file = current, prompt, want_file
+        self.current, self.prompt, self.want_file, self.note = current, prompt, want_file, note
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog", classes="modal-body") as box:
             box.border_title = "Choose a book" if self.want_file else "Choose a folder"
             yield Label(Text(self.prompt))
+            if self.note:
+                yield Label(Text(self.note))
             yield Input(
                 value=str(self.current) if self.current else "",
                 placeholder="~/Books",
-                suggester=PathSuggester(),
+                suggester=PathSuggester((".epub",) if self.want_file else ()),
                 id="path",
             )
             yield Label("", id="error")
@@ -91,8 +97,12 @@ class PathScreen(ModalScreen[Optional[Path]]):
             ok, what = path.is_file() and path.name.lower().endswith(".epub"), "Not an EPUB file"
         else:
             ok, what = path.is_dir(), "Not a folder"
-        if not event.value.strip() or not ok:
-            self.query_one("#error", Label).update(Text(f"{what}: {event.value.strip() or '(empty)'}"))
+        if not event.value.strip():
+            kind = "an EPUB file's" if self.want_file else "a folder's"
+            self.query_one("#error", Label).update(Text(f"Type {kind} path first, e.g. ~/Books."))
+            return
+        if not ok:
+            self.query_one("#error", Label).update(Text(f"{what}: {event.value.strip()}"))
             return
         self.dismiss(path.resolve())
 

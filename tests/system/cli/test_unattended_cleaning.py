@@ -9,6 +9,7 @@ import pytest
 from samples import CH1, make_epub
 from sift import cli, session
 from sift.device.reader import KOBO_ENV
+from sift.epub.book import EpubBook
 from sift.files.settings import Defaults
 from sift.session import sending
 from sift.tui.app import FixerApp
@@ -113,3 +114,22 @@ def test_a_stop_between_kobo_copies_leaves_it_connected(tmp_path, monkeypatch):
     reports = session.copy_then_eject([a, b], False, Defaults(), stop_second)
     assert [p.name for p in root.glob("*.epub")] == ["a.epub"] and not ejected
     assert reports[-1].level == "warning" and "not ejected" in reports[-1].text
+
+
+def test_auto_can_include_an_unticked_fix(tmp_path, capsys):
+    text = "<h1>Chapter 1</h1><p>It was done \u2014 at last. He waited... and waited.</p>"
+    book = make_epub(tmp_path / "b.epub", ch1=text)
+    assert cli.main(["clean", "--auto", "--no-spelling", str(book)]) == 0
+    assert "done \u2014 at" in paragraphs(tmp_path / "b.fixed.epub")  # a style choice: left alone
+    args = ["--include", "dash_style", "--include", "ellipsis", "--skip", "ellipsis", "--include", "nothing-here"]
+    assert cli.main(["clean", "--auto", "--no-spelling", str(book), *args]) == 0
+    got = paragraphs(tmp_path / "b.fixed.epub")
+    assert "done\u2014at" in got and "waited... and" in got  # included; --skip wins over --include
+    assert "--include nothing-here matched nothing" in capsys.readouterr().err
+    assert cli.main(["clean", str(book), "--include", "dash_style"]) == 2  # needs --auto
+
+
+def paragraphs(path):
+    book = EpubBook(path)
+    book.load("en")
+    return " ".join(p.text for p in book.paragraphs())

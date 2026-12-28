@@ -307,7 +307,12 @@ class DashSpacing(RegexChecker):
     """Spaced dashes ('a - b') -> closed em dash. Style choice, unselected."""
 
     id, section, title, default_selected = "dash_style", TYPO, "Dash spacing (style)", False
-    rx = re.compile("(?<=\\S)[ \u00a0]+\u2014[ \u00a0]+(?=\\S)|(?<=[a-z]) - (?=[a-z])")
+    # a spaced hyphen between words or punctuation (not digits: '3 - 2'), or 'word- Word' (never a line-break split)
+    rx = re.compile(
+        "(?<=\\S)[ \u00a0]+\u2014[ \u00a0]+(?=\\S)"
+        '|(?<=[^\\W\\d_]|[.!?,"\u201d\u2019\u2026)]) - (?=[^\\W\\d_]|["\u201c\u2018(\u2026])'
+        "|(?<=[a-z])- (?=[A-Z])"
+    )
 
     def fix(self, m, para):
         if SEPARATOR_RX.match(m.string):

@@ -93,3 +93,20 @@ def test_was_was_after_a_clause_stays_unticked(tmp_path):
     ]
     _, issues = scan_chapter(tmp_path / "b.epub", HEAD + "".join(f"<p>{t}</p>" for t in right) + TAIL)
     assert len(found(issues, "repeat")) == len(right) and not [i for i in found(issues, "repeat") if i.default]
+
+
+def test_spaced_hyphen_as_a_dash_any_case():
+    from sift.checkers.typography import DashSpacing
+
+    rx = DashSpacing.rx
+    hit = [
+        "a fine - Nephis saw",
+        "and I - all of us",
+        "Valor - were",
+        "done. - not to",
+        "stop,” - then",
+        "light- There was",
+    ]
+    miss = ["3 - 2", "page 4 - 5", "well-known", "pre- and post-war", "self- brewed", "a -- b", "-- -- --"]
+    assert all(rx.search(t) for t in hit)
+    assert not any(rx.search(t) for t in miss)

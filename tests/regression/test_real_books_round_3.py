@@ -10,9 +10,9 @@ from samples import TITLE_LINES, found, make_toc_epub
 from sift.checkers.boilerplate import TranslatorNote
 from sift.clean.apply import apply_fixes
 from sift.clean.issues import Finding, Issue, Op
-from sift.clean.scan import scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
 

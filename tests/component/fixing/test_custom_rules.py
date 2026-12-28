@@ -8,10 +8,10 @@ from samples import HEAD, TAIL, found, make_epub
 from sift import cli
 from sift.clean import rules as rules_module
 from sift.clean.apply import apply_fixes
-from sift.clean.cache import load_scan, save_scan, scan_key
 from sift.clean.rules import EXAMPLE, Rule, matches, parse_rules, try_rules
-from sift.clean.scan import scan
 from sift.common.config import Config
+from sift.detect.cache import load_scan, save_scan, scan_key
+from sift.detect.scan import scan
 from sift.epub.book import EpubBook
 from sift.epub.writer import write_epub
 from timing import assert_no_slower, timed
@@ -211,14 +211,25 @@ def test_a_word_split_by_invisible_characters_still_matches():
     assert matches(rule, "Lord Guna\u200blug spoke.") == [(5, 13, "Gunlaug")]
 
 
+class Unread(str):
+    """A text that must not be walked character by character."""
+
+    def __iter__(self):
+        raise AssertionError("walked the text one character at a time")
+
+
+class NeverRun:
+    """Stands in for a rule's pattern, which must not be run."""
+
+    def finditer(self, text):
+        raise AssertionError("ran the pattern on text without the word")
+
+
 def test_rules_that_find_nothing_cost_little():
+    # Most paragraphs match no rule. What keeps that cheap is checked directly: no clock to be flaky.
     rule = parse_rules('[[rule]]\nfind = "Gunalug"\nreplace = "Gunlaug"\nwhole_word = true\n')[0][0]
-    text = "The story goes on without that name. " * 60
-
-    def run(sample):
-        return lambda: [matches(rule, sample) for _ in range(20000)]
-
-    assert_no_slower(timed(run(text))[0], timed(run(""))[0])
+    rule.rx = NeverRun()
+    assert matches(rule, Unread("The story goes on without that name.")) == []
 
 
 def _scan_with_rules(path, body, toml):

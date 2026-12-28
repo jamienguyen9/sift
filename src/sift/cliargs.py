@@ -159,6 +159,13 @@ def build_parser() -> Parser:
         "shows the names)",
     )
     p.add_argument(
+        "--include",
+        action="append",
+        metavar="CHECK[:GROUP]",
+        help="with --auto: also apply these fixes, even ones that are not ticked, e.g. --include dash_style "
+        "(--skip wins)",
+    )
+    p.add_argument(
         "--to-reader",
         action="store_true",
         help="with --auto: copy the cleaned books to the connected e-reader (or your send folder)",

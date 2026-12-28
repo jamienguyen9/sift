@@ -14,7 +14,6 @@ from rich.markup import escape
 from rich.progress import Progress, TaskID
 
 from sift import session
-from sift.clean.cache import clear_cache
 from sift.clean.fixlist import numbered
 from sift.clean.issues import IssueGroup
 from sift.clean.rules import book_paragraphs, load_rules, report, rules_file
@@ -22,14 +21,16 @@ from sift.cliargs import parse
 from sift.common.errors import EpubError
 from sift.common.filenames import fmt_of, unique_path
 from sift.common.textutil import normalize_lang, plural
+from sift.detect.cache import clear_cache
 from sift.device.reader import eject, find_kobo
 from sift.epub.book import EpubBook
 from sift.epub.join import JoinError, plan_join
 from sift.epub.metadata import MetadataError, apply_metadata, parse_assignments, read_metadata, with_changes
 from sift.epub.split import SplitError, plan_volumes, read_contents, volume_names, write_volumes
 from sift.epub.writer import output_path, write_epub
+from sift.files import history
 from sift.files.locks import unregister
-from sift.files.settings import forget_library, get_library, load_defaults, set_library
+from sift.files.settings import forget_library, get_library, load_defaults, set_library, settings_problem
 
 if TYPE_CHECKING:
     from sift.tui.base import SiftApp
@@ -37,15 +38,14 @@ from sift.session import (
     Report,
     Scanned,
     ScanOptions,
-    apply_and_write,
     backup,
     join_books,
     joined_name,
     log_path,
+    save_beside,
     send_to_reader,
     summary,
     write_change_log,
-    write_log,
 )
 
 
@@ -132,7 +132,7 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
     if not src.is_file():
         print(f"File not found: {src}", file=sys.stderr)
         return 2
-    app = FixerApp(src=src, options=ScanOptions.from_args(a))
+    app = FixerApp(src=src, options=ScanOptions.from_args(a), output=a.output)
     result = app.run()
     leave_if_abandoned(app)
     if result is None or isinstance(result, str):
@@ -151,13 +151,13 @@ def clean_one(src: Path, a: argparse.Namespace) -> int:
         out = output_path(src, a.output, r.choice[1])
         show_backup(backup(out))
         print(f"Writing {out.name}...")
-        outcome = apply_and_write(s, r.choice, out)
+        saved = save_beside(s, r.choice, out)
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error writing output: {e}", file=sys.stderr)
         return 1
-    warning = write_log(log_path(out), outcome)
-    if warning:
-        print(warning, file=sys.stderr)
+    if saved.warning:
+        print(saved.warning, file=sys.stderr)
+    outcome = saved.outcome
     print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
     if s.send_copy:
         say(send_to_reader(out))
@@ -188,7 +188,8 @@ def edit_one(src: Path, a: argparse.Namespace) -> int:
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
-    warning = write_change_log(log_path(out), {"metadata": changes})
+    data = history.record(history.METADATA, out, meta) | {"metadata": changes}
+    warning = write_change_log(log_path(out), data)
     if warning:  # the book itself is written
         print(warning, file=sys.stderr)
     print("\n".join(f"  {c}" for c in changes))
@@ -203,26 +204,30 @@ def auto_one(src: Path, a: argparse.Namespace, finals: list[Path]) -> int:
     fmt = a.format or (d.format if d.format != "ask" else fmt_of(src))  # "ask": keep the source's format
     try:
         s = scan_book(src, a)
-        choice, unused = session.auto_choice(s, fmt, d.repair_markup, a.skip or [])
+        choice, unused = session.auto_choice(s, fmt, d.repair_markup, a.skip or [], a.include or [])
         for pattern in unused:
-            print(f"warning: --skip {pattern} matched nothing in {src.name}", file=sys.stderr)
+            print(f"warning: {pattern} matched nothing in {src.name}", file=sys.stderr)
         if choice is None:
             print(f"{src.name}: nothing to fix.")
             finals.append(src)
             return 0
-        to_folder = a.output and (a.output.endswith(("/", "\\")) or Path(a.output).expanduser().is_dir())
-        out = output_path(src, a.output if a.output and (len(a.epub) == 1 or to_folder) else None, fmt)
+        out = output_path(src, a.output, fmt)
         show_backup(backup(out))
-        outcome = apply_and_write(s, choice, out)
+        saved = save_beside(s, choice, out)
     except (EpubError, MetadataError, OSError) as e:
         print(f"Error with {src.name}: {e}", file=sys.stderr)
         return 1
-    warning = write_log(log_path(out), outcome)
-    if warning:
-        print(warning, file=sys.stderr)
-    print(f"{summary(outcome)}, skipped {len(outcome.skipped)}. Wrote {out} via {outcome.how}.")
+    if saved.warning:
+        print(saved.warning, file=sys.stderr)
+    skipped = len(saved.outcome.skipped)
+    print(f"{summary(saved.outcome)}, skipped {skipped}. Wrote {out} via {saved.outcome.how}.")
     finals.append(out)
     return 0
+
+
+def names_a_folder(output: str) -> bool:
+    """True if -o means a folder (it ends in a slash, or already is one), so several books fit in it."""
+    return output.endswith(("/", "\\")) or Path(output).expanduser().is_dir()
 
 
 def auto_many(a: argparse.Namespace) -> int:
@@ -497,8 +502,12 @@ def usage_problem(a: argparse.Namespace) -> str:
                 return "To clean several files at once, add --auto (no review screen)."
             if a.update and len(a.epub) != 1:
                 return "--update takes one newer download to clean, like: sift new.epub --update old.fixed.epub"
-            if (a.skip or a.to_reader) and not a.auto:
-                return "--skip and --to-reader need --auto."
+            if (a.skip or a.include or a.to_reader) and not a.auto:
+                return "--skip, --include and --to-reader need --auto."
+            if a.format and not a.auto:
+                return "--format needs --auto (without it, you choose the format after the review)."
+            if a.output and len(a.epub) > 1 and not names_a_folder(a.output):
+                return f"-o names one file, but {len(a.epub)} books were given: use a folder ending in /"
             return _missing(a.epub)
         case "report":
             if a.examples is not None and not a.context:
@@ -539,6 +548,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return 2
+    if warning := settings_problem():
+        print(f"warning: {warning}", file=sys.stderr)
     match a.command:
         case "library":
             return library_command(a)

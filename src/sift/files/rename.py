@@ -9,9 +9,9 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from sift.common.filenames import book_stem, fit, same_file, unique_path
+from sift.common.filenames import LOG_SUFFIX, book_stem, fit, same_file, unique_path
 from sift.epub.metadata import AUTHOR_SEP, BookMeta, clean_title, is_placeholder_author, peek_metadata
-from sift.files.library import OLD_DIR
+from sift.files import history
 from sift.files.locks import folder_lock
 
 FIELDS = ("title", "author", "authors", "series", "index", "year")
@@ -112,10 +112,11 @@ def _rename(path: Path, pattern: str) -> Optional[Path]:
     if name is None:
         return None
     old_stem = book_stem(path.name)
+    theirs = history.files_of(path)  # originals and logs, found before anything moves
     final = _move(path, path.with_name(name))
-    old_dir = path.parent / OLD_DIR
-    for f in sorted(old_dir.iterdir()) if old_dir.is_dir() else []:
-        head, rest = f.name[: len(old_stem)], f.name[len(old_stem) :]  # rest: ".epub", ".epub.changes.json"...
-        if f.is_file() and head.casefold() == old_stem.casefold() and rest.lower().startswith((".epub", ".kepub")):
-            _move(f, f.with_name(book_stem(final.name) + rest))
+    for f in theirs:
+        rest = f.name[len(old_stem) :]  # ".epub", " (2).epub.changes.json"...
+        moved = _move(f, f.with_name(book_stem(final.name) + rest))
+        if moved.name.endswith(LOG_SUFFIX):
+            history.set_output(moved, final.name)
     return final

@@ -16,7 +16,7 @@ from sift.tui.theme import style
 class NodeRef:
     """What a tree node stands for: a section, a group or one issue."""
 
-    kind: str  # section | checker | group | issue
+    kind: str  # since | section | checker | group | issue
     section: str = ""
     grp: Optional[IssueGroup] = None  # for a group or issue node
     iss: Optional[Issue] = None  # for an issue node

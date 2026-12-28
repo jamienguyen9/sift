@@ -48,10 +48,12 @@ def test_list_books_skips_old_temp_and_other_files(tmp_path):
     touch(tmp_path / "notes.txt")
     touch(tmp_path / ".sift-b.epub")  # half-written output
     touch(tmp_path / "old" / "c.epub")
+    touch(tmp_path / "old" / "c.epub.changes.json", b'{"applied": []}')
+    touch(tmp_path / "old" / "b.epub")  # an original without a log: nothing says b was cleaned
     touch(tmp_path / "c.epub")
     books = list_books(tmp_path)
     assert [b.path.name for b in books] == ["A.kepub.epub", "b.epub", "c.epub"]
-    assert [b.cleaned for b in books] == [False, False, True]  # c has an original in old/
+    assert [b.cleaned for b in books] == [False, False, True]  # only c has a log of a clean
 
 
 @pytest.mark.parametrize(

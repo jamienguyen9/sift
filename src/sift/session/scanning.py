@@ -3,37 +3,34 @@
 from __future__ import annotations
 
 import itertools
-import json
-import re
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
-from sift.clean.cache import load_scan, save_choices, save_scan, scan_key
 from sift.clean.fixlist import load_fixes
 from sift.clean.issues import Issue, Op
 from sift.clean.markup import MarkupFix, markup_summary, repair_markup
 from sift.clean.replay import load_decisions, para_hash, replay
 from sift.clean.rules import load_rules
-from sift.clean.scan import group_issues, scan
 from sift.clean.spell import SpellBackend
 from sift.common.config import Config, default_ignore_file, legacy_ignore_file, read_words
 from sift.common.errors import EpubError
-from sift.common.filenames import book_stem, shown_name, side_file
+from sift.common.filenames import shown_name
 from sift.common.textutil import normalize_lang, plural
+from sift.detect.cache import load_scan, save_choices, save_scan, scan_key
+from sift.detect.scan import group_issues, scan
 from sift.epub.book import HEADINGS, EpubBook
 from sift.epub.metadata import MetadataError, read_metadata
 from sift.epub.xmlutil import local
-from sift.files.library import OLD_DIR, file_stamp
+from sift.files.history import find_log
+from sift.files.library import file_stamp
 from sift.files.settings import Defaults, load_defaults
 from sift.session.base import (
-    CHANGES_DIR,
     Choice,
     Progress,
     Report,
     ReviewResult,
     Scanned,
     ScanOptions,
-    log_path,
     no_progress,
 )
 
@@ -113,29 +110,6 @@ def scan_book(
     return s
 
 
-def cleaned(log: Path) -> bool:
-    """A change log from a clean (a metadata edit or a split writes one without "applied")."""
-    try:
-        return isinstance(json.loads(log.read_text("utf-8")).get("applied"), list)
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def find_log(previous: Path) -> Optional[Path]:
-    """The newest change log of a clean of this book: changes/ beside it (one-file mode), old/ beside it
-    (library mode, named after the original), or the .changes.json itself."""
-    if previous.name.endswith(".changes.json"):
-        return previous if previous.is_file() else None
-    stem = book_stem(previous.name)
-    names = re.compile(re.escape(stem) + r"(?:\.fixed)?(?: \(\d+\))?")  # 'Book.fixed', 'Book (2)'
-    found = [side_file(previous, ".changes.json"), log_path(previous)]
-    for folder in (previous.parent / CHANGES_DIR, previous.parent / OLD_DIR):
-        if folder.is_dir():
-            found += [f for f in folder.glob("*.changes.json") if names.fullmatch(book_stem(f.name[:-13]))]
-    logs = sorted({f for f in found if f.is_file()}, key=lambda f: f.stat().st_mtime, reverse=True)
-    return next((f for f in logs if cleaned(f)), None)  # a later title edit's log has no decisions
-
-
 def update_from(s: Scanned, previous: Path) -> Report:
     """Make s a newer download of the cleaned book previous: repeat its decisions (and keep its
     metadata) for text seen before, and leave only findings in new text to review."""
@@ -162,28 +136,33 @@ def update_from(s: Scanned, previous: Path) -> Report:
     )
 
 
-def skipped_ids(issues: list[Issue], patterns: list[str]) -> tuple[set[int], list[str]]:
-    """Issues named by --skip ('repeat' or 'repeat:was was', part of the group). Returns (ids, unused patterns)."""
+def matching_ids(issues: list[Issue], patterns: list[str], flag: str) -> tuple[set[int], list[str]]:
+    """Fixable issues named by --skip or --include ('repeat' or 'repeat:was was', part of the group).
+    Returns (ids, the patterns that matched nothing, as typed: '--skip nosuch')."""
     ids: set[int] = set()
     unused = []
     for pattern in patterns:
         check, _, group = pattern.partition(":")
-        hits = {i.id for i in issues if i.checker.id == check and group.casefold() in i.f.group.casefold()}
+        hits = {
+            i.id for i in issues if i.checker.id == check and group.casefold() in i.f.group.casefold() and i.fixable
+        }
         ids |= hits
         if not hits:
-            unused.append(pattern)
+            unused.append(f"{flag} {pattern}")
     return ids, unused
 
 
-def auto_choice(s: Scanned, fmt: str, repair: bool, skip: list[str]) -> tuple[Optional[Choice], list[str]]:
-    """What an unattended clean applies: the default fixes minus skip. Returns (the choice, or None
-    if there is nothing to do; skip patterns that matched nothing)."""
-    skipped, unused = skipped_ids(s.issues, skip)
-    s.replayed -= skipped  # skip beats the last clean's picks too
-    ids = s.ticked_ids() - skipped
+def auto_choice(
+    s: Scanned, fmt: str, repair: bool, skip: list[str], include: Sequence[str] = ()
+) -> tuple[Optional[Choice], list[str]]:
+    """What an unattended clean applies: the default fixes plus include, minus skip. Returns (the choice,
+    or None if there is nothing to do; patterns that matched nothing)."""
+    skipped, unused = matching_ids(s.issues, skip, "--skip")
+    included, unmatched = matching_ids(s.issues, list(include), "--include")
+    ids = (s.ticked_ids() | included) - skipped
     if not ids and not (s.markup and repair):
-        return None, unused
-    return (ids, fmt, repair), unused
+        return None, unused + unmatched
+    return (ids, fmt, repair), unused + unmatched
 
 
 def pending_markup(s: Scanned, chosen: set[int]) -> str:

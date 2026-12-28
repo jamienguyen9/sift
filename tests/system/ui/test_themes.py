@@ -9,11 +9,14 @@ import pytest
 from textual.app import App
 from textual.widgets import Select
 
+from samples import CH1, make_epub
 from sift import cli
-from sift.files.settings import Defaults, load_defaults, save_defaults
+from sift.files.settings import Defaults, load_defaults, save_defaults, settings_file
 from sift.tui import theme
+from sift.tui.library import LibraryApp
 from sift.tui.settings import SettingsScreen
 from sift.tui.theme import EXAMPLE, STYLES, load_user_themes, setup_theme, style, themes_file, write_example
+from uihelp import messages, settle
 
 
 @pytest.fixture(autouse=True)
@@ -107,6 +110,8 @@ async def test_settings_previews_and_cancel_restores():
         assert app.theme == "neon-reef"  # live preview
         await pilot.press("escape")
         await pilot.pause()
+        await pilot.click("#yes")  # it asks before throwing the pick away
+        await pilot.pause()
         assert app.theme == "galaxy" and load_defaults().theme == "galaxy"
 
         app.push_screen(SettingsScreen(load_defaults()), lambda d: save_defaults(d) if d else None)
@@ -172,3 +177,26 @@ def test_no_hard_coded_colours_in_the_ui():
         if rx.search(line)
     ]
     assert found == []
+
+
+async def test_renaming_books_does_not_undo_a_theme_picked_meanwhile(tmp_path):
+    make_epub(tmp_path / "A.epub", ch1=CH1)
+    app = LibraryApp(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.theme = "lantern"  # as Ctrl+P does
+        await pilot.pause()
+        await pilot.press("n")
+        await pilot.pause()
+        await pilot.press("enter")  # rename with the offered pattern
+        await settle(pilot)
+    assert load_defaults().theme == "lantern"
+
+
+async def test_a_damaged_settings_file_is_mentioned_at_start(tmp_path):
+    settings_file().parent.mkdir(parents=True, exist_ok=True)
+    settings_file().write_text("{oops", "utf-8")
+    app = LibraryApp(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        assert any("settings.json" in m and "can't be read" in m for m in messages(app))
